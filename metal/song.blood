@@ -5,8 +5,13 @@ namespace metal
 pub const STEP: u32 = 3750
 pub const BEAT: u32 = 15000
 pub const BAR: u32 = 60000
-pub const BARS: u32 = 112
-pub const LOOP: u32 = 6720000
+
+// The acts, in bars from the drop. Before the drop the battle loops, far away.
+pub const MARCH_AT: u32 = 48
+pub const FALL_AT: u32 = 72
+pub const BLAST_AT: u32 = 80
+pub const RAVE_AT: u32 = 84
+pub const RAVE_BARS: u32 = 64
 
 pub const SLAM: u32 = 0
 pub const TREM: u32 = 1
@@ -15,11 +20,13 @@ pub const HARMONY: u32 = 3
 pub const BUILD: u32 = 4
 pub const SOLO: u32 = 5
 pub const BREAKDOWN: u32 = 6
+pub const MARCH: u32 = 7
+pub const HOOK: u32 = 8
 
 /// Sixteen tokens a bar: an articulation and a base-36 note in semitones above B.
 /// `p` palm mute, `o` power chord, `d` tritone, `c` minor second, `t` tremolo,
 /// `q` squeal, `--` hold, `..` choke. Four bars for each section kind.
-const RIFF: [str; 28] = [
+const RIFF: [str; 36] = [
     "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
     "o0 -- -- .. p0 p0 .. p0 .. p0 d0 -- -- -- -- --",
     "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
@@ -48,6 +55,14 @@ const RIFF: [str; 28] = [
     "q0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. d0 --",
     "o0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. o1 --",
     "o0 .. .. o0 .. .. o0 .. o6 -- -- -- o5 -- -- --",
+    "o0 -- -- .. o0 -- .. .. o0 -- -- .. p0 p0 o1 --",
+    "o0 -- -- .. o0 -- .. .. s3 -- -- -- o1 -- .. ..",
+    "o0 -- -- .. o0 -- .. .. o0 -- -- .. p0 p0 o6 --",
+    "o5 -- -- .. o4 -- .. .. s1 -- -- -- -- -- x0 --",
+    "o0 -- p0 p0 o0 -- p0 p0 s3 -- p0 p0 o1 -- p0 p0",
+    "o0 -- p0 p0 o0 -- p0 p0 s8 -- -- -- o7 -- o6 --",
+    "o0 -- p0 p0 o0 -- p0 p0 s3 -- p0 p0 o1 -- p0 p0",
+    "o5 -- p0 p0 o5 -- p0 p0 s6 -- p0 p0 o1 -- o1 --",
 ]
 
 @derive(Copy)
@@ -57,13 +72,12 @@ pub struct Section {
     bars: u32
 }
 
-/// The arrangement: slam, tremolo blast, verse, harmony blast, build, solo,
-/// breakdown, verse, tremolo blast.
-pub fn section(bar: u32) -> Section {
-    let kinds: [u32; 9] = [SLAM, TREM, VERSE, HARMONY, BUILD, SOLO, BREAKDOWN, VERSE, TREM]
-    let lengths: [u32; 9] = [16, 16, 16, 8, 8, 16, 16, 8, 8]
-    let at = bar
-    for i in 0..9u64 {
+/// The battle's arrangement: the slam, then a steady climb into the march.
+pub fn battle(bar: u32) -> Section {
+    let kinds: [u32; 6] = [SLAM, VERSE, TREM, HARMONY, SOLO, BUILD]
+    let lengths: [u32; 6] = [16, 8, 8, 4, 8, 4]
+    let at = bar % MARCH_AT
+    for i in 0..6u64 {
         if at < lengths[i] { return Section { kind: kinds[i], bar: at, bars: lengths[i] } }
         at -= lengths[i]
     }
@@ -76,10 +90,8 @@ pub struct Token {
     note: u32
 }
 
-pub fn token(s: Section, step: u32) -> Token {
-    // The build's last bar is its chromatic climb.
-    let row = if s.kind == BUILD && s.bar == s.bars - 1 { 3 } else { s.bar % 4 }
-    let line = (s.kind * 4 + row).to_u64()
+pub fn token(kind: u32, row: u32, step: u32) -> Token {
+    let line = (kind * 4 + row % 4).to_u64()
     let at = step.to_u64() * 3
     let d = RIFF[line].byte(at + 1)
     let note: u32 = if d >= '0' && d <= '9' {

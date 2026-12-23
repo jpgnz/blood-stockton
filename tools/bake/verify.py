@@ -17,6 +17,7 @@ SPEC = {  # x0, z0, extent, heights, imagery
     "westport": (None, None, (4096, 4096), (2048, 2048), (4096, 4096)),
     "mine": (-2048, -2048, (4096, 4096), (2048, 2048), (4096, 4096)),
     "arena": (None, None, (1024, 1024), None, (4096, 4096)),
+    "plant": (None, None, (1024, 1024), None, (4096, 4096)),
 }
 
 
@@ -121,7 +122,7 @@ big = lit("corridor")
 over = Image.fromarray(big)
 d = ImageDraw.Draw(over)
 px = lambda x, z: ((x + 27728) / 8, (z + 6016) / 8)
-for n, c in (("westport", "yellow"), ("gorge", "orange"), ("mine", "white"), ("arena", "red")):
+for n, c in (("westport", "yellow"), ("gorge", "orange"), ("mine", "white"), ("arena", "red"), ("plant", "cyan")):
     m = meta[n]
     d.rectangle([px(m["x0"], m["z0"]), px(m["x0"] + m["width"], m["z0"] + m["depth"])],
                 outline=c, width=5)

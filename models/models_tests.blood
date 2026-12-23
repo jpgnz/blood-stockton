@@ -9,7 +9,7 @@ priv fn check_mesh(m: Mesh, max_part: u32) -> bool {
     }
     for v in m.verts {
         if (vnrm(v).length() - 1.0).abs() > 0.001 { return false }
-        if (v.part & 255) > max_part || (v.part >> 8) > GLASS { return false }
+        if (v.part & 255) > max_part || (v.part >> 8) > COAL_HEAP { return false }
     }
     for t in 0..m.triangles() {
         let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
@@ -85,7 +85,7 @@ test "war gear and wreck are sound" {
 
 test "zombies are sound, within budget and stand on the ground" {
     let near: Mesh = zombie()
-    assert check_mesh(near, Z_VEST)
+    assert check_mesh(near, Z_STICK)
     assert near.triangles() >= 300 && near.triangles() <= 600
     assert check_bounds(near, v3(-0.3, 0.0, -0.4), v3(0.3, 1.82, 0.4))
     let far: Mesh = zombie_far()
@@ -104,9 +104,61 @@ test "stage and props are sound" {
     assert check_mesh(gull(), GULL_WING_R) && gull().triangles() < 200
 }
 
+priv fn check_inside(points: [[f32; 3]], lo: V3, hi: V3) -> bool {
+    for p in points {
+        if p[0] < lo.x || p[1] < lo.y || p[2] < lo.z || p[0] > hi.x || p[1] > hi.y || p[2] > hi.z { return false }
+    }
+    true
+}
+
+test "the plant is sound, within budget and where the site is" {
+    let m: Mesh = chpp()
+    assert check_mesh(m, 0)
+    assert m.triangles() > 30000 && m.triangles() < 120000
+    let lo: V3 = v3(-160.0, -60.0, -150.0)
+    let hi: V3 = v3(470.0, 45.0, 490.0)
+    assert check_bounds(m, lo, hi)
+    assert check_inside(CHPP_LAMPS, lo, hi)
+}
+
+test "the coal cones match their formula and sit under the chutes" {
+    for c in CHPP_CONES {
+        let m: Mesh = Mesh.new()
+        mdl_cone(mut m, c, CHPP_PAD_Y, 2.0)
+        for v in m.verts {
+            let x: f32 = v.pos[0] + CHPP_X - c[0]
+            let z: f32 = v.pos[2] + CHPP_Z - c[1]
+            let k: f32 = (x * x + z * z).sqrt() / c[2]
+            if k > 1.0 { continue }
+            let y: f32 = CHPP_PAD_Y + c[3] * (1.0 - k) - CHPP_Y
+            assert (v.pos[1] - y).abs() < 0.75
+        }
+    }
+    for i in 0..CHPP_CHUTES.len() {
+        let c: [f32; 4] = CHPP_CONES[i]
+        let p: [f32; 3] = CHPP_CHUTES[i]
+        assert (p[0] - c[0]).abs() < 2.5 && (p[2] - c[1]).abs() < 2.5
+        assert p[1] >= CHPP_PAD_Y + c[3]
+    }
+}
+
+test "the doom stage is sound, within budget and the right size" {
+    let m: Mesh = doom_stage()
+    assert check_mesh(m, DOOM_BUTTRESS + DOOM_CONE)
+    assert m.triangles() > 30000 && m.triangles() < 90000
+    for v in m.verts { assert (v.part & 63) <= DOOM_BUTTRESS }
+    let lo: V3 = v3(-44.0, -6.5, -58.0)
+    let hi: V3 = v3(32.0, 77.0, 58.0)
+    assert check_bounds(m, lo, hi)
+    assert check_inside(DOOM_LASERS, lo, hi) && check_inside(DOOM_FLAMES, lo, hi)
+    assert check_inside(DOOM_BEAMS, lo, hi) && check_inside(DOOM_LAMPS, lo, hi)
+    assert WGSL.contains("fn doom_pose(part: u32")
+}
+
 test "shader constants come from the mesh constants" {
     assert WGSL.contains("vec3f(${TRAY_PIVOT_X}, ${TRAY_PIVOT_Y}, 0.0)")
     assert WGSL.contains("vec3f(axle, ${TYRE_R}, pos.z)")
     assert WGSL.contains("fn zombie_pose(part: u32")
+    assert WGSL.contains("fn surface(mat: u32, p: vec3f, n: vec3f, dist: f32) -> Surface")
     assert !WGSL.contains("$")
 }

@@ -8,3 +8,6 @@ __pycache__/
 
 # Local deployment settings
 .env
+
+# Reference photos, not ours to publish
+_tmp/

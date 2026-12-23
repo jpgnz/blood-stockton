@@ -13,6 +13,8 @@ priv const ATTACK: f32 = 2.0
 priv const TUMBLE: f32 = 3.0
 priv const LYING: f32 = 4.0
 priv const HEADBANG: f32 = 5.0
+priv const GAZE: f32 = 6.0
+priv const RAVE: f32 = 7.0
 
 priv const DEPTH: f32 = 2.6
 
@@ -176,12 +178,12 @@ priv fn trample(mut w: World, h: f32) {
                 let dz = w.sorted_z[k] - z
                 let along = dx * c + dz * s
                 let across = dz * c - dx * s
-                if absf(along) > 6.8 || absf(across) > 4.8 { continue }
+                if absf(along) > 7.6 || absf(across) > 5.6 { continue }
                 let i = w.sorted[k].to_u64()
                 let mode = w.bodies[i].mode
                 if mode == FLUNG || mode == CLIMBING { continue }
                 let inside = absf(along) < 5.8 && absf(across) < 3.8
-                if pace > 3.5 {
+                if pace > 3.5 && !(pace < 19.0 && !inside && !dead(r.mode) && climbers < 48 && mode == ACTIVE) {
                     if !inside { continue }
                     let out: f32 = if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
                     let kick = between(mut w, 0.15, 0.55) * pace
@@ -191,7 +193,7 @@ priv fn trample(mut w: World, h: f32) {
                     let y = w.zombies[i].pos[1] + 0.8
                     if roll(mut w) < 0.5 { spray(mut w, BLOOD, 4, w.sorted_x[k], y, w.sorted_z[k], 4.0, 5.0, 0.55, 1.2) }
                     if roll(mut w) < 0.08 { post(mut w, EVENT_SPLAT, pace / 18.0, w.sorted_x[k], y, w.sorted_z[k]) }
-                } else if mode == ACTIVE && r.mode != WRECK && climbers < 26 {
+                } else if mode == ACTIVE && !dead(r.mode) && climbers < 48 {
                     climbers += 1
                     w.bodies[i].mode = CLIMBING
                     w.bodies[i].target = t.to_u32()
@@ -215,8 +217,8 @@ priv fn trample(mut w: World, h: f32) {
             }
         }
         w.rigs[t].climbers = climbers
-        if r.mode != WRECK && climbers > 0 && w.trucks[t].hp > 0.05 {
-            w.trucks[t].hp -= climbers.to_f32() * 0.00022 * h
+        if !dead(r.mode) && climbers > 0 && w.trucks[t].hp > 0.05 {
+            w.trucks[t].hp -= climbers.to_f32() * 0.00009 * h
         }
     }
 }
@@ -279,7 +281,7 @@ priv fn walk(mut w: World, ground: [f32], i: u64, h: f32) {
         let score: f32 = 1000000.0
         for _ in 0u64..3u64 {
             let j = (roll(mut w) * w.truck_count.to_f32()).to_u64()
-            if j >= w.truck_count.to_u64() || w.rigs[j].mode == WRECK { continue }
+            if j >= w.truck_count.to_u64() || dead(w.rigs[j].mode) { continue }
             let d = len2(w.trucks[j].pos[0] - x, w.trucks[j].pos[2] - z)
             if d < score {
                 score = d
@@ -307,7 +309,7 @@ priv fn walk(mut w: World, ground: [f32], i: u64, h: f32) {
             goal_x = dx / d * pace
             goal_z = dz / d * pace
         }
-        if b.banger == 0 && d < 11.0 { state = ATTACK }
+        if b.banger == 0 && d < 22.0 { state = ATTACK }
         w.zombies[i].state = state
         w.zombies[i].phase = frac(w.zombies[i].phase + h * pace * 0.7)
     }
@@ -339,7 +341,7 @@ priv fn climb(mut w: World, i: u64, h: f32) {
     w.bodies[i].timer += h
     let lx = w.bodies[i].local_x
     let lz = w.bodies[i].local_z
-    if pace > 6.0 || r.mode == WRECK || w.bodies[i].timer > 9.0 {
+    if pace > 22.0 || dead(r.mode) || w.bodies[i].timer > 12.0 {
         let out: f32 = if lz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
         let kick = between(mut w, 2.0, 7.0)
         let up = between(mut w, 2.0, 7.0)

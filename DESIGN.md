@@ -3,7 +3,8 @@
 A browser ride written in Blood. You start at the mouth of the Buller Gorge, fly over sunny Westport and
 hear faint death metal on the wind. It gets louder up the coast. The Papahaua Range muffles it as you climb. When you cross the
 ridge there is half a second of silence, then full volume, a black sky, a zombie horde and mining trucks
-ramming each other at Stockton. The flight is automatic; once over the ridge you can look around freely.
+ramming each other at Stockton. A minute later they all march up to the coal plant, something falls out of the
+sky on it, and there is a far bigger rave. The flight is automatic; once over the ridge you can look around freely.
 
 As much as possible is Blood compiled to wasm32. JavaScript only boots, loads files and forwards
 graphics, sound and input. No JS libraries. No company names or logos on anything: it is a real mine.
@@ -39,6 +40,7 @@ Heights are little-endian `u16`, `metres = v * 0.02 - 50`, row-major, north row 
 | `westport` | -23936, 6656 | 4096 x 4096 m | 2048 x 2048 (2 m, DSM) | 4096 x 4096 (1 m) |
 | `mine` | -2048, -2048 | 4096 x 4096 m | 2048 x 2048 (2 m, DEM) | 4096 x 4096 (1 m) |
 | `arena` | -200, -1808 | 1024 x 1024 m | uses `mine` | 4096 x 4096 (0.25 m) |
+| `plant` | 104, -128 | 1024 x 1024 m | uses `mine` | 4096 x 4096 (0.25 m) |
 
 `terrain.json` records the final extents, sizes, licences and attribution.
 
@@ -47,12 +49,12 @@ Heights are little-endian `u16`, `metres = v * 0.02 - 50`, row-major, north row 
 `@repr(C)` vertex, 32 bytes: `pos: [f32; 3]`, `nrm: [f32; 3]`, `color: u32` (RGBA8, sRGB, R in the low
 byte), `part: u32` (low 8 bits: moving part, next 8 bits: material). Indices are `u32`, counter-clockwise
 front faces. Models face `+x`, stand on `y = 0`, and are in metres.
-Materials: 0 matte, 1 metal, 2 glowing, 3 skin, 4 rubber, 5 glass.
+Materials: 0 matte, 1 metal, 2 glowing, 3 skin, 4 rubber, 5 glass, 6 LED screen, 8 coal.
 
 ## Simulation instances
 
 - Zombie, 32 bytes: `pos[3]`, `heading`, `phase`, `state`, `scale`, `seed` (all f32). State: 0 walk,
-  1 run, 2 attack, 3 flung, 4 down, 5 headbang.
+  1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze, 7 rave.
 - Truck, 64 bytes: `pos[3]`, `heading`, `pitch`, `roll`, `steer`, `wheel` (rotation), `tray` (0..1),
   `hp` (0..1), `flash`, `fire`, `seed`, `speed`, `wreck` (0 or 1), one spare (all f32).
 - Particle, 32 bytes: `pos[3]`, `size`, `rgb[3]` (linear, may exceed 1 for glow), `alpha`.
@@ -80,14 +82,95 @@ bar) and never wraps. Every part works out where it is from `beat` alone.
 
 Places, in world metres (`x`, `z`; ground heights come from the mine layer):
 
-- Rave arena: centre (430, 120), radius 150, ground about 817 m. It is the coal stockpile yard.
-- Second stage: centre (600, 90), facing -x (heading pi) across the arena. About 110 m wide, 75 m tall.
+- Rave arena: centre (733, 458), radius about 110, ground about 795 m. It is the load-out pad, where the coal cones
+  stand: about 200 m long and 130 m wide, with a bank up to 815 m along its south-west side.
+- Second stage: centre (813, 509), at the end of the load-out conveyor, facing (-0.843, -0.537) back up it towards the
+  plant. About 110 m wide, 75 m tall. Its footprint is 26 m in front, 43 m behind and 57 m to each side.
+- Load-out gallery: overhead from about (605, 335) to (805, 462), 10-20 m up, with the cones under it. It runs
+  parallel to the way the stage faces, 35 m to its left as you look at it.
 - CHPP: main building about (594, 301), conveyors running south-west to about (470, 510) and south-east to
   about (795, 455), red load-out about (1045, 700). Mesh anchor (620, 400), `y` 795 m.
 - March route: (407,-1289) (286,-1246) (293,-1119) (306,-985) (278,-851) (332,-728) (447,-646) (563,-565)
-  (664,-464) (710,-337) (710,-195) (718,-50) (700,140) (690,270) (640,255) (610,150) (540,100) (430,120).
+  (664,-464) (710,-337) (710,-195) (718,-50) (700,140) (690,270) (725,325) (780,375) (830,425) (845,470)
+  (815,500) (765,480) (733,458).
 
 Zombie states added: 6 gaze (standing, staring up at the sky, swaying), 7 rave (jumping with arms up; `phase`
 is the beat cycle, feet leave the ground just after fract 0.0 and land at the next beat).
 
-Ambience levels sent to the sound engine, each 0..1: `river`, `surf`, `gulls`, `wind`.
+`Game.enter` in `game/acts.blood` starts each act once, on its first beat, by calling `sim.march`, `sim.gaze`,
+`sim.blast` or `sim.rave`. The camera cuts in the same frame. The blast's first frames are pure white and the rave
+opens on a hard cut, because the simulation moves zombies at both moments.
+
+### The second stage
+
+The ground behind it falls about 13 m at one corner, so it stands on a rubble platform. `heap` in the
+terrain shader draws it and `heap_height` in `game/acts.blood` is the same shape for the camera: change both together.
+It cracks open during bar 83 and one piece slams open on each beat from 336 to 340.
+Nothing may assume it lines up with the axes: use `show.facing`, `doom_heading` or, for cameras, `Pad.at(ahead, across,
+up)`, which counts metres in front of the stage and towards the gallery.
+
+After every `sim.init`, `Game.settle` gives the simulation the plant's legs and poles (`sim.obstacles`) and its coal
+cones (`sim.truck_obstacles`, for trucks only).
+
+`heap_cones` raises the heights that the simulation and camera use, so zombies can climb the cones. The drawn ground
+stays as it was, because the cones are part of the plant's mesh.
+
+The rave's lights follow the song's 64-bar loop through `energy(beat)`, 0..1. Bars counted from 84:
+
+| Bars | Song | Lights |
+|---|---|---|
+| 0-15 | drop | everything |
+| 16-23 | acid | a little less |
+| 24-31 | breakdown | nearly dark, one searchlight and a few lasers, slowly building; black for the last beat |
+| 32-47 | re-drop | everything at once |
+| 48-55 | metal slam | a little less |
+| 56-63 | build | from dim to full |
+
+The DJ is DJ GecKo, spelt exactly like that. The name is on the desk, on a sign over the gable and, for the first four
+bars of every sixteen, on the wing screens. `NAME` in `game/battle_shaders.blood` holds its letters. `plant_show` paints
+the rave onto the coal plant: washes up the walls, and lines where the stage's lasers sweep across them.
+
+Colours that can cover the whole picture come from `WASHES`, which has no yellow or green. `party` can be any
+colour, so it is only for lasers, lamps and glowsticks. Large lights follow `pulse`, which lands on every second kick:
+nothing may flash over a large part of the picture more than three times a second.
+
+### Going home
+
+After 40 seconds of raving "Return to day shift..." appears at the bottom left. It fades to black, closes the
+audio and calls `gm_reset`, which puts everything back to the start.
+
+## Camera
+
+`game/camera.blood` holds every shot. `Camera.plan` says which shot starts on which bar. Position and direction follow
+critically damped springs, so the only jumps are cuts. `node tools/trace.mjs` flies the ride and reports any others;
+it counts the cut into the rave as a jerk because the two shots are close together.
+
+A visitor takes the camera by dragging, flying or zooming. The sequence carries on underneath (`Camera.keep_time`), so
+"Reset camera", Escape or nine idle seconds cut to whatever it would be showing now. Every new act takes the camera
+back too, and ignores held keys and drags until they are let go, so nobody misses what happens next.
+
+`lens` narrows the view for a shot, to bring the coal plant up behind the crowd. At least half of the rave's shots show
+both the plant and the stage: keep it that way.
+
+## Ambience
+
+Levels sent to the sound engine, each 0..1: `river`, `surf`, `gulls`, `wind`. `listen` in `game/places.blood` works
+them out from the distance to the river and the coast. Gulls are only heard when some are near and in view. The levels
+are low on purpose, so that the far-off music can be heard under them from the start.
+
+## Testing
+
+`?t=SECONDS` starts the ride that far in when you press the button, with the music at the matching bar.
+`?t=SECONDS&hold` shows that moment frozen. `?scale=1` turns off high-DPI rendering.
+
+| Seconds | Act |
+|---|---|
+| 0 | the gorge |
+| 102 | the drop |
+| 162 | march |
+| 192 | fall |
+| 202 | blast |
+| 207 | rave |
+| 237 | breakdown |
+| 247 | re-drop |
+| 247 | "Return to day shift" appears |

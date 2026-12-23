@@ -2,7 +2,7 @@
 import json
 import time
 
-from common import ARENA, CACHE, COLLAR, ELEV, IMAGERY, LAYERS, mosaic, np
+from common import ARENA, PLANT, CACHE, COLLAR, ELEV, IMAGERY, LAYERS, mosaic, np
 
 
 def fetch(name, bucket, prefix, x0, z0, w, d, res, bands):
@@ -25,6 +25,7 @@ def main():
           w + 2 * COLLAR, d + 2 * COLLAR, LAYERS["corridor"][4], 1)
     regions = {n: (v[0], v[1], v[2], v[3], v[5]) for n, v in LAYERS.items()}
     regions["arena"] = (*ARENA, 0.25)
+    regions["plant"] = (*PLANT, 0.25)
     for name, (x0, z0, w, d, res) in regions.items():
         fetch(f"{name}_img", "nz-imagery", IMAGERY, x0, z0, w, d, res, 3)
 

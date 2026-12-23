@@ -6,6 +6,8 @@ pub const TRUCKS: u32 = 18
 const NEAR_LIMIT: u32 = 2200
 const NEAR: f32 = 48.0
 const PROPS: u64 = 192
+const FLAME_PUFFS: u32 = 240
+const STEAM_PUFFS: u32 = 480
 const FLARES: u64 = 8
 pub const STACK_SCALE: f32 = 2.2
 
@@ -18,6 +20,11 @@ const MESH_TOWER: u64 = 5
 const MESH_ROCK: u64 = 6
 const MESH_HUT: u64 = 7
 const MESH_GULL: u64 = 8
+const MESH_PLANT: u64 = 9
+const MESH_DOOM: u64 = 10
+const GROUPS: u64 = 7
+const GULLS: u64 = 6
+const DOOM: u64 = 5
 
 /// Where one mesh lives in the shared buffers.
 @repr(C) @derive(Copy)
@@ -33,6 +40,29 @@ struct Group {
     mesh: u32
     first: u32
     count: u32
+}
+
+/// The state of the stage show, shared by the lights, the effects and the shaders.
+@repr(C) @derive(Copy)
+pub struct Show {
+    stage: math.Vec3
+    /// The way the stage faces.
+    facing: math.Vec3
+    /// Where the second stage is on its way down, and how hot it glows.
+    fall: math.Vec3
+    heat: f32
+    /// Seconds since it landed, negative before.
+    nova: f32
+    /// 0..1: stage lights on, rave, unfolded.
+    power: f32
+    rave: f32
+    open: f32
+    /// How hard the rave is going, 0..1, the colour it paints everything and a pulse slower than the kick.
+    energy: f32
+    wash: math.Vec3
+    pulse: f32
+    /// How brightly the coal plant is lit.
+    yard: f32
 }
 
 /// Light left by an explosion.
@@ -56,12 +86,21 @@ pub struct Battle {
     draw_puff: u32
     draw_beam: u32
     draw_bolt: u32
+    draw_comet: u32
+    draw_cloud: u32
+    draw_laser: u32
+    draw_flame: u32
+    draw_steam: u32
+    draw_stick: u32
+    march_cloud: u32
     cast_truck: u32
     cast_zombie: u32
     cast_prop: u32
-    ranges: [Range; 9]
-    groups: [Group; 5]
+    ranges: [Range; 11]
+    groups: [Group; 7]
     prop_count: u32
+    /// How many gulls are within earshot, roughly.
+    gull_noise: f32
     live: u32
     wrecks: u32
     near: u32
@@ -120,7 +159,7 @@ fn caster(layout: u32, module: u32, vertex: str, buffers: str) -> u32 needs { Ho
         """)
 }
 
-pub fn Battle.start(mut b: Battle, frame_layout: u32) needs { Host } {
+pub fn Battle.start(mut b: Battle, frame_layout: u32, post_layout: u32) needs { Host } {
     let vertices: Vec<models.Vertex> = []
     let indices: Vec<u32> = []
     let rig = models.truck()
@@ -137,6 +176,8 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32) needs { Host } {
     b.pack(MESH_ROCK, models.rock(7), mut vertices, mut indices)
     b.pack(MESH_HUT, models.site_hut(), mut vertices, mut indices)
     b.pack(MESH_GULL, models.gull(), mut vertices, mut indices)
+    b.pack(MESH_PLANT, plant_mesh(), mut vertices, mut indices)
+    b.pack(MESH_DOOM, doom_mesh(), mut vertices, mut indices)
     b.vertices = buffer(vertices.len() * 32, USE_VERTEX)
     Host.write_vertices(b.vertices, 0, vertices)
     b.indices = buffer(indices.len() * 4, USE_INDEX)
@@ -146,7 +187,7 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32) needs { Host } {
     b.props = buffer(PROPS * 32, USE_VERTEX)
     b.motes = buffer(sim.MAX_PARTICLES * 32, USE_VERTEX)
 
-    let module = Host.shader("$COMMON${models.WGSL}$MOVERS")
+    let module = Host.shader("$COMMON${models.WGSL}${doom_wgsl()}$MOVERS$NOVA")
     let layout = pipeline_layout("\"#$frame_layout\"")
     let truck = "[$MESH_LAYOUT,$TRUCK_LAYOUT]"
     let walker = "[$MESH_LAYOUT,$WALKER_LAYOUT]"
@@ -156,6 +197,18 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32) needs { Host } {
     b.draw_puff = mover(layout, module, "vs_puff", "fs_puff", PUFF_LAYOUT, GHOST, OVER)
     b.draw_beam = mover(layout, module, "vs_beam", "fs_beam", "[]", GHOST, OVER)
     b.draw_bolt = mover(layout, module, "vs_bolt", "fs_bolt", "[]", GHOST, OVER)
+    b.draw_comet = mover(layout, module, "vs_comet", "fs_puff", "[]", GHOST, OVER)
+    let picture = pipeline_layout("\"#$frame_layout\",\"#$post_layout\"")
+    b.draw_cloud = mover(picture, module, "vs_cloud", "fs_cloud", "[]", GHOST, OVER)
+    b.march_cloud = Host.create(PIPELINE, """
+        {"layout":"#$layout",
+         "vertex":{"module":"#$module","entryPoint":"vs_cloud"},
+         "fragment":{"module":"#$module","entryPoint":"fs_march","targets":[{"format":"rgba16float"},{"format":"r16float"}]}}
+        """)
+    b.draw_flame = mover(layout, module, "vs_flame", "fs_puff", "[]", GHOST, OVER)
+    b.draw_steam = mover(layout, module, "vs_steam", "fs_puff", "[]", GHOST, OVER)
+    b.draw_stick = mover(layout, module, "vs_stick", "fs_stick", "[$WALKER_LAYOUT]", GHOST, OVER)
+    b.draw_laser = mover(layout, module, "vs_laser", "fs_laser", "[]", GHOST, OVER)
     b.cast_truck = caster(layout, module, "cast_truck", truck)
     b.cast_zombie = caster(layout, module, "cast_zombie", walker)
     b.cast_prop = caster(layout, module, "cast_prop", walker)
@@ -175,7 +228,7 @@ fn still(x: f32, y: f32, z: f32, heading: f32, scale: f32, kind: f32, seed: f32)
 /// Sets out the stage and the edge of the arena once the heights are known.
 pub fn Battle.dress(mut b: Battle, ground: [f32], arena: sim.Arena, stage: math.Vec3) {
     b.prop_count = 0
-    for i in 0..5u64 { b.groups[i].count = 0 }
+    for i in 0..GROUPS { b.groups[i].count = 0 }
     b.place(0, MESH_STACK, still(stage.x, stage.y, stage.z, sim.heading_of(arena.x - stage.x, arena.z - stage.z), STACK_SCALE, 1.0, 0.5))
     let start = std.f32.atan2(stage.z - arena.z, stage.x - arena.x)
     for i in 0..7u32 {
@@ -198,13 +251,16 @@ pub fn Battle.dress(mut b: Battle, ground: [f32], arena: sim.Arena, stage: math.
         let z = arena.z + std.f32.sin(a) * (arena.radius + 19.0)
         b.place(3, MESH_HUT, still(x, sim.ground_height(ground, x, z) - 0.1, z, sim.heading_of(arena.x - x, arena.z - z), 1.3, 0.0, 0.2))
     }
-    for i in 0..130u32 { b.place(4, MESH_GULL, still(0.0, -900.0, 0.0, 0.0, 1.0, 2.0, i.to_f32())) }
+    b.place(4, MESH_PLANT, plant_prop())
+    b.place(DOOM, MESH_DOOM, still(0.0, -900.0, 0.0, doom_heading(), 1.0, 3.0, 0.4))
+    for i in 0..130u32 { b.place(GULLS, MESH_GULL, still(0.0, -900.0, 0.0, 0.0, 1.0, 2.0, i.to_f32())) }
 }
 
 /// Gulls circle their own patches of town and beach, whatever the camera does.
-fn Battle.fly_gulls(mut b: Battle, time: f32) {
-    let first = b.groups[4].first.to_u64()
-    for i in 0..b.groups[4].count.to_u64() {
+fn Battle.fly_gulls(mut b: Battle, view: View, time: f32) {
+    let noise: f32 = 0.0
+    let first = b.groups[GULLS].first.to_u64()
+    for i in 0..b.groups[GULLS].count.to_u64() {
         let k = i.to_f32()
         // One flock over the town, the other where the river meets the beach.
         let along = if i < 60 { WESTPORT - 0.02 + 0.16 * std.f32.fract(k * 0.618) } else { WESTPORT + 1.02 + 0.13 * std.f32.fract(k * 0.618) }
@@ -218,12 +274,38 @@ fn Battle.fly_gulls(mut b: Battle, time: f32) {
         let x = home.x - ahead.z * aside + std.f32.cos(a) * r
         let z = home.z + ahead.x * aside - std.f32.sin(a) * r
         let y = 72.0 + 58.0 * std.f32.fract(k * 0.291) + 3.0 * std.f32.sin(time * 0.6 + k)
+        // You only hear the ones you can see.
+        noise += 0.16 * carry(math.Vec3.new(x, y, z).distance(view.eye), 110.0) * view.sees(math.Vec3.new(x, y, z))
         b.prop_list[first + i] = sim.Zombie { pos: [x, y, z], heading: a + way * 1.5708, phase: time * (1.5 + 0.5 * std.f32.fract(k * 0.37)) + k, state: 2.0, scale: 2.8, seed: k }
     }
+    b.gull_noise = noise
 }
 
-/// Culls and uploads what this frame draws. `sides` and `ups` are the camera axes scaled by the lens.
-pub fn Battle.prepare(mut b: Battle, world: sim.World, eye: math.Vec3, forward: math.Vec3, sides: math.Vec3, ups: math.Vec3, gulls: bool, time: f32) needs { Host } {
+/// Where the camera is and what it can see. `sides` and `ups` are its axes scaled by the lens.
+@derive(Copy)
+pub struct View {
+    eye: math.Vec3
+    forward: math.Vec3
+    sides: math.Vec3
+    ups: math.Vec3
+}
+
+/// 1 for a point in the picture, falling to 0 just outside it.
+fn View.sees(v: View, at: math.Vec3) -> f32 {
+    let rel = at.sub(v.eye)
+    let depth = rel.dot(v.forward)
+    if depth <= 0.0 { return 0.0 }
+    let wide = v.sides.length()
+    let tall = v.ups.length()
+    let x = rel.dot(v.sides).abs() / (wide * wide * depth)
+    let y = rel.dot(v.ups).abs() / (tall * tall * depth)
+    1.0 - ease(1.0, 1.3, std.num.max(x, y))
+}
+
+/// Culls and uploads what this frame draws.
+pub fn Battle.prepare(mut b: Battle, world: sim.World, view: View, gulls: bool, time: f32) needs { Host } {
+    let eye = view.eye
+    let forward = view.forward
     b.live = 0
     b.wrecks = 0
     let top: u64 = sim.MAX_TRUCKS
@@ -239,10 +321,10 @@ pub fn Battle.prepare(mut b: Battle, world: sim.World, eye: math.Vec3, forward: 
     }
     b.near = 0
     b.far = 0
-    let wide = sides.length()
-    let tall = ups.length()
-    let side = sides.scale(1.0 / wide)
-    let up = ups.scale(1.0 / tall)
+    let wide = view.sides.length()
+    let tall = view.ups.length()
+    let side = view.sides.scale(1.0 / wide)
+    let up = view.ups.scale(1.0 / tall)
     for i in 0..world.zombie_count.to_u64() {
         let p = world.zombies[i].pos
         let rel = math.Vec3.new(p[0] - eye.x, p[1] + 1.0 - eye.y, p[2] - eye.z)
@@ -262,7 +344,7 @@ pub fn Battle.prepare(mut b: Battle, world: sim.World, eye: math.Vec3, forward: 
         let from = sim.MAX_ZOMBIES - b.far.to_u64()
         Host.write_zombies(b.crowd, from.to_u32() * 32, b.walkers[from..sim.MAX_ZOMBIES])
     }
-    if gulls { b.fly_gulls(time) }
+    if gulls { b.fly_gulls(view, time) } else { b.gull_noise = 0.0 }
     Host.write_zombies(b.props, 0, b.prop_list)
     let motes = world.particle_count.to_u64()
     if motes > 0 { Host.write_particles(b.motes, 0, world.particles[0..motes]) }
@@ -273,7 +355,7 @@ fn draw(range: Range, count: u32, first: u32) needs { Host } {
 }
 
 /// Trucks, zombies and props with the given pipelines, for the scene or the shadow map.
-fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, groups: u64, detailed: bool) needs { Host } {
+fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, doom: bool, detailed: bool) needs { Host } {
     Host.vertices(0, b.vertices)
     Host.indices(b.indices)
     Host.pipeline(truck)
@@ -286,18 +368,22 @@ fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, groups: u64, det
     draw(b.ranges[MESH_FAR], b.far, sim.MAX_ZOMBIES.to_u32() - b.far)
     Host.pipeline(prop)
     Host.vertices(1, b.props)
-    for i in 0..groups {
+    for i in 0..GULLS {
+        if i == DOOM && !doom { continue }
         let g = b.groups[i]
         draw(b.ranges[g.mesh.to_u64()], g.count, g.first)
     }
 }
 
-pub fn Battle.cast(b: Battle) needs { Host } { b.solids(b.cast_truck, b.cast_zombie, b.cast_prop, 4, false) }
+pub fn Battle.cast(b: Battle, doom: bool) needs { Host } { b.solids(b.cast_truck, b.cast_zombie, b.cast_prop, doom, false) }
 
-pub fn Battle.draw_solids(b: Battle) needs { Host } { b.solids(b.draw_truck, b.draw_zombie, b.draw_prop, 4, true) }
+pub fn Battle.draw_solids(b: Battle, doom: bool) needs { Host } { b.solids(b.draw_truck, b.draw_zombie, b.draw_prop, doom, true) }
+
+/// Puts the second stage where it is on its way down.
+pub fn Battle.move_doom(mut b: Battle, at: math.Vec3) { b.prop_list[b.groups[DOOM].first.to_u64()].pos = [at.x, at.y, at.z] }
 
 pub fn Battle.draw_gulls(b: Battle) needs { Host } {
-    let g = b.groups[4]
+    let g = b.groups[GULLS]
     Host.vertices(0, b.vertices)
     Host.indices(b.indices)
     Host.pipeline(b.draw_prop)
@@ -305,13 +391,39 @@ pub fn Battle.draw_gulls(b: Battle) needs { Host } {
     draw(b.ranges[MESH_GULL], g.count, g.first)
 }
 
-pub fn Battle.draw_effects(b: Battle, motes: u32, flash: f32) needs { Host } {
+pub fn Battle.draw_effects(b: Battle, motes: u32, flash: f32, show: Show, cloud: u32) needs { Host } {
+    if show.nova >= 0.0 && show.nova < 120.0 {
+        Host.pipeline(b.draw_cloud)
+        Host.bind(1, cloud)
+        Host.draw(3, 1, 0)
+    }
+    if show.heat > 0.0 {
+        Host.pipeline(b.draw_comet)
+        Host.draw(6, 180, 0)
+    }
     if flash > 0.12 {
         Host.pipeline(b.draw_bolt)
         Host.draw(192, 4, 0)
     }
-    Host.pipeline(b.draw_beam)
-    Host.draw(6, 10, 0)
+    if show.power > 0.0 {
+        Host.pipeline(b.draw_beam)
+        Host.draw(6, 10, 0)
+    }
+    if show.rave > 0.0 {
+        Host.pipeline(b.draw_laser)
+        Host.draw(6, LASERS * 7, 0)
+        Host.pipeline(b.draw_flame)
+        Host.draw(6, FLAME_PUFFS, 0)
+        if b.far > 0 {
+            Host.pipeline(b.draw_stick)
+            Host.vertices(0, b.crowd)
+            Host.draw(6, b.far, sim.MAX_ZOMBIES.to_u32() - b.far)
+        }
+    }
+    if show.nova > 3.0 && show.nova < 15.0 {
+        Host.pipeline(b.draw_steam)
+        Host.draw(6, STEAM_PUFFS, 0)
+    }
     if motes > 0 {
         Host.pipeline(b.draw_puff)
         Host.vertices(0, b.motes)
@@ -324,13 +436,15 @@ pub fn Battle.flare(mut b: Battle, pos: [f32; 3], power: f32) {
     b.next_flare = (b.next_flare + 1) % FLARES.to_u32()
 }
 
-const LIGHTS_AT: u64 = 84
+const LIGHTS_AT: u64 = 100
 
 /// The lights of one frame, written straight into the uniform.
 @derive(Copy)
 struct Lights {
     count: u64
     eye: math.Vec3
+    /// The first few light the stage and always stay.
+    fixed: u64
 }
 
 /// Keeps the nearest `MAX_LIGHTS`. `cone` is the cosine of the beam's half angle, or -2 for all round.
@@ -339,8 +453,7 @@ fn Lights.add(mut l: Lights, mut out: [f32], pos: math.Vec3, reach: f32, colour:
     if l.count == MAX_LIGHTS {
         let worst = pos.distance(l.eye)
         slot = MAX_LIGHTS
-        // The first seven light the stage and always stay.
-        for i in 7..MAX_LIGHTS {
+        for i in l.fixed..MAX_LIGHTS {
             let at = LIGHTS_AT + i * 12
             let far = math.Vec3.new(out[at], out[at + 1], out[at + 2]).distance(l.eye)
             if far > worst {
@@ -358,21 +471,39 @@ fn Lights.add(mut l: Lights, mut out: [f32], pos: math.Vec3, reach: f32, colour:
 }
 
 /// Fills in the lamps around the camera and returns how many there are.
-pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.Vec3, stage: math.Vec3, kick: f32, beat: f32, time: f32, dt: f32) -> u64 {
-    let l = Lights { count: 0, eye }
+pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.Vec3, show: Show, beat: f32, time: f32, dt: f32) -> u64 {
+    let stage = show.stage
+    let l = Lights { count: 0, eye, fixed: 7 }
     let all = math.Vec3.new(0.0, -1.0, 0.0)
-    let to_crowd = math.Vec3.new(world.arena.x - stage.x, 0.0, world.arena.z - stage.z).normalize_or_zero()
+    let to_crowd = show.facing
     let side = to_crowd.cross(math.Vec3.Y)
     let odd = std.f32.fract(std.f32.floor(beat) * 0.5) > 0.25
-    for i in 0..6u32 {
-        let k = i.to_f32() - 2.5
-        let red = (i % 2 == 0) == odd
-        let colour = if red { math.Vec3.new(4.2, 0.2, 0.1) } else { math.Vec3.new(1.3, 1.5, 2.1) }
-        let aim = to_crowd.add(side.scale(std.f32.sin(beat * 0.3927 + k * 1.3) * 0.7)).add(math.Vec3.new(0.0, -0.28, 0.0)).normalize_or_zero()
-        l.add(mut out, stage.add(to_crowd.scale(8.0)).add(side.scale(k * 9.0)).add(math.Vec3.new(0.0, 27.0, 0.0)), 230.0, colour.scale(0.5 + 3.0 * kick), aim, 0.80)
+    if show.rave > 0.0 {
+        for i in 0..8u32 {
+            let k = i.to_f32() - 3.5
+            let p = models.DOOM_LAMPS[i.to_u64()]
+            let at = stage.add(to_crowd.scale(p[0])).add(side.scale(p[2])).add(math.Vec3.new(0.0, p[1], 0.0))
+            let colour = party(std.f32.floor(beat / 8.0) * 0.21 + k * 0.17).lerp(show.wash, 0.5).scale(4.8 * show.power * mix(0.35, 1.0, show.energy))
+            let aim = to_crowd.add(side.scale(std.f32.sin(beat * 0.3927 + k * 1.3) * 0.7)).add(math.Vec3.new(0.0, -0.34, 0.0)).normalize_or_zero()
+            l.add(mut out, at, 330.0, colour.scale(0.8 + 1.9 * show.pulse), aim, 0.76)
+        }
+        // Footlights, and the flame cannons at the top of every phrase.
+        let fire = unit(1.0 - (beat - std.f32.floor(beat / 16.0) * 16.0) / 2.2) * show.energy
+        let foot = show.wash.scale(6.0 * show.power * (0.8 + 0.9 * show.pulse)).add(math.Vec3.new(5.0, 2.0, 0.45).scale(fire))
+        l.add(mut out, stage.add(to_crowd.scale(42.0)).add(math.Vec3.new(0.0, 5.0, 0.0)), 170.0, foot, to_crowd.scale(-1.0).add(math.Vec3.new(0.0, 0.7, 0.0)).normalize_or_zero(), 0.1)
+        l.fixed = 9
+    } else {
+        for i in 0..6u32 {
+            let k = i.to_f32() - 2.5
+            let red = (i % 2 == 0) == odd
+            let colour = (if red { math.Vec3.new(4.2, 0.2, 0.1) } else { math.Vec3.new(1.3, 1.5, 2.1) }).scale(show.power)
+            let aim = to_crowd.add(side.scale(std.f32.sin(beat * 0.3927 + k * 1.3) * 0.7)).add(math.Vec3.new(0.0, -0.28, 0.0)).normalize_or_zero()
+            l.add(mut out, stage.add(to_crowd.scale(8.0)).add(side.scale(k * 9.0)).add(math.Vec3.new(0.0, 27.0, 0.0)), 230.0, colour.scale(0.5 + 3.0 * show.pulse), aim, 0.80)
+        }
+        // Footlights that pick the stack itself out of the dark.
+        l.add(mut out, stage.add(to_crowd.scale(20.0)).add(math.Vec3.new(0.0, 2.0, 0.0)), 120.0, math.Vec3.new(4.6, 1.5, 0.8).scale(show.power * (0.7 + 1.6 * show.pulse)), to_crowd.scale(-1.0).add(math.Vec3.new(0.0, 1.1, 0.0)).normalize_or_zero(), 0.35)
     }
-    // Footlights that pick the stack itself out of the dark.
-    l.add(mut out, stage.add(to_crowd.scale(20.0)).add(math.Vec3.new(0.0, 2.0, 0.0)), 120.0, math.Vec3.new(4.6, 1.5, 0.8).scale(0.7 + 1.6 * kick), to_crowd.scale(-1.0).add(math.Vec3.new(0.0, 1.1, 0.0)).normalize_or_zero(), 0.35)
+    if show.heat > 0.0 { l.add(mut out, show.fall, 1500.0, math.Vec3.new(9.0, 4.6, 1.7).scale(show.heat), all, -2.0) }
     for i in 0..FLARES {
         let power = b.flares[i].power
         if power < 0.02 { continue }
@@ -394,6 +525,23 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
             let flicker = 0.75 + 0.25 * std.f32.sin(time * 13.0 + t.seed * 40.0) * std.f32.sin(time * 7.3)
             l.add(mut out, at.add(math.Vec3.new(0.0, 6.0, 0.0)), 48.0, math.Vec3.new(3.4, 1.05, 0.18).scale(fire * flicker), all, -2.0)
         }
+    }
+    // The coal plant's floodlights, which join in.
+    if show.yard > 0.0 {
+        // Big ones on the sides of the main building that we see, and one over the pad.
+        let from: [math.Vec3; 4] = [math.Vec3.new(706.0, 840.0, 292.0), math.Vec3.new(640.0, 838.0, 402.0), math.Vec3.new(508.0, 846.0, 372.0), math.Vec3.new(820.0, 862.0, 400.0)]
+        for i in 0..4u32 {
+            let at = from[i.to_u64()]
+            // Close to white, so that green cladding stays green; `plant_show` adds the colour.
+            let tint = show.rave * if i == 3 { 0.5 } else { 0.12 }
+            let glow = math.Vec3.new(74.0, 76.0, 60.0).lerp(show.wash.scale(90.0 + 90.0 * show.pulse), tint).scale(show.yard)
+            l.add(mut out, at, 240.0, glow, (if i == 3 { math.Vec3.new(748.0, 797.0, 425.0) } else { math.Vec3.new(598.0, 820.0, 298.0) }).sub(at).normalize_or_zero(), 0.55)
+        }
+    }
+    for i in 0..models.CHPP_LAMPS.len() {
+        let p = models.CHPP_LAMPS[i]
+        let glow = math.Vec3.new(8.0, 5.8, 3.3).lerp(show.wash.scale(6.0 + 8.0 * show.pulse), show.rave * 0.35).scale(show.yard)
+        l.add(mut out, math.Vec3.new(models.CHPP_X + p[0], models.CHPP_Y + p[1], models.CHPP_Z + p[2]), 85.0, glow, all, -0.3)
     }
     for i in 0..b.groups[1].count.to_u64() {
         let t = b.prop_list[b.groups[1].first.to_u64() + i]

@@ -1,62 +1,161 @@
 namespace metal
 
-/// Karplus-Strong string. The period of the lowest note (B1, 778 samples) fits the line.
+// The guitar and bass strings: waveguides with two polarisations, a
+// frequency-dependent loss, a little stiffness and a pitch that starts sharp.
+
+/// Stiffness all-pass coefficient and its delay in samples at low frequencies.
+const STIFF: f32 = -0.25
+const STIFF_DELAY: f32 = 1.6667
+
+/// One guitar string. The lowest note (B1, 778 samples) fits the lines.
 @repr(C)
-pub struct String6 {
-    line: [f32; 1024]
+pub struct Wire {
+    a: [f32; 1024]
+    b: [f32; 1024]
     write: u32
-    delay: f32
-    gain: f32
+    delay_a: f32
+    delay_b: f32
+    gain_a: f32
+    gain_b: f32
     cut: f32
-    low: f32
-    amp: f32
+    low_a: f32
+    low_b: f32
+    ap_a: f32
+    ap_b: f32
+    bend: f32
+    slide: f32
+    live: u32
 }
 
-pub fn String6.clear(mut s: String6) {
-    for i in 0..1024u64 { s.line[i] = 0.0 }
-    s.low = 0.0
-    s.amp = 0.0
+pub fn Wire.clear(mut s: Wire) {
+    for i in 0..1024u64 {
+        s.a[i] = 0.0
+        s.b[i] = 0.0
+    }
+    s.low_a = 0.0
+    s.low_b = 0.0
+    s.ap_a = 0.0
+    s.ap_b = 0.0
+    s.live = 0
 }
 
-/// Excites the string. `muted` is the palm mute: a dark, fast-dying loop.
-pub fn String6.pluck(mut s: String6, hz: f32, vel: f32, muted: bool, mut seed: u32) {
+/// Picks the string. `from` is where a slide starts, in semitones relative to
+/// the note; `hard` in 0..1 is how much of the pick's edge gets through.
+pub fn Wire.pluck(mut s: Wire, hz: f32, vel: f32, muted: bool, from: f32, mut seed: u32) {
     let period = SR / hz
-    let cut: f32 = if muted { 0.16 } else { 0.62 }
-    // The loop filter itself delays by (1 - c) / c samples at low frequencies.
-    s.delay = clampf(period - (1.0 - cut) / cut, 2.0, 1000.0)
+    let cut: f32 = if muted { 0.10 + 0.06 * unit(mut seed) } else { 0.52 + 0.2 * unit(mut seed) }
+    let lag = (1.0 - cut) / cut + STIFF_DELAY
+    s.delay_a = clampf(period - lag, 2.0, 1000.0)
+    s.delay_b = clampf(period * 1.0011 - lag, 2.0, 1000.0)
     s.cut = cut
-    s.gain = std.f32.exp(-6.9078 / (hz * if muted { 0.22 } else { 3.2 }))
-    s.amp = 1.0
-    s.low = 0.0
-    let n = period.to_u32() + 2
-    let pick = 0.11 + 0.05 * unit(mut seed)
+    let ring = if muted { 0.20 + 0.12 * unit(mut seed) } else { 2.8 }
+    s.gain_a = std.f32.exp(-6.9078 / (hz * ring))
+    s.gain_b = std.f32.exp(-6.9078 / (hz * ring * 1.7))
+    s.bend = (if muted { 0.022 } else { 0.010 }) * vel
+    s.slide = if from == 0.0 { 0.0 } else { std.f32.exp2(-from / 12.0) - 1.0 }
+    s.live = 1
+    s.low_a = 0.0
+    s.low_b = 0.0
+    let n = period.to_u32() + 4
+    let pick = 0.09 + 0.11 * unit(mut seed)
+    let angle = 0.15 + 0.7 * unit(mut seed)
+    let hard = 0.35 + 0.35 * unit(mut seed)
     let lp: f32 = 0.0
-    let w = s.write
+    let w = s.write.to_u64()
     for i in 0..n.to_u64() {
         let u = i.to_f32() / period
-        // Triangular displacement peaking at the pick point, plus pick noise.
+        // Displacement peaking where the pick is, plus its scratch.
         let tri = if u < pick { u / pick } else { (1.0 - u) / (1.0 - pick) }
-        lp += 0.45 * (noise(mut seed) - lp)
-        let at = (w.to_u64() + 1024 - n.to_u64() + i) & 1023
-        s.line[at] = vel * (0.75 * (tri - 0.5) + 0.5 * lp)
+        lp += hard * (noise(mut seed) - lp)
+        let x = vel * (0.7 * (tri - 0.5) + 0.6 * lp)
+        let at = (w + 1024 - n.to_u64() + i) & 1023
+        s.a[at] = x * (1.0 - angle * 0.5)
+        s.b[at] = x * angle
     }
 }
 
 /// Palm down on a ringing string.
-pub fn String6.stop(mut s: String6) {
-    s.gain = 0.9
-    s.cut = 0.25
+pub fn Wire.stop(mut s: Wire) {
+    s.gain_a = 0.86
+    s.gain_b = 0.86
+    s.cut = 0.2
 }
 
-pub fn String6.step(mut s: String6) -> f32 {
-    if s.amp == 0.0 { return 0.0 }
+pub fn Wire.step(mut s: Wire) -> f32 {
+    if s.live == 0 { return 0.0 }
+    s.bend = tiny(s.bend * 0.9993)
+    s.slide = tiny(s.slide * 0.99972)
+    let stretch = (1.0 + s.slide) * (1.0 - s.bend)
+    let w = s.write.to_u64()
+
+    let da = s.delay_a * stretch
+    let wa = da.to_u32()
+    let fa = da - wa.to_f32()
+    let ia = (w + 1024 - wa.to_u64()) & 1023
+    let xa = s.a[ia] * (1.0 - fa) + s.a[(ia + 1023) & 1023] * fa
+    s.low_a = tiny(s.low_a + s.cut * (xa - s.low_a))
+    let va = s.low_a * s.gain_a
+    let oa = STIFF * va + s.ap_a
+    s.ap_a = tiny(va - STIFF * oa)
+    s.a[w] = oa
+
+    let db = s.delay_b * stretch
+    let wb = db.to_u32()
+    let fb = db - wb.to_f32()
+    let ib = (w + 1024 - wb.to_u64()) & 1023
+    let xb = s.b[ib] * (1.0 - fb) + s.b[(ib + 1023) & 1023] * fb
+    s.low_b = tiny(s.low_b + s.cut * (xb - s.low_b))
+    let vb = s.low_b * s.gain_b
+    let ob = STIFF * vb + s.ap_b
+    s.ap_b = tiny(vb - STIFF * ob)
+    s.b[w] = ob
+
+    s.write = ((w + 1) & 1023).to_u32()
+    xa + xb
+}
+
+/// A picked bass string, long enough for the low B an octave below the guitar.
+@repr(C)
+pub struct BassWire {
+    line: [f32; 2048]
+    write: u32
+    delay: f32
+    gain: f32
+    low: f32
+}
+
+pub fn BassWire.clear(mut s: BassWire) {
+    for i in 0..2048u64 { s.line[i] = 0.0 }
+    s.low = 0.0
+    s.gain = 0.0
+}
+
+pub fn BassWire.pluck(mut s: BassWire, hz: f32, vel: f32, muted: bool, mut seed: u32) {
+    let period = SR / hz
+    s.delay = clampf(period - 1.0, 2.0, 2040.0)
+    s.gain = std.f32.exp(-6.9078 / (hz * if muted { 0.5 } else { 4.0 }))
+    s.low = 0.0
+    let n = period.to_u64() + 2
+    let lp: f32 = 0.0
+    let w = s.write.to_u64()
+    for i in 0..n {
+        let u = i.to_f32() / period
+        let tri = if u < 0.13 { u / 0.13 } else { (1.0 - u) / 0.87 }
+        lp += 0.3 * (noise(mut seed) - lp)
+        s.line[(w + 2048 - n + i) & 2047] = vel * (tri - 0.5 + 0.5 * lp)
+    }
+}
+
+pub fn BassWire.stop(mut s: BassWire) { s.gain = 0.9 }
+
+pub fn BassWire.step(mut s: BassWire) -> f32 {
     let whole = s.delay.to_u32()
     let frac = s.delay - whole.to_f32()
     let w = s.write.to_u64()
-    let at = (w + 1024 - whole.to_u64()) & 1023
-    let x = s.line[at] * (1.0 - frac) + s.line[(at + 1023) & 1023] * frac
-    s.low = tiny(s.low + s.cut * (x - s.low))
+    let at = (w + 2048 - whole.to_u64()) & 2047
+    let x = s.line[at] * (1.0 - frac) + s.line[(at + 2047) & 2047] * frac
+    s.low = tiny(s.low + 0.5 * (x - s.low))
     s.line[w] = s.low * s.gain
-    s.write = ((w + 1) & 1023).to_u32()
+    s.write = ((w + 1) & 2047).to_u32()
     x
 }

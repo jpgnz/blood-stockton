@@ -2,7 +2,7 @@ namespace sim
 
 pub const MAX_ZOMBIES: u64 = 16384
 pub const MAX_TRUCKS: u64 = 24
-pub const MAX_PARTICLES: u64 = 8192
+pub const MAX_PARTICLES: u64 = 16384
 pub const MAX_EVENTS: u64 = 64
 
 pub const EVENT_CRASH: u32 = 0
@@ -10,7 +10,8 @@ pub const EVENT_EXPLOSION: u32 = 1
 pub const EVENT_HORN: u32 = 2
 pub const EVENT_SPLAT: u32 = 3
 
-/// GPU instance, 32 bytes. `state`: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang.
+/// GPU instance, 32 bytes. `state`: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang,
+/// 6 gaze, 7 rave.
 /// `phase` is a 0..1 gait or beat cycle, tumble radians when flung, seconds when down.
 @repr(C) @derive(Copy)
 pub struct Zombie {
@@ -146,12 +147,31 @@ pub struct Mote {
     alpha: f32
 }
 
+/// Per-truck state for contact settling, flips and the later acts.
+@repr(C) @derive(Copy)
+pub struct Haul {
+    push_x: f32
+    push_z: f32
+    push_yaw: f32
+    flip: f32
+    flip_rate: f32
+    flip_goal: f32
+    vy: f32
+    hop: f32
+    along: f32
+    lane: f32
+    cruise: f32
+    role: u32
+    spot: f32
+    horn: f32
+}
+
 /// The whole simulation. Valid when zeroed; call `init` before `step`.
 @repr(C)
 pub struct World {
     zombies: [Zombie; 16384]
     trucks: [Truck; 24]
-    particles: [Particle; 8192]
+    particles: [Particle; 16384]
     events: [Event; 64]
     zombie_count: u32
     truck_count: u32
@@ -178,10 +198,32 @@ pub struct World {
     arena: Arena
     bodies: [Body; 16384]
     rigs: [Rig; 24]
-    motes: [Mote; 8192]
+    motes: [Mote; 16384]
     cell_start: [u32; 65537]
     cell_of: [u32; 16384]
     sorted: [u32; 16384]
     sorted_x: [f32; 16384]
     sorted_z: [f32; 16384]
+    hauls: [Haul; 24]
+    act: u32
+    act_time: f32
+    gaze_x: f32
+    gaze_z: f32
+    route_len: u32
+    route_step: f32
+    route_entry: f32
+    ring_dust: f32
+    next_boom: f32
+    bar: u32
+    flips: u32
+    route: [[f32; 2]; 1024]
+    route_room: [[f32; 2]; 1024]
+    lane_mask: [u32; 1024]
+    obstacle_count: u32
+    obstacle_cell: f32
+    obstacle_origin: [f32; 2]
+    obstacle_list: [[f32; 4]; 128]
+    obstacle_mask: [u64; 8192]
+    heap_count: u32
+    heaps: [[f32; 4]; 16]
 }

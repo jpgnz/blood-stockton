@@ -56,3 +56,42 @@ test "truck footprints overlap along the shallow axis" {
     assert c.hit && close(c.nx, 1.0) && close(c.depth, 1.0) && c.px > 4.0 && c.px < 6.0
     assert touching(a, truck_at(0.0, 8.0, PI * 0.5)).hit
 }
+
+test "a truck lying on its side or roof is raised to stay on top of the ground" {
+    assert close(flip_lift(0.0), 0.0)
+    assert close(flip_lift(PI * 0.5), 3.5)
+    assert close(flip_lift(PI), 6.0)
+    assert dead(WRECK) && dead(TIPPED) && !dead(CHARGE)
+}
+
+test "turning takes the short way and is rate limited" {
+    assert close(turn_toward(3.0, 0.0 - 3.0, 1.0), 0.0 - 3.0)
+    assert close(turn_toward(0.0, 2.0, 0.5), 0.5)
+}
+
+test "catmull-rom passes through its middle points" {
+    assert close(catmull(0.0, 1.0, 3.0, 7.0, 0.0), 1.0)
+    assert close(catmull(0.0, 1.0, 3.0, 7.0, 1.0), 3.0)
+}
+
+test "the contact normal points from the first truck to the second" {
+    let a = truck_at(0.0, 0.0, 0.0)
+    let b = truck_at(0.0 - 10.0, 0.0, 0.0)
+    let c = touching(a, b, 0.0)
+    assert c.hit && close(c.nx, 0.0 - 1.0) && close(c.depth, 1.0)
+}
+
+test "the stage keep-out reaches 32 m forward, 49 m back and 63 m to each side" {
+    assert close(KEEP_FRONT, 32.0) && close(KEEP_BACK, 0.0 - 49.0) && close(KEEP_HALF, 63.0)
+}
+
+test "the stage faces the middle of the arena" {
+    let f = facing(Arena { x: 733.0, z: 458.0, radius: 110.0, stack_x: 813.0, stack_z: 509.0 })
+    assert absf(f[0] + 0.843) < 0.002 && absf(f[1] + 0.537) < 0.002
+}
+
+test "heading off the middle of the pad is clear of the stage" {
+    let f = facing(Arena { x: 733.0, z: 458.0, radius: 110.0, stack_x: 813.0, stack_z: 509.0 })
+    assert close(f[0] * f[0] + f[1] * f[1], 1.0)
+    assert lap_length() > 500.0
+}

@@ -23,11 +23,19 @@ struct Out {
   @location(5) @interpolate(flat) mood: vec4f,  // glow strength, char, blood, seed
 }
 
+// A place on the second stage in the world.
+fn on_stage(p: vec3f) -> vec3f {
+  let front = vec3f(f.party.z, 0.0, f.party.w);
+  return f.stage.xyz + front * p.x + vec3f(0.0, p.y, 0.0) + vec3f(-front.z, 0.0, front.x) * p.z;
+}
+
 const NOWHERE = Posed(vec3f(0.0, -1e6, 0.0), vec3f(0, 1, 0));
 
 fn out(q: Posed, v: Vert, mood: vec4f) -> Out {
   let rel = q.pos - f.cam.xyz;
-  return Out(f.vp * vec4f(rel, 1.0), q.pos, q.nrm, pow(v.color.rgb, vec3f(2.2)), v.pos, (v.part >> 8u) & 255u, mood);
+  let mat = (v.part >> 8u) & 255u;
+  // On the screens the colour is a place on the panel, not a colour.
+  return Out(f.vp * vec4f(rel, 1.0), q.pos, q.nrm, select(pow(v.color.rgb, vec3f(2.2)), v.color.rgb, mat == 6u), v.pos, mat, mood);
 }
 fn shade_at(q: Posed) -> vec4f { return f.shadow * vec4f(q.pos - f.shadow_at.xyz, 1.0); }
 
@@ -57,20 +65,29 @@ fn walker(v: Vert, i: Walker) -> Posed {
   let q = zombie_pose(v.part & 255u, v.pos, v.nrm, i.state.x, i.state.y, i.state.w);
   return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
 }
+fn stick(seed: f32) -> vec3f { return party(floor(fract(seed * 7.7) * 6.0) / 6.0) * 1.6; }
 @vertex fn vs_zombie(v: Vert, i: Walker) -> Out {
   let s = i.state.w;
   var o = out(walker(v, i), v, vec4f(5.0, 0.0, 0.3 + 0.7 * fract(s * 5.7), s));
   let tint = vec3f(fract(s * 13.1), fract(s * 23.3), fract(s * 41.9));
   o.color *= 0.55 + 0.75 * tint;
+  if ((v.part & 255u) == 14u) { o.color = stick(s); }
   return o;
 }
 @vertex fn cast_zombie(v: Vert, i: Walker) -> @builtin(position) vec4f { return shade_at(walker(v, i)); }
 
-// Props reuse the zombie instance: `state` is 0 for still things, 1 for the stage and 2 for gulls.
+// Props reuse the zombie instance: `state` is 0 for still things, 1 for the stage, 2 for gulls, 3 for the second stage
+// and 4 for the coal plant.
+const SIGN = 60u;
+const SIGN_AT = vec3f(-5.0, 63.5, 0.0);
 fn prop(v: Vert, i: Walker) -> Posed {
   var q = Posed(v.pos, v.nrm);
   let part = v.part & 255u;
   if (i.state.y == 1.0) { q = speaker_pose(part, v.pos, v.nrm, f.weather.y); }
+  if (i.state.y == 3.0 && part == SIGN) {
+    // It lights up out of nothing once the rest has opened.
+    q.pos = SIGN_AT + (q.pos - SIGN_AT) * smoothstep(0.8, 1.0, f.party.y);
+  } else if (i.state.y == 3.0) { q = doom_pose(part, v.pos, v.nrm, f.weather.y, f.weather.z, f.party.y); }
   if (i.state.y == 2.0) { q = gull_pose(part, v.pos, v.nrm, i.state.x); }
   return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
 }
@@ -78,7 +95,7 @@ fn prop(v: Vert, i: Walker) -> Posed {
   let part = v.part & 255u;
   var glow = 7.0;
   if (i.state.y == 1.0) {
-    glow = 2.0 + 8.0 * f.weather.y;
+    glow = 2.0 + 8.0 * f.wash.w;
     // Lights chase along the rig, swapping on every beat.
     if (part == 3u || part == 4u) {
       let on = fract(floor(v.pos.z * 0.6 + v.pos.y * 0.3) * 0.5 + floor(f.weather.z) * 0.5);
@@ -87,24 +104,144 @@ fn prop(v: Vert, i: Walker) -> Posed {
   }
   var o = out(prop(v, i), v, vec4f(glow, 0.0, 0.0, i.state.w));
   if (i.state.y == 2.0) { o.color *= 2.4; }
+  if (i.state.y == 4.0) { o.mood = vec4f(mix(7.0, (8.0 + 9.0 * f.wash.w) * mix(0.35, 1.0, f.arena.w), f.party.x) * mix(0.3, 1.0, smoothstep(10.0, 80.0, distance(o.world, f.cam.xyz))), 0.0, -1.0, i.state.w); }
+  if (i.state.y == 3.0) {
+    glow = (4.0 + 5.0 * f.wash.w) * mix(0.2, 1.0, smoothstep(10.0, 150.0, distance(o.world, f.cam.xyz)));
+    // White hot on the way down, hottest underneath, then slowly cooling.
+    let cooling = select(0.0, exp(-f.nova.w * 0.16), f.nova.w >= 0.0);
+    let low = 1.0 - smoothstep(-6.0, 62.0, v.pos.y);
+    o.mood = vec4f(glow * f.stage.w, -max(f.fall.w * (0.35 + low), cooling * low * low * 1.3), 0.0, i.state.w);
+  }
   return o;
 }
 @vertex fn cast_prop(v: Vert, i: Walker) -> @builtin(position) vec4f { return shade_at(prop(v, i)); }
+
+// The size of each LED panel in metres.
+const PANELS = array<vec2f, 8>(vec2f(23.0, 10.6), vec2f(23.0, 10.6), vec2f(12.0, 12.0), vec2f(46.0, 3.4), vec2f(16.0, 8.0), vec2f(11.2, 2.0), vec2f(10.0, 14.0), vec2f(22.0, 3.9));
+// NIGHT SHIFT in letters of 3 x 5, a bit for each dot from the bottom right.
+const WORDS = array<u32, 12>(0x6B6Du, 0x7497u, 0x396Bu, 0x5BEDu, 0x7492u, 0u, 0x388Eu, 0x5BEDu, 0x7497u, 0x79A4u, 0x7492u, 0u);
+fn words(at: vec2f) -> f32 {
+  let letter = floor(at.x / 4.0);
+  let d = vec2i(floor(vec2f(at.x - letter * 4.0, at.y)));
+  if (d.x > 2 || d.y < 0 || d.y > 4) { return 0.0; }
+  let n = u32(letter - floor(letter / 12.0) * 12.0);
+  return f32((WORDS[n] >> u32(d.y * 3 + 2 - d.x)) & 1u);
+}
+// DJ GecKo in letters of 5 x 7: four rows from the bottom, then three.
+const NAME = array<vec2u, 8>(vec2u(0x8C63Eu, 0x7A31u), vec2u(0x10A4Cu, 0x1C42u), vec2u(0x0u, 0x0u), vec2u(0xBC62Eu, 0x3A30u), vec2u(0x8FE0Eu, 0xEu), vec2u(0x8C22Eu, 0xEu), vec2u(0xC5251u, 0x4654u), vec2u(0x8C62Eu, 0xEu));
+fn dj(at: vec2f, first: i32, count: i32) -> f32 {
+  let letter = i32(floor(at.x / 6.0));
+  let d = vec2i(floor(vec2f(at.x - f32(letter) * 6.0, at.y)));
+  if (letter < 0 || letter >= count || d.x > 4 || d.y < 0 || d.y > 6) { return 0.0; }
+  let rows = NAME[first + letter];
+  let row = select(rows.x >> u32(d.y * 5), rows.y >> u32(d.y * 5 - 20), d.y > 3);
+  return f32((row >> u32(4 - d.x)) & 1u);
+}
+// The name, `q` across and up the panel: on two lines where there is room.
+fn name(q: vec2f, size: vec2f) -> f32 {
+  let p = (q - 0.5) * size;
+  if (size.x < size.y * 3.0) {
+    let dot_size = min(size.x / 30.0, size.y / 15.5);
+    let at = p / dot_size;
+    return max(dj(at + vec2f(5.5, -0.5), 0, 2), dj(at + vec2f(14.5, 7.5), 3, 5));
+  }
+  return dj(p / min(size.x / 49.0, size.y / 8.4) + vec2f(23.5, 3.5), 0, 8);
+}
+// What the screens show: a new picture every four bars, all of it moving on the beat.
+fn led(q: vec2f, exact: vec2f, id: u32) -> vec3f {
+  let beat = f.weather.z;
+  let kick = f.weather.y;
+  let show = floor(beat / 16.0);
+  let size = PANELS[min(id, 7u)];
+  // The desk and the sign always say who is playing, and the wings do for the first four bars of every sixteen.
+  if (id == 5u || id == 7u || (id < 2u && show % 4.0 == 1.0)) {
+    let glow = party(show * 0.27 + exact.y * 0.12 + select(0.0, 0.5, id > 1u));
+    return (mix(glow, vec3f(1.0), 0.55) * name(exact, size) * (1.7 + 1.3 * f.wash.w) + glow * 0.05) * max(f.stage.w, 0.35 * f.party.x);
+  }
+  // Long panels repeat the picture so that it is never stretched.
+  let copies = max(1.0, round(size.x / size.y * 0.5));
+  let c = vec2f((fract(q.x * copies) * 2.0 - 1.0) * size.x / (size.y * copies), q.y * 2.0 - 1.0);
+  let mode = (show + f32(id / 2u) * 2.0) % 6.0;
+  let hue = show * 0.27 + f32(id) * 0.11;
+  var v = 0.0;
+  if (mode < 1.0) {
+    v = step(q.y, 0.12 + 0.85 * noise(vec2f(floor(q.x * size.x) * 3.1, floor(beat * 4.0))) * (0.35 + kick));
+  } else if (mode < 2.0) {
+    v = step(0.5, fract(length(c) * 2.0 - beat * 0.5));
+  } else if (mode < 3.0) {
+    // A skull with a jaw that drops on the kick.
+    let s = c * 1.05 + vec2f(0.0, -0.12);
+    let jaw = vec2f(s.x, s.y + 0.62 + kick * 0.22);
+    let head = step(length(s * vec2f(1.0, 1.05)), 0.62) + step(max(abs(jaw.x) - 0.32, abs(jaw.y) - 0.14), 0.0);
+    let holes = step(length(vec2f(abs(s.x) - 0.25, s.y + 0.02)), 0.16) + step(abs(s.x) + abs(s.y + 0.27) * 0.8, 0.09);
+    let teeth = step(max(abs(jaw.x) - 0.28, abs(jaw.y - 0.10) - 0.05), 0.0) * step(0.5, fract(jaw.x * 9.0));
+    v = clamp(head, 0.0, 1.0) * (1.0 - clamp(holes + teeth, 0.0, 1.0));
+  } else if (mode < 4.0) {
+    v = step(0.5, fract((c.x * sign(c.y) + c.y) * 1.5 + beat));
+  } else if (mode < 5.0) {
+    // The words slide past, two dots a beat.
+    let tall = select(9.0, 7.0, size.y < 4.0);
+    v = words(vec2f(q.x * size.x / size.y * tall + floor(beat * 4.0), q.y * tall - (tall - 5.0) * 0.5));
+  } else {
+    v = step(0.62, noise(q * size * 0.45 + vec2f(0.0, beat * 1.5))) * (0.5 + kick);
+  }
+  let back = party(hue + 0.5) * 0.05;
+  return (back + party(hue + q.y * 0.15) * v * (1.2 + 1.9 * f.wash.w)) * f.stage.w;
+}
+
+// The rave on the coal plant: colour washing up the walls, and the stage's lasers raking across them.
+fn plant_show(at: vec3f, n: vec3f) -> vec3f {
+  let beat = f.weather.z;
+  let rel = at - f.stage.xyz;
+  let ahead = dot(rel.xz, f.party.zw);
+  let across = dot(rel.xz, vec2f(-f.party.w, f.party.z));
+  let wall = 1.0 - abs(n.y);
+  let up = exp(-max(at.y - 800.0, 0.0) / 26.0);
+  let band = 0.55 + 0.45 * sin(at.y * 0.16 - beat * 0.7854);
+  var c = f.wash.rgb * wall * (0.25 + 0.60 * up) * band * (0.5 + f.wash.w);
+  let faces = smoothstep(0.0, 0.3, dot(n, -normalize(rel)));
+  for (var i = 0u; i < 5u; i++) {
+    let k = f32(i);
+    let yaw = 0.20 + 0.26 * sin(beat * 0.3927 + k * 1.31);
+    let off = abs(across * cos(yaw) - ahead * sin(yaw));
+    let rise = 0.075 + 0.075 * sin(beat * 0.7854 + k * 2.1);
+    let over = abs(rel.y - 25.0 - rise * ahead + 25.0 * rise);
+    let line = smoothstep(0.55, 0.1, off) + smoothstep(0.45, 0.1, over) * step(3.0, k);
+    c += party(floor(beat / 8.0) * 0.21 + k * 0.23) * line * faces * 1.6;
+  }
+  return c * f.arena.w;
+}
 
 @fragment fn fs(o: Out) -> @location(0) vec4f {
   let rel = o.world - f.cam.xyz;
   let dist = length(rel);
   let view = -rel / dist;
-  let n = normalize(o.nrm);
+  var n = normalize(o.nrm);
   var c = o.color;
-  if (o.mat == 2u) { return vec4f(fog(c * o.mood.x * (1.0 - o.mood.y * 0.7), rel), 1.0); }
+  if (o.mat == 6u) {
+    // An LED wall. The vertex colour holds where on the panel we are.
+    let id = u32(round(o.color.z * 255.0));
+    let cells = floor(PANELS[min(id, 7u)] * 4.0);
+    let at = o.color.xy * cells;
+    let dot_shape = smoothstep(0.55, 0.30, length(fract(at) - 0.5));
+    let q = (floor(at) + 0.5) / cells;
+    return vec4f(fog(led(q, o.color.xy, id) * mix(dot_shape * 2.2, 0.75, smoothstep(40.0, 160.0, dist)), rel), 1.0);
+  }
+  if (o.mat == 2u) { return vec4f(fog(c * o.mood.x * (1.0 - max(o.mood.y, 0.0) * 0.7), rel), 1.0); }
   var gloss = 0.15;
   var metal = 0.0;
   if (o.mat == 1u) { gloss = 0.45; metal = 0.35; }
   if (o.mat == 3u) { gloss = 0.30; }
   if (o.mat == 4u) { gloss = 0.08; }
   if (o.mat == 5u) { gloss = 0.95; metal = 0.6; }
-  if (dist < 160.0) {
+  if (o.mat == 8u) {
+    // Coal. The plant stands square to the map, so its own space is the world's.
+    let s = surface(o.mat, o.local, n, dist);
+    n = s.nrm;
+    c *= s.tint * 0.45;
+    gloss = 1.0 - s.rough;
+  }
+  if (dist < 160.0 && o.mat != 8u) {
     let side = o.local.xy + o.local.zz * vec2f(0.7, 0.4);
     let dirt = fbm(side * 1.7 + o.mood.w * 37.0, 4);
     let mud = smoothstep(3.6, 0.2, o.local.y) * step(2.5, o.mood.x) * step(o.mood.x, 4.99);
@@ -114,14 +251,17 @@ fn prop(v: Vert, i: Walker) -> Posed {
     gloss = mix(gloss, 0.85, gore * step(0.01, o.mood.z));
     gloss *= 1.2 - dirt;
   }
-  c = mix(c, vec3f(0.012, 0.010, 0.010), o.mood.y * 0.92);
+  c = mix(c, vec3f(0.012, 0.010, 0.010), max(o.mood.y, 0.0) * 0.92);
   var lit = light(o.world, n, view, c, gloss, metal);
+  if (o.mood.z < -0.5 && f.party.x > 0.0) { lit += level_off(plant_show(o.world, n), 0.8, 1.2) * (0.04 + 2.0 * c); }
   // A red rim from the burning sky keeps silhouettes readable.
   let rim = pow(max(1.0 - max(dot(n, view), 0.0), 0.0), 3.0) * f.shadow_at.w;
-  lit += vec3f(0.30, 0.030, 0.010) * rim * (0.35 + 0.9 * f.weather.y) * max(n.y + 0.5, 0.0);
+  lit += vec3f(0.30, 0.030, 0.010) * rim * (0.35 + 0.9 * f.wash.w) * max(n.y + 0.5, 0.0) * select(1.0, 0.2, o.mat == 8u);
   // Embers in the wrecks.
   let ember = smoothstep(0.62, 0.85, noise(o.local.xz * 2.1 + o.local.y) * (0.8 + 0.25 * sin(f.cam.w * 6.0 + o.local.x)));
   lit += vec3f(2.2, 0.42, 0.05) * ember * step(0.9, o.mood.y);
+  let heat = max(-o.mood.y, 0.0);
+  lit += vec3f(4.0, 1.05, 0.16) * heat * heat * (0.5 + noise(o.local.zy * 0.4 + f.cam.w * 0.3));
   return vec4f(fog(lit, rel), 1.0);
 }
 
@@ -144,7 +284,7 @@ fn corner(i: u32) -> vec2f {
   let hot = step(1.0, max(color.r, max(color.g, color.b)));
   var c = color.rgb;
   if (hot < 0.5) {
-    var e = vec3f(0.045, 0.028, 0.030) + vec3f(0.12, 0.018, 0.008) * f.weather.y + vec3f(0.5, 0.6, 0.9) * f.weather.x * 0.5;
+    var e = vec3f(0.045, 0.028, 0.030) + vec3f(0.12, 0.018, 0.008) * f.wash.w + vec3f(0.5, 0.6, 0.9) * f.weather.x * 0.5;
     for (var k = 0u; k < u32(f.grade.z); k++) {
       let l = f.lights[k];
       let to = l.pos.xyz - at.xyz;
@@ -175,9 +315,9 @@ fn corner(i: u32) -> vec2f {
   let uv = corner(i);
   let k = f32(id);
   let along = uv.y * 0.5 + 0.5;
-  let across = normalize(f.stage.xz - f.arena.xy - f.arena.zz * 0.5);
+  let across = -f.party.zw;
   let side = vec3f(-across.y, 0.0, across.x);
-  let foot = f.stage.xyz + side * (k - 4.5) * 6.0 + vec3f(0, 34, 0);
+  let foot = select(f.stage.xyz + side * (k - 4.5) * 6.0 + vec3f(0, 34.0, 0), on_stage(BEAMS[id % 10u]), f.party.x > 0.0);
   let beat = f.weather.z;
   let swing = sin(beat * 0.3927 + k * 1.9) * 0.75;
   let nod = 0.35 + 0.35 * sin(beat * 0.19635 + k * 2.7);
@@ -185,14 +325,20 @@ fn corner(i: u32) -> vec2f {
   let p = foot + dir * along * 1100.0 - f.cam.xyz;
   let wide = normalize(cross(dir, normalize(p))) * max(mix(1.0, 26.0, along), length(p) * 0.0025);
   let red = step(0.5, fract(k * 0.5 + floor(beat * 0.25) * 0.5));
-  let color = mix(vec3f(0.55, 0.62, 0.80), vec3f(1.1, 0.06, 0.03), red);
-  return Puff(f.vp * vec4f(p + wide * uv.x, 1.0), vec2f(uv.x, along), vec4f(color * (0.16 + 0.75 * f.weather.y), f.stage.w), k, 1.0);
+  let color = mix(mix(vec3f(0.55, 0.62, 0.80), vec3f(1.1, 0.06, 0.03), red), party(k * 0.13 + floor(beat / 8.0) * 0.21) * 1.3, f.party.x);
+  var power = (0.16 + 0.75 * f.wash.w) * f.stage.w;
+  // One searchlight at a time in the breakdown.
+  let calm = f.party.x * step(0.01, f.arena.w) * (1.0 - smoothstep(0.25, 0.75, f.arena.w));
+  power = mix(power, 0.9 * step(abs(k - floor(beat / 8.0) % 10.0), 0.5), calm);
+  return Puff(f.vp * vec4f(p + wide * uv.x, 1.0), vec2f(uv.x, along), vec4f(color, power), k, 1.0);
 }
+// Fades out light that shines right past the lens, which would flood the picture.
+fn near_lens(p: Puff, from_m: f32, to_m: f32) -> f32 { return smoothstep(from_m, to_m, 1.0 / p.pos.w); }
 @fragment fn fs_beam(p: Puff) -> @location(0) vec4f {
   let edge = pow(max(1.0 - p.uv.x * p.uv.x, 0.0), 2.0);
   let smoke = 0.55 + 0.9 * fbm(vec2f(p.uv.y * 24.0 - f.cam.w * 0.6, p.uv.x * 0.7 + p.seed * 3.0), 3);
   let fall = pow(max(1.0 - p.uv.y, 0.0), 2.0) * smoothstep(0.0, 0.01, p.uv.y);
-  return vec4f(p.color.rgb * edge * smoke * fall * p.color.a, 0.0);
+  return vec4f(p.color.rgb * edge * smoke * fall * p.color.a * near_lens(p, 12.0, 90.0), 0.0);
 }
 
 // A jagged bolt from cloud to ground at (right.w, up.w); forward.w is a different number for each strike.

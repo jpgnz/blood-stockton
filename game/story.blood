@@ -50,22 +50,24 @@ const WESTPORT: f32 = 4.0
 
 @repr(C)
 pub struct Story {
-    phase: u32
-    clock: f32
-    since: f32
-    along: f32
-    dark: f32
-    gloom: f32
-    flash: f32
-    next_flash: f32
-    eye: math.Vec3
-    look: math.Vec3
-    shake: f32
+    phase: u32 = 0
+    clock: f32 = 0.0
+    since: f32 = 0.0
+    along: f32 = 0.0
+    dark: f32 = 0.0
+    gloom: f32 = 0.0
+    flash: f32 = 0.0
+    next_flash: f32 = 0.0
+    eye: math.Vec3 = math.Vec3.ZERO
+    look: math.Vec3 = math.Vec3.ZERO
+    shake: f32 = 0.0
     /// `shake` with its sudden starts softened.
-    rattle: f32
-    caption: u32
-    seed: u32
-    strike: [f32; 3]
+    rattle: f32 = 0.0
+    caption: u32 = 0
+    seed: u32 = 0
+    /// The rave has enough lights of its own, so the storm backs off.
+    raving: u32 = 0
+    strike: [f32; 3] = [0.0, 0.0, 0.0]
 }
 
 fn stop(i: i64) -> Stop {
@@ -208,10 +210,10 @@ fn Story.storm(mut s: Story, dt: f32) {
     s.flash *= std.f32.exp(-dt * 7.0)
     s.next_flash -= dt
     if s.next_flash < 0.0 {
-        s.flash = 0.35 + s.random() * 0.9
+        s.flash = (0.35 + s.random() * 0.9) * if s.raving != 0 { 0.22f32 } else { 1.0 }
         s.aim_bolt()
-        // Lightning often strikes twice.
-        s.next_flash = if s.random() < 0.45 { 0.08 + s.random() * 0.12 } else { 1.8 + s.random() * 6.0 }
+        // Lightning often strikes twice, but never fast enough to strobe.
+        s.next_flash = if s.random() < 0.35 && s.raving == 0 { 0.45 + s.random() * 0.3 } else { 2.5 + s.random() * 6.0 }
     }
 }
 
@@ -225,4 +227,4 @@ pub fn Story.place(s: Story) -> u32 {
     0
 }
 
-pub const CAPTIONS: [str; 5] = ["", "Buller Gorge", "Westport", "Birchfield", "Papahaua Range"]
+pub const CAPTIONS: [str; 6] = ["", "Buller Gorge", "Westport", "Birchfield", "Papahaua Range", "DJ GecKo"]

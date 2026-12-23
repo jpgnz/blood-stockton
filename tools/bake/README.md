@@ -15,7 +15,7 @@ for s in fetch bake path verify; do .scratch/linz/venv/bin/python tools/bake/$s.
 | `path.py` | `path.json`, the flight, checked for clearance and line of sight |
 | `verify.py` | decodes the outputs, asserts, renders previews into `.scratch/linz/preview` |
 
-Extents, including the arena, are in `common.py`. The arena is the working north pit: bare benches,
+Extents, including the arena and the coal plant yard, are in `common.py`. The arena is the working north pit: bare benches,
 coal stockpiles, no lake.
 
 - The corridor is DSM (bush canopy), but equals the mine DEM inside the mine patch, blending

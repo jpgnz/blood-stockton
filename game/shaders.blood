@@ -2,8 +2,8 @@
 namespace game
 
 /// Number of `f32` values in the `Frame` uniform.
-pub const FRAME_FLOATS: u64 = 468
-pub const MAX_LIGHTS: u64 = 32
+pub const FRAME_FLOATS: u64 = 676
+pub const MAX_LIGHTS: u64 = 48
 
 /// The per-frame uniform, sky, fog and lighting. `render.blood` fills `Frame` in this order.
 pub const COMMON: str = r#"
@@ -20,11 +20,15 @@ struct Frame {
   sun_col: vec4f,
   weather: vec4f,     // lightning, kick, beat, fog density
   view: vec4f,        // width, height, exposure, ride time
-  arena: vec4f,       // x0, z0, size, 0
+  arena: vec4f,       // x0, z0, size, how hard the rave is going 0..1
   west: vec4f,        // x0, z0, size, 0
   stage: vec4f,       // speaker stack position, strength
   grade: vec4f,       // fade, aberration, number of lights, gloom
-  lights: array<Light, 32>,
+  nova: vec4f,        // where the second stage lands, seconds since (negative before)
+  fall: vec4f,        // where it is on the way down, heat 0..1
+  party: vec4f,       // rave 0..1, unfolded 0..1, the way the stage faces (x, z)
+  wash: vec4f,        // the colour the rave paints everything, the slow pulse
+  lights: array<Light, 48>,
 }
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(0) @binding(1) var smooth_s: sampler;
@@ -54,6 +58,14 @@ fn fbm(p0: vec2f, octaves: i32) -> f32 {
   return sum;
 }
 
+// Rave colours, once round the wheel as `k` goes from 0 to 1.
+fn party(k: f32) -> vec3f {
+  let c = 0.5 + 0.5 * cos(6.2832 * (k + vec3f(0.0, 0.33, 0.67)));
+  return c * c;
+}
+// How bright the fireball still is.
+fn afterglow() -> f32 { return select(0.0, exp(-f.nova.w * 0.22), f.nova.w >= 0.0); }
+
 // Sky colour without clouds: also what distant things fade into.
 fn air(dir: vec3f) -> vec3f {
   let up = max(dir.y, 0.0);
@@ -65,9 +77,11 @@ fn air(dir: vec3f) -> vec3f {
   day = mix(day, sick, gloom);
   let to_stage = normalize(f.stage.xyz - f.cam.xyz + vec3f(0.01, 0, 0));
   let toward = pow(max(dot(normalize(dir.xz + 1e-4), normalize(to_stage.xz)), 0.0), 3.0);
-  let glow = vec3f(0.30, 0.018, 0.005) * exp(-up * 17.0) * (0.03 + 0.6 * toward * toward) * (0.7 + 0.8 * f.weather.y);
+  let red = mix(vec3f(0.30, 0.018, 0.005), f.wash.rgb * 0.24, f.party.x);
+  let glow = red * exp(-up * 17.0) * (0.03 + 0.6 * toward * toward) * (0.7 + 0.8 * f.wash.w);
   let storm = vec3f(0.006, 0.005, 0.008) + glow + vec3f(0.35, 0.40, 0.65) * f.weather.x * 0.12;
-  return mix(day, storm, dark);
+  let burn = vec3f(1.5, 0.52, 0.14) * afterglow() * exp(-up * 2.2) * (0.25 + toward);
+  return mix(day, storm + burn, dark);
 }
 
 fn sky(dir: vec3f) -> vec3f {
@@ -93,10 +107,15 @@ fn sky(dir: vec3f) -> vec3f {
     let cloud = smoothstep(cover, cover + 0.30, n * 0.75 + n2 * 0.30) * smoothstep(0.005, 0.10, dir.y);
     let day_cloud = mix(vec3f(0.95, 0.94, 0.92), vec3f(0.45, 0.52, 0.62), n2);
     let gloom_cloud = mix(vec3f(0.30, 0.26, 0.17), vec3f(0.07, 0.07, 0.06), n2);
-    let belly = vec3f(0.42, 0.030, 0.010) * pow(n2, 4.0) * (1.0 + 3.0 * f.weather.y) / (1.0 + r * 1.2);
+    let belly = mix(vec3f(0.42, 0.030, 0.010), f.wash.rgb * 0.5, f.party.x) * pow(n2, 4.0) * (1.0 + 3.0 * f.wash.w) / (1.0 + r * 1.2);
     let bolt = vec3f(0.75, 0.85, 1.3) * f.weather.x * pow(n, 2.0) * 1.1;
-    let storm_cloud = vec3f(0.014, 0.011, 0.016) * (0.4 + n) + belly + bolt;
+    let storm_cloud = vec3f(0.014, 0.011, 0.016) * (0.4 + n) + belly + bolt + vec3f(1.4, 0.45, 0.12) * afterglow() * pow(n2, 2.0);
     col = mix(col, mix(mix(day_cloud, gloom_cloud, f.grade.w), storm_cloud, dark), cloud * mix(0.85, 1.0, dark));
+  }
+  if (f.fall.w > 0.0) {
+    // The thing coming down lights the clouds from above and punches through them.
+    let near = max(dot(dir, normalize(f.fall.xyz - f.cam.xyz)), 0.0);
+    col += vec3f(1.0, 0.48, 0.16) * f.fall.w * (pow(near, 1400.0) * 5.0 + pow(near, 90.0) * 0.55 + pow(near, 9.0) * 0.10);
   }
   let to_sun = max(dot(dir, f.sun.xyz), 0.0);
   col += vec3f(1.0, 0.92, 0.75) * (smoothstep(0.99985, 0.99995, to_sun) * 30.0 + pow(to_sun, 400.0) * 1.5) * (1.0 - dark) * (1.0 - f.grade.w);
@@ -128,10 +147,17 @@ fn shadow(world: vec3f, n: vec3f) -> f32 {
 }
 
 // Light arriving at a surface: key light, sky and the nearby lamps. `gloss` 0..1.
+// Many lamps on one spot level off instead of burning out, and keep their colour. Below `knee` nothing changes.
+fn level_off(c: vec3f, knee: f32, room: f32) -> vec3f {
+  let m = max(c.r, max(c.g, c.b));
+  if (m <= knee) { return c; }
+  let over = m - knee;
+  return c * (knee + over * room / (over + room)) / m;
+}
 fn light(world: vec3f, n: vec3f, v: vec3f, albedo: vec3f, gloss: f32, metal: f32) -> vec3f {
   let dark = f.shadow_at.w;
   let sky_up = mix(vec3f(0.20, 0.26, 0.36), vec3f(0.17, 0.15, 0.10), f.grade.w);
-  let ambient = mix(sky_up, vec3f(0.028, 0.020, 0.030) + vec3f(0.10, 0.012, 0.004) * f.weather.y, dark) + vec3f(0.5, 0.6, 0.9) * f.weather.x * 0.16;
+  let ambient = mix(sky_up, vec3f(0.028, 0.020, 0.030) + vec3f(0.10, 0.012, 0.004) * f.wash.w, dark) + vec3f(0.5, 0.6, 0.9) * f.weather.x * 0.16;
   var diffuse = ambient * (0.65 + 0.35 * n.y);
   let power = mix(8.0, 90.0, gloss);
   let f0 = mix(vec3f(0.04), albedo, metal);
@@ -139,6 +165,8 @@ fn light(world: vec3f, n: vec3f, v: vec3f, albedo: vec3f, gloss: f32, metal: f32
   let key = max(dot(n, f.sun.xyz), 0.0) * f.sun.w * shadow(world, n);
   diffuse += f.sun_col.rgb * key;
   shine += f.sun_col.rgb * key * pow(max(dot(n, normalize(f.sun.xyz + v)), 0.0), power) * (power + 8.0) * 0.04 * gloss;
+  var lamps = vec3f(0);
+  var glints = vec3f(0);
   for (var i = 0u; i < u32(f.grade.z); i++) {
     let l = f.lights[i];
     let to = l.pos.xyz - world;
@@ -149,9 +177,11 @@ fn light(world: vec3f, n: vec3f, v: vec3f, albedo: vec3f, gloss: f32, metal: f32
     let fall = pow(1.0 - d2 / (reach * reach), 2.0) / (1.0 + d2 * 0.004);
     let cone = smoothstep(l.dir.w, mix(l.dir.w, 1.0, 0.35), dot(-dir, l.dir.xyz));
     let e = l.col.rgb * fall * cone * max(dot(n, dir) * 0.85 + 0.15, 0.0);
-    diffuse += e;
-    shine += e * pow(max(dot(n, normalize(dir + v)), 0.0), power) * (power + 8.0) * 0.04 * gloss;
+    lamps += e;
+    glints += e * pow(max(dot(n, normalize(dir + v)), 0.0), power) * (power + 8.0) * 0.04 * gloss;
   }
+  diffuse += level_off(lamps, 0.9, 1.3);
+  shine += level_off(glints, 4.0, 8.0);
   return albedo * (1.0 - metal * 0.7) * diffuse + f0 * shine;
 }
 
@@ -216,6 +246,8 @@ fn film(x: vec3f) -> vec3f {
     textureSampleLevel(src, smooth_s, s.uv, 0.0).g,
     textureSampleLevel(src, smooth_s, s.uv - split, 0.0).b);
   c += textureSampleLevel(bloom, smooth_s, s.uv, 0.0).rgb * mix(0.12, 0.30, dark);
+  // The flash: everything goes white, then the eye recovers.
+  if (f.nova.w >= 0.0) { c = c * (1.0 + 3.0 * exp(-f.nova.w * 1.6)) + vec3f(7.0, 6.0, 4.6) * exp(-f.nova.w * 2.6); }
   c *= f.view.z;
   c = film(c);
   let grey = dot(c, vec3f(0.2126, 0.7152, 0.0722));
@@ -223,6 +255,8 @@ fn film(x: vec3f) -> vec3f {
   c = mix(c, c * vec3f(1.05, 0.96, 0.92), dark);
   c *= 1.0 - dot(from_middle, from_middle) * mix(0.5, 1.1, dark);
   c = pow(max(c, vec3f(0)), vec3f(1.0 / 2.2));
+  // Nothing at all to see at first, because the crowd is moved while we are blind.
+  if (f.nova.w >= 0.0) { c = mix(c, vec3f(1.0), smoothstep(0.30, 0.05, f.nova.w)); }
   c += (hash2(s.pos.xy + fract(f.cam.w) * 100.0) - 0.5) * mix(0.012, 0.03, dark);
   return vec4f(c * f.grade.x, 1.0);
 }

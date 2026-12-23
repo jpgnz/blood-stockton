@@ -1,7 +1,7 @@
 // The sound host for metal.wasm. This one file is both halves: the page imports
 // `startMetal`, and the AudioWorklet loads it to get the processor.
 // See metal/README.md for the protocol.
-const PARAMS = ['distance', 'occlusion', 'dark', 'engines', 'horde', 'master']
+const PARAMS = ['distance', 'occlusion', 'dark', 'engines', 'horde', 'master', 'river', 'surf', 'gulls', 'wind']
 
 // Resolves to a connected AudioWorkletNode once the sound is ready to play.
 export async function startMetal(audio, { seed = 1, destination = audio.destination } = {}) {
@@ -38,7 +38,7 @@ class Metal extends Base {
   constructor(options) {
     super()
     const { module, seed = 1 } = options.processorOptions ?? {}
-    this.values = { distance: 1, occlusion: 0, dark: 0, engines: 0, horde: 0, master: 1 }
+    this.values = { distance: 1, occlusion: 0, dark: 0, engines: 0, horde: 0, master: 1, river: 0, surf: 0, gulls: 0, wind: 0.3 }
     this.ready = false
     this.blocks = 0
     this.port.onmessage = ({ data }) => this.message(data)
@@ -80,6 +80,9 @@ class Metal extends Base {
       if (this.e) this.send()
     } else if (!this.e) {
       return
+    } else if (m.type === 'seek') {
+      // For testing: jump to a bar counted from the drop.
+      this.e.met_seek(this.state, m.bar >>> 0)
     } else if (m.type === 'drop') {
       this.e.met_drop(this.state)
     } else if (m.type === 'hit') {
@@ -91,8 +94,8 @@ class Metal extends Base {
     const e = this.e
     if (!e) return true
     if (!this.ready) {
-      // One slice of the sample bank per block keeps the audio thread free.
-      if (e.met_prepare(this.state) >= 1) {
+      // A couple of slices of the sample bank per block; each is well under 1 ms.
+      if (e.met_prepare(this.state) >= 1 || e.met_prepare(this.state) >= 1) {
         this.ready = true
         this.port.postMessage({ type: 'ready' })
       }

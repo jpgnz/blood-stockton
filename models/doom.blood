@@ -1,0 +1,698 @@
+namespace models
+
+// The thing from space: a re-entry capsule that unfolds into a stage. Built fully open,
+// facing +x; doom_pose folds it. Feet and spikes reach 6 m below y = 0.
+
+pub const DOOM_HULL: u32 = 0
+pub const DOOM_SPIRE: u32 = 1
+pub const DOOM_JAW: u32 = 2
+pub const DOOM_HORN_L: u32 = 3
+pub const DOOM_HORN_R: u32 = 4
+pub const DOOM_TOWER_L: u32 = 5
+pub const DOOM_TOWER_R: u32 = 6
+pub const DOOM_WING_L: u32 = 7
+pub const DOOM_WING_R: u32 = 8
+/// Armour petals: front, left, right, front left, front right.
+pub const DOOM_PETAL_F: u32 = 9
+pub const DOOM_PETAL_L: u32 = 10
+pub const DOOM_PETAL_R: u32 = 11
+pub const DOOM_PETAL_FL: u32 = 12
+pub const DOOM_PETAL_FR: u32 = 13
+pub const DOOM_HALO: u32 = 14
+pub const DOOM_GEAR_L: u32 = 15
+pub const DOOM_GEAR_R: u32 = 16
+pub const DOOM_ARCH: u32 = 17
+pub const DOOM_LEGS: u32 = 18
+/// Rear armour petals: back, back left, back right.
+pub const DOOM_PETAL_B: u32 = 19
+pub const DOOM_PETAL_BL: u32 = 20
+pub const DOOM_PETAL_BR: u32 = 21
+/// The rose screen and the emitters on the spire, tucked away inside the folded nose.
+pub const DOOM_ROSE: u32 = 22
+pub const DOOM_BUTTRESS: u32 = 23
+/// Added to a part id on speaker cones, which pump as well as moving with their part.
+pub const DOOM_CONE: u32 = 64
+
+pub const DOOM_THROW: f32 = 0.7
+pub const DOOM_JAW_X: f32 = -7.0
+pub const DOOM_JAW_Y: f32 = 27.0
+pub const DOOM_HALO_X: f32 = -21.0
+pub const DOOM_HALO_Y: f32 = 41.0
+pub const DOOM_GEAR_X: f32 = -7.0
+pub const DOOM_GEAR_Y: f32 = 17.0
+pub const DOOM_GEAR_Z: f32 = 16.0
+pub const DOOM_HORN_Y: f32 = 40.0
+pub const DOOM_HORN_Z: f32 = 9.0
+
+pub const DOOM_LASERS: [[f32; 3]; 12] = [
+    [-2.0, 55.0, -24.0], [-2.0, 55.0, 24.0], [-7.0, 46.0, -37.0], [-7.0, 46.0, 37.0],
+    [-7.0, 36.0, -53.0], [-7.0, 36.0, 53.0], [1.0, 73.5, -33.0], [1.0, 73.5, 33.0],
+    [7.5, 34.5, -4.6], [7.5, 34.5, 4.6], [-14.0, 75.5, 0.0], [12.0, 17.0, 0.0],
+]
+pub const DOOM_FLAMES: [[f32; 3]; 12] = [
+    [10.0, 9.0, -25.0], [10.0, 9.0, -15.0], [10.0, 9.0, -9.5], [10.0, 9.0, 9.5],
+    [10.0, 9.0, 15.0], [10.0, 9.0, 25.0], [-4.0, 55.0, -28.0], [-4.0, 55.0, 28.0],
+    [-7.0, 43.0, -45.0], [-7.0, 43.0, 45.0], [-12.0, 62.0, -12.0], [-12.0, 62.0, 12.0],
+]
+pub const DOOM_BEAMS: [[f32; 3]; 10] = [
+    [-24.0, 9.0, -8.0], [-24.0, 9.0, 8.0], [-22.0, 9.0, -20.0], [-22.0, 9.0, 20.0],
+    [-12.0, 9.0, -34.0], [-12.0, 9.0, 34.0], [-12.0, 9.0, -48.0], [-12.0, 9.0, 48.0],
+    [-17.0, 54.0, -8.0], [-17.0, 54.0, 8.0],
+]
+pub const DOOM_LAMPS: [[f32; 3]; 8] = [
+    [2.0, 50.0, -24.0], [2.0, 50.0, 24.0], [-4.0, 33.0, -42.0], [-4.0, 33.0, 42.0],
+    [11.0, 6.0, -20.0], [11.0, 6.0, 20.0], [6.0, 44.0, 0.0], [10.0, 20.0, 0.0],
+]
+
+const D_HULL: u32 = 0xff403a38
+const D_PLATE: u32 = 0xff5c6068
+const D_SCORCH: u32 = 0xff1a1c22
+const D_BONE: u32 = 0xff8a9cac
+const D_BRASS: u32 = 0xff28589a
+const D_RUST: u32 = 0xff1e3a78
+const D_BLACK: u32 = 0xff121012
+const D_TRUSS: u32 = 0xff7c7874
+const D_CONE: u32 = 0xff343236
+const D_CHROME: u32 = 0xffb4b0ac
+const D_FIRE: u32 = 0xff0c60ff
+const D_HOT: u32 = 0xff30b4ff
+const D_RED: u32 = 0xff1414ff
+const D_WHITE: u32 = 0xfff0f4ff
+const D_CYAN: u32 = 0xffffd020
+const D_MAGENTA: u32 = 0xffd020ff
+
+fn mdl_dm(color: u32, part: u32) -> Pen { Pen { color, mat: METAL, part } }
+fn mdl_dg(color: u32, part: u32) -> Pen { Pen { color, mat: GLOW, part } }
+fn mdl_dx(color: u32, part: u32) -> Pen { Pen { color, part } }
+
+/// One of a plate colour's weathered shades, chosen by position.
+fn mdl_scrap(p: V3, part: u32) -> Pen {
+    let n: f32 = noise(p.mul(0.31).add(v3(211.0, 97.0, 173.0)))
+    let k: f32 = noise(p.mul(1.3).add(v3(37.0, 211.0, 89.0)))
+    let base: u32 = if n > 0.6 { D_RUST } else if n < 0.36 { D_HULL } else { D_PLATE }
+    mdl_dm(shade(base, 0.75 + 0.5 * k), part)
+}
+
+/// An LED panel with UVs from bottom left (a) to top right (c) in its vertex colours.
+fn mdl_screen(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, index: u32, part: u32) {
+    let n: V3 = b.sub(a).cross(d.sub(a)).unit()
+    let p: [V3; 4] = [a, b, c, d]
+    let at: [u32; 4] = [0; 4]
+    for i in 0..4u64 {
+        let u: u32 = if i == 1 || i == 2 { 255 } else { 0 }
+        let v: u32 = if i >= 2 { 255 } else { 0 }
+        at[i] = m.vert(p[i], n, Pen { color: rgb(u, v, index), mat: SCREEN, part })
+    }
+    m.quad_at(at[0], at[1], at[2], at[3])
+}
+
+/// A framed screen facing +x.
+fn mdl_wall_screen(mut m: Mesh, x: f32, z: f32, y: f32, w: f32, h: f32, index: u32, part: u32) {
+    let hw: f32 = w * 0.5
+    mdl_screen(mut m, v3(x, y, z + hw), v3(x, y, z - hw), v3(x, y + h, z - hw), v3(x, y + h, z + hw), index, part)
+    m.block(x - 0.8, y - 0.3, z - hw - 0.3, x - 0.05, y + h + 0.3, z + hw + 0.3, 0.0, mdl_dm(D_BLACK, part))
+    for side in [-1.0f32, 1.0] { m.beam(v3(x, y - 0.5, z + side * (hw + 0.3)), v3(x, y + h + 0.5, z + side * (hw + 0.3)), 0.6, 0.6, 0.15, mdl_dm(D_BRASS, part)) }
+    for yy in [y - 0.4f32, y + h + 0.4] { m.beam(v3(x, yy, z - hw - 0.6), v3(x, yy, z + hw + 0.6), 0.6, 0.6, 0.15, mdl_dm(D_BRASS, part)) }
+}
+
+fn mdl_spike(mut m: Mesh, base: V3, tip: V3, r: f32, part: u32) {
+    m.cyl(base, tip, r, 0.0, 5, false, mdl_dm(D_CHROME, part))
+}
+
+fn mdl_driver(mut m: Mesh, c: V3, r: f32, part: u32) {
+    let ax: V3 = v3(1.0, 0.0, 0.0)
+    m.lathe(c, ax, [[r * 1.18, 0.0], [r * 1.08, 0.3], [r, 0.02]], 10, mdl_dm(D_TRUSS, part))
+    let cone: u32 = part + DOOM_CONE
+    m.lathe(c, ax, [[r, 0.05], [r * 0.34, -0.45]], 10, mdl_dx(D_CONE, cone))
+    m.lathe(c, ax, [[r * 0.36, -0.45], [r * 0.24, -0.08], [0.0, 0.06]], 10, mdl_dm(D_CHROME, cone))
+}
+
+/// A speaker cabinet with its face at x = `front`, one big driver or four.
+fn mdl_cab_stack(mut m: Mesh, front: f32, z: f32, y: f32, w: f32, h: f32, four: bool, part: u32) {
+    m.block(front - 3.0, y + 0.08, z - w * 0.5 + 0.08, front, y + h - 0.08, z + w * 0.5 - 0.08, 0.2, mdl_dx(D_BLACK, part))
+    if four {
+        let r: f32 = std.f32.min(w, h) * 0.19
+        for i in 0..4u32 {
+            let dz: f32 = if i % 2 == 0 { -0.23 } else { 0.23 }
+            let dy: f32 = if i < 2 { 0.27 } else { 0.73 }
+            mdl_driver(mut m, v3(front + 0.12, y + h * dy, z + w * dz), r, part)
+        }
+    } else {
+        mdl_driver(mut m, v3(front + 0.12, y + h * 0.5, z), std.f32.min(w, h) * 0.37, part)
+    }
+    for side in [-1.0f32, 1.0] { m.beam(v3(front + 0.05, y + 0.2, z + side * (w * 0.5 - 0.2)), v3(front + 0.05, y + h - 0.2, z + side * (w * 0.5 - 0.2)), 0.18, 0.18, 0.0, mdl_dm(D_BRASS, part)) }
+}
+
+fn mdl_lamp_head(mut m: Mesh, at: V3, r: f32, color: u32, part: u32) {
+    m.cyl(at.add(v3(-1.2, 0.0, 0.0)), at, r * 0.6, r * 1.15, 8, true, mdl_dm(D_BLACK, part))
+    m.cyl(at, at.add(v3(0.15, 0.0, 0.0)), r, r * 0.7, 8, true, mdl_dg(color, part))
+}
+
+/// The emitter hardware under the game's spawn points.
+fn mdl_laser(mut m: Mesh, at: V3, part: u32) {
+    m.ball(at, v3(0.55, 0.55, 0.55), 8, 4, true, mdl_dg(D_CYAN, part))
+    m.cyl(at.add(v3(-0.3, -1.6, 0.0)), at.add(v3(0.0, -0.4, 0.0)), 0.5, 0.75, 6, true, mdl_dm(D_BLACK, part))
+}
+
+fn mdl_flamer(mut m: Mesh, at: V3, part: u32) {
+    m.cyl(at.add(v3(0.0, -2.0, 0.0)), at.add(v3(0.0, -0.3, 0.0)), 0.45, 0.45, 8, false, mdl_dm(D_TRUSS, part))
+    m.cyl(at.add(v3(0.0, -0.6, 0.0)), at, 0.5, 0.85, 8, false, mdl_dm(D_RUST, part))
+    m.lathe(at, v3(0.0, 1.0, 0.0), [[0.8, -0.05], [0.0, -0.4]], 8, mdl_dg(D_FIRE, part))
+}
+
+fn mdl_truss_run(mut m: Mesh, a: V3, b: V3, w: f32, part: u32) {
+    let d: V3 = b.sub(a).unit()
+    let side: V3 = d.cross(v3(1.0, 0.0, 0.0)).unit().mul(w * 0.5)
+    let pen: Pen = mdl_dm(D_TRUSS, part)
+    m.cyl(a.add(side), b.add(side), 0.28, 0.28, 4, false, pen)
+    m.cyl(a.sub(side), b.sub(side), 0.28, 0.28, 4, false, pen)
+    let n: u32 = (b.sub(a).length() / w).to_u32() + 1
+    for i in 0..n {
+        let p: V3 = a.mix(b, i.to_f32() / n.to_f32())
+        let q: V3 = a.mix(b, (i + 1).to_f32() / n.to_f32())
+        m.cyl(p.add(side), q.sub(side), 0.14, 0.14, 3, false, pen)
+        m.cyl(p.sub(side), p.add(side), 0.14, 0.14, 3, false, pen)
+    }
+}
+
+fn mdl_links(mut m: Mesh, a: V3, b: V3, sag: f32, n: u32, part: u32) {
+    let last: V3 = a
+    for i in 1..=n {
+        let t: f32 = i.to_f32() / n.to_f32()
+        let p: V3 = a.mix(b, t).add(v3(0.0, 0.0 - sag * 4.0 * t * (1.0 - t), 0.0))
+        let over: V3 = p.sub(last).mul(0.2)
+        m.beam(last.sub(over), p.add(over), if i % 2 == 0 { 0.6 } else { 0.18 }, if i % 2 == 0 { 0.18 } else { 0.6 }, 0.0, mdl_dm(D_HULL, part))
+        last = p
+    }
+}
+
+/// The deck, with its skirt of teeth and the screen strip, and the spikes it landed on.
+fn mdl_deck(mut m: Mesh) {
+    let part: u32 = DOOM_HULL
+    m.hexa([
+        v3(-26.0, 0.0, -26.0), v3(9.0, 0.0, -26.0), v3(-23.0, 7.0, -30.0), v3(11.0, 7.0, -30.0),
+        v3(-26.0, 0.0, 26.0), v3(9.0, 0.0, 26.0), v3(-23.0, 7.0, 30.0), v3(11.0, 7.0, 30.0),
+    ], 0.8, mdl_dm(D_HULL, part))
+    for i in 0..12u32 {
+        let z: f32 = -27.5 + i.to_f32() * 5.0
+        let p: V3 = v3(11.2, 6.6, z)
+        m.block(10.3, 0.6, z - 2.3, 10.55, 2.6, z + 2.3, 0.0, mdl_scrap(p, part))
+        for k in 0..3u32 {
+            let zz: f32 = z - 1.7 + k.to_f32() * 1.7
+            m.face(v3(11.3, 6.9, zz + 0.8), v3(11.0, 4.9, zz), v3(11.3, 6.9, zz - 0.8), mdl_dm(D_BONE, part))
+        }
+    }
+    mdl_wall_screen(mut m, 11.0, 0.0, 1.0, 46.0, 3.4, 3, part)
+    m.beam(v3(10.8, 7.2, -30.0), v3(10.8, 7.2, 30.0), 0.9, 0.7, 0.2, mdl_dm(D_BRASS, part))
+    for i in 0..7u32 {
+        let z: f32 = -24.0 + i.to_f32() * 8.0
+        mdl_links(mut m, v3(11.6, 7.0, z - 4.0), v3(11.6, 7.0, z + 4.0), 2.0, 9, part)
+    }
+    // Heat shield rim and the spikes driven into the crater.
+    m.lathe(v3(-8.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), [[6.0, -3.5], [17.0, -1.6], [21.0, 0.6], [19.0, 1.4]], 24, mdl_dm(D_SCORCH, part))
+    m.lathe(v3(-8.0, -0.05, 0.0), v3(0.0, 1.0, 0.0), [[11.0, -2.75], [13.0, -2.4]], 24, mdl_dg(D_FIRE, part))
+    for i in 0..10u32 {
+        let t: f32 = i.to_f32() / 10.0 * std.f32.TAU
+        let c: f32 = t.cos()
+        let s: f32 = t.sin()
+        m.cyl(v3(-8.0 + c * 15.0, 1.0, s * 22.0), v3(-8.0 + c * 19.0, -6.0, s * 27.0), 2.0, 0.0, 6, false, mdl_dm(D_SCORCH, part))
+    }
+    for p in DOOM_BEAMS {
+        if p[1] > 20.0 { continue }
+        let at: V3 = v3(p[0], p[1], p[2])
+        let part: u32 = if at.z < -25.0 { DOOM_WING_L } else if at.z > 25.0 { DOOM_WING_R } else { DOOM_HULL }
+        m.block(at.x - 1.5, 0.0, at.z - 1.5, at.x + 1.5, at.y - 1.0, at.z + 1.5, 0.4, mdl_dm(D_HULL, part))
+        m.cyl(at.add(v3(0.0, -1.0, 0.0)), at, 0.8, 1.3, 10, false, mdl_dm(D_BLACK, part))
+        m.lathe(at, v3(0.0, 1.0, 0.0), [[1.2, -0.1], [0.0, -0.1]], 10, mdl_dg(D_WHITE, part))
+    }
+    for i in 0..6u64 {
+        let p: [f32; 3] = DOOM_FLAMES[i]
+        mdl_flamer(mut m, v3(p[0], p[1], p[2]), part)
+    }
+    for i in 4..6u64 {
+        let p: [f32; 3] = DOOM_LAMPS[i]
+        mdl_lamp_head(mut m, v3(p[0], p[1], p[2]), 1.0, D_WHITE, part)
+    }
+}
+
+/// The cathedral behind the skull: buttresses, lancet windows, engines and the halo.
+fn mdl_nave(mut m: Mesh) {
+    let part: u32 = DOOM_HULL
+    m.hexa([
+        v3(-24.0, 7.0, -17.0), v3(-14.0, 7.0, -17.0), v3(-22.0, 50.0, -9.0), v3(-15.0, 50.0, -9.0),
+        v3(-24.0, 7.0, 17.0), v3(-14.0, 7.0, 17.0), v3(-22.0, 50.0, 9.0), v3(-15.0, 50.0, 9.0),
+    ], 0.7, mdl_dm(D_HULL, part))
+    // Scorched plating, row on row.
+    for row in 0..8u32 {
+        let y: f32 = 9.0 + row.to_f32() * 5.0
+        let half: f32 = 16.2 - row.to_f32() * 0.93
+        for col in 0..5u32 {
+            let z: f32 = (col.to_f32() - 2.0) * half * 0.4
+            let x: f32 = -14.0 - (y - 7.0) * 0.023
+            m.block(x - 0.3, y, z - half * 0.19, x + 0.25 + 0.4 * noise(v3(z * 0.3 + 50.0, y * 0.3, 7.0)), y + 4.6, z + half * 0.19, 0.2, mdl_scrap(v3(x, y, z), part))
+        }
+    }
+    for side in [-1.0f32, 1.0] {
+        for k in 0..3u32 {
+            let y: f32 = 46.0 - k.to_f32() * 9.0
+            let z: f32 = side * (10.0 + k.to_f32() * 2.2)
+            // Flying buttresses with pinnacles.
+            m.beam(v3(-18.0, y, z), v3(-25.0, y - 9.0, z + side * 7.0), 1.2, 1.6, 0.3, mdl_dm(D_PLATE, DOOM_BUTTRESS))
+            m.beam(v3(-25.0, 6.0, z + side * 7.0), v3(-25.0, y - 7.0, z + side * 7.0), 1.8, 1.8, 0.4, mdl_dm(D_HULL, DOOM_BUTTRESS))
+            mdl_spike(mut m, v3(-25.0, y - 7.0, z + side * 7.0), v3(-25.5, y + 2.0, z + side * 7.6), 1.0, DOOM_BUTTRESS)
+        }
+        for k in 0..3u32 {
+            let z: f32 = side * (13.0 - k.to_f32() * 3.4)
+            let y: f32 = 36.0 + k.to_f32() * 4.0
+            // Lancet windows burning behind the horns.
+            m.face(v3(-14.4, y, z + 0.9), v3(-14.4, y, z - 0.9), v3(-14.7, y + 8.0, z), mdl_dg(if k == 1 { D_MAGENTA } else { D_FIRE }, part))
+        }
+        // Engine bells.
+        for k in 0..2u32 {
+            let c: V3 = v3(-27.0, 20.0 - k.to_f32() * 7.0, side * (5.0 + k.to_f32() * 9.0))
+            m.lathe(c, v3(-0.45, -1.0, 0.0), [[1.6, -3.0], [2.2, -1.0], [3.4, 2.0], [4.3, 4.5], [3.8, 4.5], [2.9, 2.0], [1.6, -1.0], [0.0, -2.0]], 14, mdl_dm(D_SCORCH, part))
+            m.ball(c.add(v3(-0.6, -1.3, 0.0)), v3(1.9, 1.9, 1.9), 8, 4, true, mdl_dg(D_HOT, part))
+            m.beam(c.add(v3(0.8, 1.6, 0.0)), v3(-22.0, c.y + 5.0, c.z), 1.4, 1.4, 0.3, mdl_dm(D_BRASS, part))
+        }
+    }
+    // Ducts wound across the back.
+    for k in 0..5u32 {
+        let y: f32 = 14.0 + k.to_f32() * 7.5
+        m.cyl(v3(-24.5 + k.to_f32() * 0.35, y, -15.0 + k.to_f32()), v3(-24.5 + k.to_f32() * 0.35, y + 2.0, 15.0 - k.to_f32()), 0.8, 0.8, 8, true, mdl_dm(D_RUST, part))
+    }
+}
+
+/// The great ring behind it all, turning a notch on every beat.
+fn mdl_halo(mut m: Mesh) {
+    let part: u32 = DOOM_HALO
+    let c: V3 = v3(DOOM_HALO_X, DOOM_HALO_Y, 0.0)
+    let ax: V3 = v3(1.0, 0.0, 0.0)
+    m.lathe(c, ax, [[24.5, -0.8], [27.0, -0.8], [27.0, 0.8], [24.5, 0.8], [24.5, -0.8]], 48, mdl_dm(D_BRASS, part))
+    m.lathe(c, ax, [[23.2, 0.2], [24.0, 0.9]], 48, mdl_dg(D_FIRE, part))
+    for i in 0..24u32 {
+        let t: f32 = i.to_f32() / 24.0 * std.f32.TAU
+        let d: V3 = v3(0.0, t.cos(), t.sin())
+        m.beam(c.add(d.mul(26.8)), c.add(d.mul(29.5)), 1.4, 1.8, 0.0, mdl_dm(D_PLATE, part))
+        if i % 3 == 0 {
+            mdl_spike(mut m, c.add(d.mul(29.3)), c.add(d.mul(34.0)), 0.8, part)
+            m.beam(c.add(d.mul(12.0)), c.add(d.mul(24.6)), 0.8, 0.8, 0.0, mdl_dm(D_TRUSS, part))
+        }
+        if i % 2 == 0 { m.ball(c.add(d.mul(25.8)).add(v3(1.0, 0.0, 0.0)), v3(0.5, 0.7, 0.7), 6, 3, true, mdl_dg(if i % 4 == 0 { D_RED } else { D_WHITE }, part)) }
+    }
+}
+
+fn mdl_cog(mut m: Mesh, c: V3, r: f32, teeth: u32, part: u32) {
+    let ax: V3 = v3(1.0, 0.0, 0.0)
+    m.lathe(c, ax, [[r, -0.7], [r, 0.6], [r * 0.78, 0.6], [r * 0.74, 0.1], [r * 0.34, 0.1], [r * 0.3, 1.0], [0.0, 1.0]], 20, mdl_dm(D_BRASS, part))
+    for i in 0..teeth {
+        let t: f32 = i.to_f32() / teeth.to_f32() * std.f32.TAU
+        let d: V3 = v3(0.0, t.cos(), t.sin())
+        m.beam(c.add(d.mul(r * 0.96)), c.add(d.mul(r * 1.2)), r * 0.2, 1.1, 0.0, mdl_dm(D_BRASS, part))
+    }
+    for i in 0..5u32 {
+        let t: f32 = i.to_f32() / 5.0 * std.f32.TAU
+        let p: V3 = c.add(v3(0.3, t.cos() * r * 0.54, t.sin() * r * 0.54))
+        m.cyl(p, p.add(v3(0.35, 0.0, 0.0)), r * 0.14, r * 0.14, 8, true, mdl_dg(D_FIRE, part))
+    }
+}
+
+fn mdl_demon_horn(mut m: Mesh, s: f32, part: u32) {
+    let path: [[f32; 3]; 8] = [
+        [-6.0, DOOM_HORN_Y, DOOM_HORN_Z], [-6.0, 41.5, 16.0], [-5.0, 44.0, 23.0], [-4.0, 48.0, 29.0],
+        [-2.5, 54.0, 33.0], [-1.0, 61.0, 34.5], [0.0, 67.0, 34.0], [1.0, 73.0, 33.0],
+    ]
+    for i in 0..7u64 {
+        let a: V3 = v3(path[i][0], path[i][1], path[i][2] * s)
+        let b: V3 = v3(path[i + 1][0], path[i + 1][1], path[i + 1][2] * s)
+        let r0: f32 = 4.0 - i.to_f32() * 0.56
+        let r1: f32 = 4.0 - (i + 1).to_f32() * 0.56
+        let tone: u32 = shade(D_BONE, 1.0 - 0.07 * i.to_f32() + if i % 2 == 0 { 0.1 } else { -0.05 })
+        m.cyl(a, b, r0, r1, 10, false, mdl_dm(tone, part))
+        let d: V3 = b.sub(a).unit()
+        m.cyl(a, a.add(d.mul(1.1)), r0 * 1.16, r0 * 1.12, 10, true, mdl_dm(D_BRASS, part))
+        m.cyl(a.add(d.mul(1.3)), a.add(d.mul(1.7)), r0 * 1.07, r0 * 1.05, 10, false, mdl_dg(D_FIRE, part))
+        if i > 0 && i < 6 { mdl_spike(mut m, a, a.add(v3(0.0, -0.5, s).unit().cross(v3(1.0, 0.0, 0.0)).mul(s * (r0 + 3.0))), 0.7, part) }
+    }
+}
+
+/// The skull, its furnace eyes and the DJ booth in its mouth.
+fn mdl_demon(mut m: Mesh) {
+    let part: u32 = DOOM_HULL
+    // Cranium plates over a core.
+    m.ball(v3(-7.0, 36.0, 0.0), v3(8.0, 10.0, 11.0), 16, 10, true, mdl_dm(D_PLATE, part))
+    for s in [-1.0f32, 1.0] {
+        mdl_brow(mut m, s)
+        // Eye: a black socket, a furnace, a ring.
+        m.ball(v3(0.3, 34.2, s * 4.6), v3(1.8, 2.9, 3.0), 14, 6, true, mdl_dx(D_BLACK, part))
+        m.ball(v3(1.7, 34.2, s * 4.4), v3(0.9, 1.5, 1.7), 10, 5, false, mdl_dg(D_HOT, part))
+        m.ball(v3(2.3, 34.2, s * 4.3), v3(0.55, 1.1, 0.35), 8, 4, false, mdl_dg(D_RED, part))
+        m.lathe(v3(1.0, 34.2, s * 4.6), v3(1.0, 0.0, 0.0), [[3.6, -0.2], [3.3, 0.5], [2.8, 0.1]], 16, mdl_dm(D_BRASS, part))
+        mdl_demon_horn(mut m, s, if s < 0.0 { DOOM_HORN_L } else { DOOM_HORN_R })
+    }
+    // Nose.
+    m.face(v3(2.6, 31.6, 0.0), v3(2.6, 27.6, 2.0), v3(2.6, 27.6, -2.0), mdl_dx(D_BLACK, part))
+    m.hexa([
+        v3(0.0, 30.0, -0.9), v3(3.2, 30.0, -0.5), v3(-1.0, 40.0, -1.8), v3(1.4, 40.0, -1.2),
+        v3(0.0, 30.0, 0.9), v3(3.2, 30.0, 0.5), v3(-1.0, 40.0, 1.8), v3(1.4, 40.0, 1.2),
+    ], 0.3, mdl_dm(D_BONE, part))
+    // Upper jaw and fangs.
+    m.beam(v3(1.4, 26.8, -9.0), v3(1.4, 26.8, 9.0), 3.0, 2.2, 0.6, mdl_dm(D_BONE, part))
+    for i in 0..10u32 {
+        let z: f32 = -7.9 + i.to_f32() * 1.756
+        let long: f32 = if i == 1 || i == 8 { 7.0 } else if i == 4 || i == 5 { 2.0 } else { 3.0 }
+        m.cyl(v3(2.0, 26.0, z), v3(2.5, 26.0 - long, z), 0.85, 0.0, 6, false, mdl_dm(D_BONE, part))
+    }
+    // The gullet: a furnace wall with a screen, behind the booth.
+    m.block(-13.0, 13.0, -10.0, -9.0, 27.0, 10.0, 0.5, mdl_dx(D_BLACK, part))
+    mdl_screen(mut m, v3(-8.9, 17.5, 8.0), v3(-8.9, 17.5, -8.0), v3(-8.9, 25.5, -8.0), v3(-8.9, 25.5, 8.0), 4, part)
+    for s in [-1.0f32, 1.0] { m.cyl(v3(-7.0, 14.0, s * 9.2), v3(-7.0, 26.0, s * 9.2), 0.7, 0.7, 8, false, mdl_dg(D_MAGENTA, part)) }
+    // Booth floor, desk and the DJ.
+    m.block(-13.0, 12.0, -10.0, 6.0, 13.6, 10.0, 0.3, mdl_dm(D_HULL, part))
+    m.block(0.5, 13.6, -6.0, 3.5, 16.2, 6.0, 0.3, mdl_dm(D_BLACK, part))
+    mdl_screen(mut m, v3(3.6, 13.9, 5.6), v3(3.6, 13.9, -5.6), v3(3.6, 15.9, -5.6), v3(3.6, 15.9, 5.6), 5, part)
+    m.beam(v3(0.4, 16.35, -6.2), v3(0.4, 16.35, 6.2), 0.5, 0.3, 0.0, mdl_dm(D_BRASS, part))
+    for s in [-1.0f32, 1.0] {
+        m.lathe(v3(2.0, 16.3, s * 3.0), v3(0.0, 1.0, 0.0), [[1.3, 0.0], [1.2, 0.25], [0.0, 0.25]], 14, mdl_dm(D_CHROME, part))
+        m.ball(v3(2.9, 16.5, s * 0.8), v3(0.2, 0.2, 0.2), 6, 3, true, mdl_dg(D_CYAN, part))
+    }
+    mdl_dj(mut m, v3(-1.2, 13.6, 0.0), 4.3)
+    mdl_lamp_head(mut m, v3(10.0, 20.0, 0.0), 0.3, D_MAGENTA, DOOM_JAW)
+    m.beam(v3(5.5, 13.0, 0.0), v3(9.0, 19.0, 0.0), 0.3, 0.3, 0.0, mdl_dm(D_TRUSS, DOOM_JAW))
+    mdl_jaw(mut m)
+    mdl_lamp_head(mut m, v3(6.0, 44.0, 0.0), 1.4, D_RED, part)
+}
+
+/// Brow, cheek and temple armour for one side.
+fn mdl_brow(mut m: Mesh, s: f32) {
+    let part: u32 = DOOM_HULL
+    let bone: Pen = mdl_dm(D_BONE, part)
+    mdl_mirror_slab(mut m, s, -2.0, 2.4, [37.0, 0.6], [39.0, 9.5], [40.6, 0.4], [42.0, 9.0], mdl_dm(D_PLATE, part))
+    mdl_mirror_slab(mut m, s, -3.0, 1.0, [30.0, 8.2], [32.0, 11.6], [38.6, 8.6], [39.0, 11.2], bone)
+    mdl_mirror_slab(mut m, s, -2.0, 2.0, [27.6, 2.4], [28.4, 10.0], [31.2, 3.0], [31.0, 9.4], bone)
+    mdl_mirror_slab(mut m, s, -5.0, 0.0, [41.0, 0.4], [42.2, 7.0], [45.0, 0.4], [44.2, 5.0], bone)
+    for i in 0..5u32 {
+        let z: f32 = s * (1.6 + i.to_f32() * 1.8)
+        mdl_spike(mut m, v3(1.0, 40.4 + i.to_f32() * 0.3, z), v3(4.0, 41.6 + i.to_f32() * 0.9, z * 1.15), 0.55, part)
+    }
+}
+
+/// A slab from x0 to x1 whose face has corners (y, z): bottom inner, bottom outer, top
+/// inner, top outer, reflected to side `s`.
+fn mdl_mirror_slab(mut m: Mesh, s: f32, x0: f32, x1: f32, a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2], pen: Pen) {
+    m.hexa([
+        v3(x0, a[0], a[1] * s), v3(x1, a[0], a[1] * s), v3(x0, c[0], c[1] * s), v3(x1, c[0], c[1] * s),
+        v3(x0, b[0], b[1] * s), v3(x1, b[0], b[1] * s), v3(x0, d[0], d[1] * s), v3(x1, d[0], d[1] * s),
+    ], 0.35, pen)
+}
+
+/// The DJ: one of the horde, three times life size, headphones on, hands on the decks.
+fn mdl_dj(mut m: Mesh, at: V3, scale: f32) {
+    let body: Mesh = zombie()
+    let base: u32 = m.verts.len().to_u32()
+    for v in body.verts {
+        let part: u32 = v.part & 255
+        let p: V3 = vpos(v)
+        let n: V3 = vnrm(v)
+        if part == Z_UARM_L || part == Z_LARM_L || part == Z_UARM_R || part == Z_LARM_R {
+            let pivot: V3 = v3(0.0, Z_SHOULDER_Y, p.z)
+            p = p.sub(pivot).turned(2, 1.15).add(pivot)
+            n = n.turned(2, 1.15)
+        }
+        if part == Z_STICK || part == Z_HAT { p = v3(0.0, 1.2, 0.0) }
+        let w: V3 = at.add(p.mul(scale))
+        m.verts.push(Vertex { pos: [w.x, w.y, w.z], nrm: [n.x, n.y, n.z], part: DOOM_HULL | (v.part & 0xff00), ..v })
+    }
+    for i in body.indices { m.indices.push(base + i) }
+    let head: V3 = at.add(v3(0.0, 1.67 * scale, 0.0))
+    for s in [-1.0f32, 1.0] { m.ball(head.add(v3(0.0, 0.0, s * 0.45)), v3(0.4, 0.5, 0.25), 8, 4, true, mdl_dg(D_CYAN, DOOM_HULL)) }
+    m.beam(head.add(v3(0.0, 0.5, -0.45)), head.add(v3(0.0, 0.5, 0.45)), 0.3, 0.15, 0.0, mdl_dm(D_BLACK, DOOM_HULL))
+}
+
+fn mdl_jaw(mut m: Mesh) {
+    let part: u32 = DOOM_JAW
+    let bone: Pen = mdl_dm(D_BONE, part)
+    for s in [-1.0f32, 1.0] {
+        m.beam(v3(DOOM_JAW_X, DOOM_JAW_Y, s * 11.2), v3(-2.0, 13.5, s * 10.8), 2.2, 3.4, 0.6, bone)
+        m.beam(v3(-2.0, 13.5, s * 10.8), v3(6.5, 10.5, s * 8.0), 2.2, 2.8, 0.6, bone)
+        m.rod(v3(DOOM_JAW_X, DOOM_JAW_Y, s * 10.0), v3(DOOM_JAW_X, DOOM_JAW_Y, s * 13.0), 1.9, 14, mdl_dm(D_BRASS, part))
+        mdl_spike(mut m, v3(-2.0, 13.0, s * 11.5), v3(-3.0, 8.0, s * 16.0), 1.0, part)
+    }
+    m.beam(v3(7.0, 10.6, -8.6), v3(7.0, 10.6, 8.6), 3.0, 3.0, 0.8, bone)
+    for i in 0..9u32 {
+        let z: f32 = -7.2 + i.to_f32() * 1.8
+        let long: f32 = if i == 1 || i == 7 { 5.6 } else if i > 2 && i < 6 { 1.6 } else { 2.6 }
+        m.cyl(v3(7.3, 11.6, z), v3(7.8, 11.6 + long, z), 0.8, 0.0, 6, false, bone)
+    }
+    for i in 0..6u32 {
+        let z: f32 = -6.0 + i.to_f32() * 2.4
+        mdl_spike(mut m, v3(8.0, 9.8, z), v3(10.8, 7.8, z * 1.1), 0.5, part)
+    }
+}
+
+/// A colossal speaker tower with a crown of spikes and lamps.
+fn mdl_tower(mut m: Mesh, s: f32) {
+    let part: u32 = if s < 0.0 { DOOM_TOWER_L } else { DOOM_TOWER_R }
+    let z: f32 = s * 24.0
+    m.block(-9.0, 7.0, z - 5.6, -3.0, 50.0, z + 5.6, 0.5, mdl_dm(D_HULL, part))
+    for k in 0..3u32 { mdl_cab_stack(mut m, -1.0, z, 7.2 + k.to_f32() * 8.6, 10.0, 8.4, false, part) }
+    for k in 0..3u32 {
+        let y: f32 = 33.4 + k.to_f32() * 5.3
+        for c in [-2.5f32, 2.5] { mdl_cab_stack(mut m, -1.4, z + c, y, 4.9, 5.1, true, part) }
+    }
+    for side in [-1.0f32, 1.0] {
+        mdl_truss_run(mut m, v3(-0.5, 7.0, z + side * 5.9), v3(-0.5, 52.0, z + side * 5.9), 1.3, part)
+        for k in 0..5u32 { mdl_lamp_head(mut m, v3(0.8, 11.0 + k.to_f32() * 9.0, z + side * 5.9), 0.65, if k % 2 == 0 { D_RED } else { D_WHITE }, part) }
+    }
+    // Gothic crown.
+    m.block(-10.0, 49.5, z - 6.8, 0.0, 52.0, z + 6.8, 0.5, mdl_dm(D_PLATE, part))
+    for k in 0..5u32 {
+        let t: f32 = (k.to_f32() - 2.0) * 3.1
+        let h: f32 = 60.0 - (k.to_f32() - 2.0).abs() * 2.6
+        m.cyl(v3(-6.0, 52.0, z + t), v3(-6.0, h, z + t), 1.0, 0.0, 6, false, mdl_dm(D_BONE, part))
+    }
+    m.skull(v3(-0.2, 50.8, z), 4.2, 0.0, part)
+    mdl_links(mut m, v3(-0.5, 49.5, z - s * 5.8), v3(-2.0, 44.0, z - s * 15.0), 4.0, 14, part)
+    let laser: [f32; 3] = DOOM_LASERS[if s < 0.0 { 0u64 } else { 1 }]
+    mdl_laser(mut m, v3(laser[0], laser[1], laser[2]), part)
+    let flame: [f32; 3] = DOOM_FLAMES[if s < 0.0 { 6u64 } else { 7 }]
+    mdl_flamer(mut m, v3(flame[0], flame[1], flame[2]), part)
+    let lamp: [f32; 3] = DOOM_LAMPS[if s < 0.0 { 0u64 } else { 1 }]
+    mdl_lamp_head(mut m, v3(lamp[0], lamp[1], lamp[2]), 1.1, D_WHITE, part)
+}
+
+/// A wing: stepped stacks under a huge screen, out to 55 m.
+fn mdl_wing(mut m: Mesh, s: f32) {
+    let part: u32 = if s < 0.0 { DOOM_WING_L } else { DOOM_WING_R }
+    let tops: [f32; 4] = [44.0, 39.0, 35.0, 30.0]
+    for c in 0..4u32 {
+        let z: f32 = s * (33.3 + c.to_f32() * 6.2)
+        mdl_cab_stack(mut m, -5.0, z, 7.0, 6.1, 6.6, false, part)
+        mdl_cab_stack(mut m, -5.2, z, 13.6, 6.1, 5.4, true, part)
+        // Above the screen.
+        let top: f32 = tops[c.to_u64()]
+        let y: f32 = 31.4
+        if top - y > 3.0 { mdl_cab_stack(mut m, -6.0, z, y, 6.1, std.f32.min(top - y, 7.0), c % 2 == 0, part) }
+        mdl_spike(mut m, v3(-7.0, std.f32.max(top, 31.4), z), v3(-7.0, top + 6.0, z + s * 1.5), 1.0, part)
+        mdl_truss_run(mut m, v3(-9.0, 2.0, z), v3(-9.0, top, z), 1.6, part)
+    }
+    mdl_wall_screen(mut m, -5.0, s * 42.6, 19.8, 23.0, 10.6, if s < 0.0 { 0 } else { 1 }, part)
+    mdl_truss_run(mut m, v3(-4.5, 46.0, s * 30.0), v3(-4.5, 32.0, s * 55.5), 2.0, part)
+    mdl_truss_run(mut m, v3(-4.5, 6.5, s * 55.5), v3(-4.5, 32.0, s * 55.5), 1.6, part)
+    for k in 0..6u32 {
+        let t: f32 = (k.to_f32() + 0.5) / 6.0
+        mdl_lamp_head(mut m, v3(-3.0, 45.0 - t * 13.5, s * (30.0 + t * 25.5)), 0.7, if k % 2 == 0 { D_WHITE } else { D_RED }, part)
+        mdl_spike(mut m, v3(-4.5, 46.8 - t * 14.0, s * (30.0 + t * 25.5)), v3(-4.5, 52.0 - t * 14.0, s * (31.5 + t * 26.5)), 0.6, part)
+    }
+    mdl_links(mut m, v3(-3.5, 31.0, s * 55.0), v3(-3.5, 8.0, s * 56.0), 1.0, 18, part)
+    mdl_links(mut m, v3(-3.5, 46.0, s * 30.5), v3(-3.5, 33.0, s * 54.0), 5.0, 22, part)
+    for i in [2u64, 4] {
+        let p: [f32; 3] = DOOM_LASERS[if s < 0.0 { i } else { i + 1 }]
+        mdl_laser(mut m, v3(p[0], p[1], p[2]), part)
+    }
+    let flame: [f32; 3] = DOOM_FLAMES[if s < 0.0 { 8u64 } else { 9 }]
+    mdl_flamer(mut m, v3(flame[0], flame[1], flame[2]), part)
+    let lamp: [f32; 3] = DOOM_LAMPS[if s < 0.0 { 2u64 } else { 3 }]
+    mdl_lamp_head(mut m, v3(lamp[0], lamp[1], lamp[2]), 1.2, D_WHITE, part)
+}
+
+/// The spire: a nose cone when folded, a cathedral steeple with a rose screen when open.
+fn mdl_spire(mut m: Mesh) {
+    let part: u32 = DOOM_SPIRE
+    let c: V3 = v3(-16.0, 0.0, 0.0)
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    m.lathe(c, up, [[7.6, 46.0], [7.6, 49.0], [6.6, 49.5], [5.4, 58.0], [3.4, 66.0], [0.0, 75.0]], 8, mdl_dm(D_SCORCH, part))
+    for i in 0..8u32 {
+        let t: f32 = i.to_f32() / 8.0 * std.f32.TAU
+        let d: V3 = v3(t.cos(), 0.0, t.sin())
+        m.beam(c.add(d.mul(7.5)).add(v3(0.0, 46.0, 0.0)), c.add(d.mul(3.4)).add(v3(0.0, 66.0, 0.0)), 0.6, 0.8, 0.0, mdl_dm(D_BRASS, part))
+        m.beam(c.add(d.mul(3.4)).add(v3(0.0, 66.0, 0.0)), c.add(v3(0.0, 75.0, 0.0)), 0.4, 0.5, 0.0, mdl_dm(D_BRASS, part))
+        mdl_spike(mut m, c.add(d.mul(7.6)).add(v3(0.0, 48.0, 0.0)), c.add(d.mul(9.6)).add(v3(0.0, 56.0, 0.0)), 0.9, part)
+    }
+    // Rose screen.
+    let part: u32 = DOOM_ROSE
+    let centre: V3 = v3(-8.6, 54.0, 0.0)
+    let n: V3 = v3(1.0, 0.0, 0.0)
+    let hub: u32 = m.vert(centre, n, Pen { color: rgb(127, 127, 2), mat: SCREEN, part })
+    let rim: u32 = m.verts.len().to_u32()
+    for i in 0..24u32 {
+        let t: f32 = i.to_f32() / 24.0 * std.f32.TAU
+        let u: f32 = 127.5 - t.sin() * 127.5
+        let v: f32 = 127.5 + t.cos() * 127.5
+        let _ = m.vert(centre.add(v3(0.0, t.cos() * 6.0, t.sin() * 6.0)), n, Pen { color: rgb(u.to_u32(), v.to_u32(), 2), mat: SCREEN, part })
+    }
+    for i in 0..24u32 { m.tri(hub, rim + i, rim + (i + 1) % 24) }
+    m.lathe(centre, n, [[7.4, -1.2], [7.2, 0.4], [6.0, 0.3], [5.9, -0.6]], 24, mdl_dm(D_BRASS, part))
+    for i in 0..8u32 {
+        let t: f32 = i.to_f32() / 8.0 * std.f32.TAU
+        let d: V3 = v3(0.0, t.cos(), t.sin())
+        mdl_spike(mut m, centre.add(d.mul(7.0)), centre.add(d.mul(10.5)), 0.7, part)
+    }
+    m.cyl(v3(-12.0, 54.0, 0.0), v3(-9.0, 54.0, 0.0), 4.0, 6.0, 12, false, mdl_dm(D_HULL, part))
+    let laser: [f32; 3] = DOOM_LASERS[10]
+    mdl_laser(mut m, v3(laser[0], laser[1], laser[2]), DOOM_SPIRE)
+    for i in 10..12u64 {
+        let p: [f32; 3] = DOOM_FLAMES[i]
+        let at: V3 = v3(p[0], p[1], p[2])
+        m.beam(v3(-15.0, 55.0, 0.0), at.add(v3(0.0, -2.0, 0.0)), 0.8, 0.8, 0.0, mdl_dm(D_HULL, part))
+        mdl_flamer(mut m, at, part)
+    }
+    for i in 8..10u64 {
+        let p: [f32; 3] = DOOM_BEAMS[i]
+        let at: V3 = v3(p[0], p[1], p[2])
+        m.beam(v3(-16.0, 50.0, 0.0), at, 0.9, 0.9, 0.0, mdl_dm(D_HULL, part))
+        m.ball(at, v3(1.0, 0.6, 1.0), 8, 4, true, mdl_dg(D_WHITE, part))
+    }
+}
+
+fn mdl_arch(mut m: Mesh) {
+    let part: u32 = DOOM_ARCH
+    for ring in 0..2u32 {
+        let x: f32 = -13.0 + ring.to_f32() * 3.5
+        let rz: f32 = 29.0 - ring.to_f32() * 3.0
+        let ry: f32 = 27.0 - ring.to_f32() * 3.0
+        let last: V3 = v3(x, 44.0, 0.0 - rz)
+        for i in 1..=16u32 {
+            let t: f32 = i.to_f32() / 16.0
+            let z: f32 = (t * 2.0 - 1.0) * rz
+            // A pointed, gothic profile.
+            let y: f32 = 44.0 + ry * std.f32.max(1.0 - ((t * 2.0 - 1.0).abs() * 0.75 + (t * 2.0 - 1.0) * (t * 2.0 - 1.0) * 0.25), 0.0)
+            let p: V3 = v3(x, y, z)
+            mdl_truss_run(mut m, last, p, 1.8, part)
+            if i < 16 { mdl_lamp_head(mut m, p.add(v3(1.0, -1.2, 0.0)), 0.55, if (i + ring) % 2 == 0 { D_RED } else { D_WHITE }, part) }
+            last = p
+        }
+    }
+}
+
+/// An armour petal: hinged along the bottom, `out` is the way it falls open.
+fn mdl_petal(mut m: Mesh, hinge: V3, out: V3, width: f32, part: u32, screen: bool) {
+    let side: V3 = v3(out.z, 0.0, 0.0 - out.x)
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    let rows: u32 = 6
+    let cols: u32 = 3
+    for r in 0..rows {
+        let y0: f32 = r.to_f32() * 6.0
+        let y1: f32 = y0 + 6.0
+        // Narrowing towards the nose.
+        let w0: f32 = width * (1.0 - 0.00035 * y0 * y0)
+        let w1: f32 = width * (1.0 - 0.00035 * y1 * y1)
+        let lean0: V3 = out.mul(0.0 - 0.0016 * y0 * y0)
+        let lean1: V3 = out.mul(0.0 - 0.0016 * y1 * y1)
+        for k in 0..cols {
+            let a0: f32 = k.to_f32() / cols.to_f32() - 0.5
+            let a1: f32 = (k + 1).to_f32() / cols.to_f32() - 0.5
+            let c: [V3; 8] = [hinge; 8]
+            for i in 0..8u64 {
+                let top: bool = i & 2 == 2
+                let a: f32 = if i & 1 == 1 { a1 } else { a0 }
+                let depth: f32 = if i & 4 == 4 { 0.0 } else { -1.3 }
+                let y: f32 = if top { y1 } else { y0 }
+                c[i] = hinge.add(side.mul(a * if top { w1 } else { w0 })).add(up.mul(y)).add(if top { lean1 } else { lean0 }).add(out.mul(depth))
+            }
+            let burnt: f32 = std.f32.clamp(1.0 - y0 / 30.0, 0.0, 1.0)
+            let pen: Pen = mdl_scrap(c[7], part)
+            m.hexa(c, 0.22, Pen { color: blend(pen.color, D_SCORCH, burnt * 0.8), ..pen })
+        }
+        // Glowing seams and ribs on the outside.
+        let base: V3 = hinge.add(up.mul(y0 + 0.1)).add(lean0).add(out.mul(0.15))
+        if r > 0 { m.beam(base.sub(side.mul(w0 * 0.46)), base.add(side.mul(w0 * 0.46)), 0.25, 0.25, 0.0, mdl_dg(if r < 3 { D_FIRE } else { D_RUST }, part)) }
+        for e in [-0.5f32, 0.5] {
+            let p: V3 = base.add(side.mul(e * w0))
+            let q: V3 = hinge.add(up.mul(y1)).add(lean1).add(side.mul(e * w1)).add(out.mul(0.15))
+            m.beam(p, q, 0.8, 0.8, 0.0, mdl_dm(D_BRASS, part))
+            mdl_spike(mut m, p, p.add(out.mul(2.2)).add(up.mul(-0.8)).add(side.mul(e * 1.6)), 0.45, part)
+        }
+    }
+    // The inner face becomes a floor when it falls.
+    let inset: V3 = out.mul(-1.45)
+    let h: f32 = 30.0
+    for r in 0..5u32 {
+        let y: f32 = 3.0 + r.to_f32() * 5.6
+        let p: V3 = hinge.add(up.mul(y)).add(inset).add(out.mul(0.0 - 0.0016 * y * y))
+        for e in [-0.38f32, 0.38] { m.ball(p.add(side.mul(e * width)), v3(0.45, 0.45, 0.45), 6, 3, true, mdl_dg(if r % 2 == 0 { D_MAGENTA } else { D_CYAN }, part)) }
+    }
+    if screen {
+        let lo: V3 = hinge.add(up.mul(2.0)).add(inset)
+        let hi: V3 = hinge.add(up.mul(h)).add(inset).add(out.mul(-1.45))
+        let w: f32 = width * 0.28
+        mdl_screen(mut m, lo.add(side.mul(w)), lo.sub(side.mul(w)), hi.sub(side.mul(w)), hi.add(side.mul(w)), 6, part)
+    }
+    let tip: V3 = hinge.add(up.mul(36.0)).add(out.mul(-2.0))
+    mdl_spike(mut m, tip, tip.add(up.mul(6.0)).add(out.mul(1.0)), 1.4, part)
+    m.cyl(hinge.sub(side.mul(width * 0.52)), hinge.add(side.mul(width * 0.52)), 1.1, 1.1, 10, true, mdl_dm(D_BRASS, part))
+}
+
+fn mdl_leg(mut m: Mesh, hip: V3, knee: V3, foot: V3) {
+    let part: u32 = DOOM_LEGS
+    m.ball(hip, v3(2.4, 2.4, 2.4), 10, 5, true, mdl_dm(D_BRASS, part))
+    m.beam(hip, knee, 2.6, 2.6, 0.6, mdl_dm(D_PLATE, part))
+    m.ball(knee, v3(2.2, 2.2, 2.2), 10, 5, true, mdl_dm(D_BRASS, part))
+    let mid: V3 = knee.mix(foot, 0.55)
+    m.cyl(knee, mid, 1.6, 1.6, 10, true, mdl_dm(D_HULL, part))
+    m.cyl(mid, foot, 1.0, 1.0, 10, false, mdl_dm(D_CHROME, part))
+    m.cyl(hip.add(v3(0.0, -4.0, 0.0)), knee.mix(foot, 0.2), 0.6, 0.6, 8, false, mdl_dm(D_CHROME, part))
+    m.cyl(foot.add(v3(0.0, -0.4, 0.0)), foot.add(v3(0.0, 1.4, 0.0)), 4.4, 2.6, 10, true, mdl_dm(D_SCORCH, part))
+    for i in 0..5u32 {
+        let t: f32 = i.to_f32() / 5.0 * std.f32.TAU
+        let p: V3 = foot.add(v3(t.cos() * 3.6, 0.5, t.sin() * 3.6))
+        mdl_spike(mut m, p, p.add(v3(t.cos() * 2.0, -3.6, t.sin() * 2.0)), 0.9, part)
+    }
+    m.ball(knee.add(v3(0.0, 2.3, 0.0)), v3(0.6, 0.6, 0.6), 6, 3, true, mdl_dg(D_RED, part))
+}
+
+/// The stage that fell from space, fully unfolded, facing +x.
+pub fn doom_stage() -> Mesh {
+    let m: Mesh = Mesh.new()
+    mdl_deck(mut m)
+    mdl_nave(mut m)
+    mdl_halo(mut m)
+    mdl_demon(mut m)
+    mdl_spire(mut m)
+    mdl_arch(mut m)
+    for s in [-1.0f32, 1.0] {
+        mdl_tower(mut m, s)
+        mdl_wing(mut m, s)
+        mdl_cog(mut m, v3(DOOM_GEAR_X, DOOM_GEAR_Y, s * DOOM_GEAR_Z), 5.6, 12, if s < 0.0 { DOOM_GEAR_L } else { DOOM_GEAR_R })
+        mdl_leg(mut m, v3(3.0, 11.0, s * 29.0), v3(14.0, 16.0, s * 39.0), v3(20.0, -2.0, s * 43.0))
+        mdl_leg(mut m, v3(-21.0, 12.0, s * 27.0), v3(-33.0, 19.0, s * 36.0), v3(-38.0, -2.0, s * 40.0))
+    }
+    mdl_petal(mut m, v3(13.0, 3.0, 0.0), v3(1.0, 0.0, 0.0), 18.0, DOOM_PETAL_F, true)
+    mdl_petal(mut m, v3(-7.0, 3.0, -20.0), v3(0.0, 0.0, -1.0), 20.0, DOOM_PETAL_L, false)
+    mdl_petal(mut m, v3(-7.0, 3.0, 20.0), v3(0.0, 0.0, 1.0), 20.0, DOOM_PETAL_R, false)
+    mdl_petal(mut m, v3(8.0, 3.0, -14.5), v3(0.71, 0.0, -0.71), 14.0, DOOM_PETAL_FL, false)
+    mdl_petal(mut m, v3(8.0, 3.0, 14.5), v3(0.71, 0.0, 0.71), 14.0, DOOM_PETAL_FR, false)
+    mdl_petal(mut m, v3(-32.0, 3.0, 0.0), v3(-1.0, 0.0, 0.0), 22.0, DOOM_PETAL_B, false)
+    mdl_petal(mut m, v3(-25.0, 3.0, -17.0), v3(-0.71, 0.0, -0.71), 17.0, DOOM_PETAL_BL, false)
+    mdl_petal(mut m, v3(-25.0, 3.0, 17.0), v3(-0.71, 0.0, 0.71), 17.0, DOOM_PETAL_BR, false)
+    let mouth: [f32; 3] = DOOM_LASERS[11]
+    mdl_laser(mut m, v3(mouth[0], mouth[1], mouth[2]), DOOM_HULL)
+    for i in 8..10u64 {
+        let p: [f32; 3] = DOOM_LASERS[i]
+        m.ball(v3(p[0] - 4.8, p[1], p[2]), v3(0.3, 0.3, 0.3), 6, 3, true, mdl_dg(D_WHITE, DOOM_HULL))
+    }
+    for i in 6..8u64 {
+        let p: [f32; 3] = DOOM_LASERS[i]
+        mdl_laser(mut m, v3(p[0], p[1], p[2]), if i == 6 { DOOM_HORN_L } else { DOOM_HORN_R })
+    }
+    m
+}

@@ -41,6 +41,8 @@ LAYERS = {
 }
 # The working north pit: bare benches, coal stockpiles, no lake. See README.
 ARENA = (-200, -1808, 1024, 1024)
+# The coal plant and its stockpile yard, where the second stage lands.
+PLANT = (104, -128, 1024, 1024)
 
 ELEV = ("nz-elevation", "west-coast/west-coast_2020-2022/{}_1m/2193/")
 # the only imagery needed: it covers all land in the corridor

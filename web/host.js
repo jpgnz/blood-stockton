@@ -119,9 +119,16 @@ const env = {
     if (line) caption.textContent = line
     caption.classList.toggle('shown', line !== '')
   },
-  host_sound: (distance, occlusion, dark, engines, horde, master) =>
-    sound?.port.postMessage({ type: 'params', distance, occlusion, dark, engines, horde, master }),
-  host_drop: () => sound?.port.postMessage({ type: 'drop' }),
+  host_sound: (distance, occlusion, dark, engines, horde, master, river, surf, gulls, wind) => {
+    levels = { distance, occlusion, dark, engines, horde, master, river, surf, gulls, wind }
+    sound?.port.postMessage({ type: 'params', ...levels })
+  },
+  host_offer_home: (on) => document.body.classList.toggle('knock-off', on !== 0),
+  host_offer_reset: (on) => document.body.classList.toggle('taken', on !== 0),
+  host_drop() {
+    jumped = -1.6
+    sound?.port.postMessage({ type: 'drop' })
+  },
   host_hit: (kind, intensity, pan) => sound?.port.postMessage({ type: 'hit', kind, intensity, pan }),
 }
 
@@ -155,13 +162,20 @@ function mipmapper() {
   }
 }
 
-let sound
+let sound, levels
+// The beat the music is jumping to. Messages sent before it got there are out of date.
+let jumped = null
+function hear({ data }) {
+  if (data.type !== 'beat' || (jumped !== null && Math.abs(data.beat - jumped) > 4)) return
+  jumped = null
+  wasm.gm_music(game, data.beat, data.level)
+}
 async function startSound() {
   try {
     const audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
     const { startMetal } = await import('./metal.js')
     sound = await startMetal(audio)
-    sound.port.addEventListener('message', ({ data }) => data.type === 'beat' && wasm.gm_music(game, data.beat, data.level))
+    sound.port.addEventListener('message', hear)
     sound.port.start()
   } catch (e) {
     console.error('No sound:', e)
@@ -196,16 +210,22 @@ addEventListener('resize', () => {
 })
 
 const input = (kind, x = 0, y = 0) => wasm.gm_input(game, kind, x, y)
-const INPUT = { drag: 1, zoom: 2, down: 3, up: 4 }
-canvas.addEventListener('pointerdown', (e) => canvas.setPointerCapture(e.pointerId))
+const INPUT = { drag: 1, zoom: 2, down: 3, up: 4, grab: 5, reset: 6 }
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId)
+  input(INPUT.grab)
+})
 canvas.addEventListener('pointermove', (e) => e.buttons && input(INPUT.drag, e.movementX / innerHeight, e.movementY / innerHeight))
 canvas.addEventListener('wheel', (e) => input(INPUT.zoom, Math.sign(e.deltaY)), { passive: true })
 const keys = { KeyW: 0, ArrowUp: 0, KeyS: 1, ArrowDown: 1, KeyA: 2, ArrowLeft: 2, KeyD: 3, ArrowRight: 3, KeyE: 4, KeyQ: 5, ShiftLeft: 6 }
 addEventListener('keydown', (e) => e.code in keys && !e.repeat && input(INPUT.down, keys[e.code]))
+addEventListener('keydown', (e) => e.code === 'Escape' && input(INPUT.reset))
+document.getElementById('reset').addEventListener('click', () => input(INPUT.reset))
 addEventListener('keyup', (e) => e.code in keys && input(INPUT.up, keys[e.code]))
 addEventListener('blur', () => Object.values(keys).forEach((key) => input(INPUT.up, key)))
 
 const loading = document.getElementById('go')
+const from = Number(query.get('t'))
 let last = performance.now()
 let frames = 0
 let cpu = 0
@@ -220,18 +240,39 @@ const frame = (now) => {
 }
 while (pending.size) await Promise.all(pending)
 loading.disabled = false
-loading.textContent = 'Head for Stockton'
+loading.textContent = from ? `Jump in at ${Math.floor(from / 60)}:${String(Math.floor(from % 60)).padStart(2, '0')}` : 'Head for Stockton'
 document.body.classList.add('ready')
 loading.addEventListener('click', async () => {
+  loading.disabled = true
   document.body.classList.add('riding')
   await startSound()
   wasm.gm_ride(game)
-}, { once: true })
+  if (from) skip(from)
+})
+document.getElementById('home').addEventListener('click', async () => {
+  document.body.classList.add('dark')
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  sound?.context.close()
+  sound = null
+  wasm.gm_reset(game, ground, GROUND)
+  document.body.classList.remove('riding', 'knock-off', 'taken', 'dark')
+  loading.disabled = false
+  loading.focus()
+})
 
-// ?t=SECONDS starts at a moment of the ride; ?hold freezes it there. Both are for testing.
-if (query.has('t')) {
+// ?t=SECONDS starts the ride that far in, music and all. With &hold it shows that moment, frozen, without
+// waiting for the button. Both are for testing.
+function skip(seconds) {
+  wasm.gm_seek(game, ground, GROUND, seconds)
+  const beat = wasm.gm_beat(game)
+  if (beat < 0) return
+  const bar = Math.ceil(beat / 4)
+  jumped = bar * 4
+  sound?.port.postMessage({ type: 'seek', bar })
+}
+if (from && query.has('hold')) {
   document.body.classList.add('riding')
-  wasm.gm_seek(game, ground, GROUND, Number(query.get('t')))
+  skip(from)
 }
 requestAnimationFrame(frame)
-globalThis.ride = { frames: () => frames, cpu: () => cpu, sound: () => sound?.context.state, device, ready: true }
+globalThis.ride = { seek: (seconds) => wasm.gm_seek(game, ground, GROUND, seconds), draw: (dt) => commands(() => wasm.gm_frame(game, ground, GROUND, dt)), frames: () => frames, cpu: () => cpu, levels: () => levels, beat: () => wasm.gm_beat(game), eye: () => [0, 1, 2].map((i) => wasm.gm_camera(game, i)), sound: () => sound?.context.state, device, ready: true }

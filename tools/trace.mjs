@@ -32,7 +32,8 @@ const sub = (a, b) => a.map((v, i) => v - b[i])
 const len = (a) => Math.hypot(...a)
 let last, speed, spin
 const events = []
-for (let frame = 0; frame < 170 * 60; frame++) {
+const LENGTH = 280
+for (let frame = 0; frame < LENGTH * 60; frame++) {
   now = frame * dt
   wasm.gm_frame(game, ground, SIDE, dt)
   const c = cam()
@@ -53,7 +54,7 @@ for (let frame = 0; frame < 170 * 60; frame++) {
   last = { eye, dir }
 }
 console.log('crossed the ridge at', drops.map((t) => t.toFixed(1)).join(), 's; cuts after it:', events.filter((e) => e.cut).length)
-for (let t = 0; t < 170; t += 10) {
+for (let t = 0; t < LENGTH; t += 10) {
   const part = events.filter((e) => e.now >= t && e.now < t + 10)
   const worst = (key) => part.reduce((a, b) => (b[key] > a[key] ? b : a))
   const p = worst('push')

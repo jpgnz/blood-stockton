@@ -10,6 +10,7 @@ pub const IMAGE_MINE: u32 = 8
 pub const IMAGE_WEST: u32 = 9
 pub const IMAGE_GORGE: u32 = 10
 pub const IMAGE_ARENA: u32 = 11
+pub const IMAGE_PLANT: u32 = 12
 
 const HDR: str = "rgba16float"
 const DEPTH: str = "depth32float"
@@ -34,7 +35,7 @@ pub struct Gpu {
     normal_layout: u32
     heights: [u32; 4]
     normal_maps: [u32; 4]
-    images: [u32; 5]
+    images: [u32; 6]
     post_layout: u32
     bright: u32
     down: u32
@@ -47,6 +48,8 @@ pub struct Gpu {
     bloom_groups: [u32; 12]
     finish_pass: u32
     finish_group: u32
+    cloud_pass: u32
+    cloud_group: u32
     corridor_tiles: u32
     normals_step: u32
 }
@@ -147,11 +150,11 @@ fn Gpu.start_terrain(mut g: Gpu) needs { Host } {
         g.normal_maps[i] = texture(sizes[i * 2], sizes[i * 2 + 1], if i == 0 { 12 } else { 11 }, "rgba8unorm")
         views.push(texture_view(g.normal_maps[i]))
     }
-    for i in 0..5u64 {
+    for i in 0..6u64 {
         g.images[i] = if i == 0 { texture(8192, 6656, 13, "rgba8unorm-srgb") } else { texture(4096, 4096, 12, "rgba8unorm-srgb") }
         views.push(texture_view(g.images[i]))
     }
-    let layout = texture_layout(["uint", "uint", "uint", "uint", "float", "float", "float", "float", "float", "float", "float", "float", "float"])
+    let layout = texture_layout(["uint", "uint", "uint", "uint", "float", "float", "float", "float", "float", "float", "float", "float", "float", "float"])
     g.terrain_group = texture_group(layout, views)
     let module = Host.shader("${COMMON}const GRID = ${GRID}u;\n$TERRAIN")
     let solid = "\"primitive\":{\"cullMode\":\"back\"},\"depthStencil\":{\"format\":\"$DEPTH\",\"depthCompare\":\"greater\",\"depthWriteEnabled\":true}"
@@ -180,6 +183,7 @@ fn Gpu.start_terrain(mut g: Gpu) needs { Host } {
     Host.image(IMAGE_WEST, g.images[2], 0, 0, "data/westport.webp")
     Host.image(IMAGE_GORGE, g.images[3], 0, 0, "data/gorge.webp")
     Host.image(IMAGE_ARENA, g.images[4], 0, 0, "data/arena.webp")
+    Host.image(IMAGE_PLANT, g.images[5], 0, 0, "data/plant.webp")
 }
 
 fn Gpu.start_post(mut g: Gpu) needs { Host } {
@@ -204,6 +208,14 @@ pub fn Gpu.resize(mut g: Gpu, width: u32, height: u32) needs { Host } {
         {"colorAttachments":[{"view":"#$colour","resolveTarget":"#$scene","loadOp":"clear","storeOp":"discard"}],
          "depthStencilAttachment":{"view":"#$depth","depthClearValue":0,"depthLoadOp":"clear","depthStoreOp":"discard"}}
         """)
+    // The mushroom cloud is soft, so a small picture of it will do.
+    let shrink = std.num.max((width + 959) / 960, 2)
+    let cloud = g.keep_target(target(width / shrink + 1, height / shrink + 1, 1, HDR))
+    let cloud_far = g.keep_target(target(width / shrink + 1, height / shrink + 1, 1, "r16float"))
+    g.cloud_pass = Host.create(PASS, """
+        {"colorAttachments":[{"view":"#$cloud","loadOp":"clear","storeOp":"store"},{"view":"#$cloud_far","loadOp":"clear","storeOp":"store"}]}
+        """)
+    g.cloud_group = texture_group(g.post_layout, [cloud, cloud_far])
     let levels: [u32; 6] = [0; 6]
     let w = width
     let h = height
@@ -268,6 +280,14 @@ pub fn Gpu.begin(mut g: Gpu, frame: [f32]) needs { Host } {
 pub fn Gpu.begin_shadow(g: Gpu) needs { Host } {
     Host.pass(g.shadow_pass)
     Host.bind(0, g.frame_group_unshadowed)
+}
+
+pub fn Gpu.march_cloud(g: Gpu, pipeline: u32) needs { Host } {
+    Host.pass(g.cloud_pass)
+    Host.bind(0, g.frame_group)
+    Host.pipeline(pipeline)
+    Host.draw(3, 1, 0)
+    Host.end()
 }
 
 pub fn Gpu.begin_scene(g: Gpu) needs { Host } {

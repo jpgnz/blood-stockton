@@ -10,19 +10,23 @@ pub fn met_init(mut g: State, seed: u32) { g.setup(seed) }
 /// Builds part of the sample bank. Call until it returns 1; `met_render` is silent before then.
 @export("met_prepare")
 pub fn met_prepare(mut g: State) -> f32 {
-    let done = g.gen.advance(mut g.bank, 3000)
+    let done = g.gen.advance(mut g.bank, 4000)
     if done >= 1.0 { g.ready = 1 }
     done
 }
 
 @export("met_params")
-pub fn met_params(mut g: State, distance: f32, occlusion: f32, dark: f32, engines: f32, horde: f32, master: f32) {
+pub fn met_params(mut g: State, distance: f32, occlusion: f32, dark: f32, engines: f32, horde: f32, master: f32, river: f32, surf: f32, gulls: f32, wind: f32) {
     g.distance.set = unit_range(distance)
     g.occlusion.set = unit_range(occlusion)
     g.dark.set = unit_range(dark)
     g.engines.set = unit_range(engines)
     g.horde.set = unit_range(horde)
     g.master.set = unit_range(master)
+    g.river.set = unit_range(river)
+    g.surf.set = unit_range(surf)
+    g.gulls.set = unit_range(gulls)
+    g.wind.set = unit_range(wind)
 }
 
 /// 0..=1, with NaN treated as 0.
@@ -46,14 +50,14 @@ pub fn met_render(mut g: State, mut left: [f32], mut right: [f32]) { g.render(mu
 pub fn met_beat(g: State) -> f32 { g.beat() }
 
 @export("met_level")
-pub fn met_level(g: State) -> f32 { g.kick_out }
+pub fn met_level(g: State) -> f32 { g.level() }
 
-/// For tools: jump to a bar of the loop (0..112).
+/// For tools: jump to a bar counted from the drop.
 @export("met_seek")
-pub fn met_seek(mut g: State, bar: u32) { g.pos = (bar % BARS) * BAR }
+pub fn met_seek(mut g: State, bar: u32) { g.seek(bar) }
 
 /// For tools: a bit mask of buses to hear (guitar 1, bass 2, drums 4, lead 8,
-/// vocal 16, ambience 32, effects 64, beds 128).
+/// vocal 16, ambience 32, effects 64, beds 128, detonation 256).
 @export("met_solo")
 pub fn met_solo(mut g: State, mask: u32) { g.mask = mask }
 

@@ -172,6 +172,59 @@ fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
         b.knee_l = -0.5 * h2 * max(-back, 0.0) + twitch;
         b.head = vec3f(0.0, (h3 - 0.5) * 2.0, 0.0);
         b.jaw = 0.45 * h2;
+    } else if state == 6u {
+        let sway = sin(w * 0.5 + seed * 6.0);
+        b.waist = vec3f(0.06 * sway, 0.1 * sin(w * 0.23 + seed), 0.14 + 0.04 * sin(w * 0.37));
+        b.head = vec3f((h2 - 0.5) * 0.3, (h1 - 0.5) * 0.3, 0.88 + 0.05 * sway);
+        b.jaw = 0.5 + 0.12 * h2;
+        b.arm_l = vec3f(0.08, 0.0, 0.02 + 0.04 * sway);
+        b.arm_r = vec3f(-0.08, 0.0, 0.02 - 0.04 * sway);
+        b.elbow_l = 0.12;
+        b.elbow_r = 0.12;
+        if h3 > 0.68 {
+            let lift = smoothstep(-0.3, 0.7, sin(w * 0.31 + seed * 11.0));
+            b.arm_r = vec3f(-0.08 - 0.1 * lift, 0.0, 0.05 + 2.3 * lift);
+            b.elbow_r = 0.12 * (1.0 - lift);
+        }
+        b.hip_l = 0.04;
+        b.hip_r = -0.06;
+        b.splay = 0.05;
+    } else if state == 7u {
+        let t = fract(phase);
+        let a = clamp((t - 0.06) / 0.88, 0.0, 1.0);
+        let air = 4.0 * a * (1.0 - a);
+        let near = min(t, 1.0 - t);
+        let crouch = 1.0 - smoothstep(0.0, 0.16, near);
+        // The head snaps down as the feet hit.
+        let snap = 1.0 - smoothstep(0.0, 0.24, near);
+        let kind = u32(h1 * 3.0);
+        let side = sin(phase * 3.1415927);
+        b.lift.y = air * 0.35 * (0.7 + 0.6 * h2);
+        b.hip_l = 0.05 + 0.45 * crouch + 0.35 * air * h3;
+        b.hip_r = 0.05 + 0.4 * crouch;
+        b.knee_l = -0.08 - 0.85 * crouch - 0.9 * air * h3;
+        b.knee_r = -0.08 - 0.75 * crouch - 0.25 * air;
+        b.splay = 0.1 + 0.08 * h2;
+        b.waist = vec3f(0.14 * side * (h2 - 0.3), 0.2 * (h3 - 0.5), 0.06 - 0.28 * crouch);
+        b.head = vec3f(0.12 * side, 0.0, 0.32 - 0.85 * snap);
+        b.jaw = 0.35 + 0.25 * air;
+        if kind == 0u {
+            // Both arms up, waving from side to side on alternate beats.
+            b.arm_l = vec3f(0.3 - 0.45 * side, 0.0, 2.75);
+            b.arm_r = vec3f(-0.3 - 0.45 * side, 0.0, 2.75);
+            b.elbow_l = 0.25 + 0.3 * crouch;
+            b.elbow_r = 0.25 + 0.3 * crouch;
+        } else if kind == 1u {
+            b.arm_l = vec3f(0.3, 0.0, 0.5 + 0.4 * air);
+            b.elbow_l = 1.5;
+            b.arm_r = vec3f(-0.15, 0.0, 2.0 + 0.95 * air);
+            b.elbow_r = 1.35 - 1.2 * air;
+        } else {
+            b.arm_l = vec3f(0.35, 0.0, 2.1 + 0.8 * air);
+            b.arm_r = vec3f(-0.35, 0.0, 2.1 + 0.8 * air);
+            b.elbow_l = 1.1 - 0.9 * air;
+            b.elbow_r = 1.1 - 0.9 * air;
+        }
     } else {
         let t = fract(phase);
         // Snap down, haul back up.
@@ -200,6 +253,7 @@ fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
         }
     }
     if b.grounded {
+        // Whatever lift the state asked for, on top of standing on the lowest sole.
         b.lift.y -= min(mdl_sole(b.hip_l, b.knee_l, b.splay), mdl_sole(b.hip_r, b.knee_r, b.splay));
     }
     return b;
@@ -207,7 +261,8 @@ fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
 
 // phase counts cycles: a stride pair (about 1.2 m walking, 2.2 m running), one swipe,
 // or one headbang (head lowest at fract 0.22).
-// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang.
+// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze (phase is a slow
+// sway), 7 rave (phase is the beat: airborne between whole numbers).
 fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: f32) -> Posed {
     let b = mdl_body(phase, u32(state + 0.5), seed);
     var q = Posed(pos, nrm);
@@ -215,7 +270,9 @@ fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: 
     // Only some wear a hat or vest: the rest collapse to a point inside the body.
     let bare_head = p == ${Z_HAT}u && fract(seed * 13.7 + 0.29) > 0.4;
     let no_vest = p == ${Z_VEST}u && fract(seed * 29.3 + 0.61) > 0.6;
-    if bare_head || no_vest { q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0); p = ${Z_TORSO}u; }
+    let no_stick = p == ${Z_STICK}u && (u32(state + 0.5) != 7u || fract(seed * 11.9 + 0.17) > 0.35);
+    if bare_head || no_vest || no_stick { q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0); p = ${Z_TORSO}u; }
+    if p == ${Z_STICK}u { p = ${Z_LARM_R}u; }
 
     let left = p == ${Z_UARM_L}u || p == ${Z_LARM_L}u || p == ${Z_ULEG_L}u || p == ${Z_LLEG_L}u;
     let side = select(1.0, -1.0, left);
@@ -257,6 +314,109 @@ fn speaker_pose(part: u32, pos: vec3f, nrm: vec3f, kick: f32) -> Posed {
     return q;
 }
 
+// Rotation about a unit axis through `pivot`.
+fn mdl_about(q: Posed, pivot: vec3f, axis: vec3f, a: f32) -> Posed {
+    let c = cos(a);
+    let s = sin(a);
+    let p = q.pos - pivot;
+    return Posed(
+        pivot + p * c + cross(axis, p) * s + axis * dot(axis, p) * (1.0 - c),
+        q.nrm * c + cross(axis, q.nrm) * s + axis * dot(axis, q.nrm) * (1.0 - c));
+}
+
+fn mdl_stretch(q: Posed, pivot: vec3f, k: vec3f) -> Posed {
+    return Posed(pivot + (q.pos - pivot) * k, normalize(q.nrm / k));
+}
+
+// kick 0..1 pumps cones and jaw; beat counts beats and turns the rings; open 0..1
+// unfolds it from the falling capsule to the full stage.
+fn doom_pose(part: u32, pos: vec3f, nrm: vec3f, kick: f32, beat: f32, open: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    let p = part & 63u;
+    if (part & ${DOOM_CONE}u) != 0u { q.pos.x += kick * ${DOOM_THROW}; }
+    let o = clamp(open, 0.0, 1.0);
+    let tick = floor(beat) + smoothstep(0.0, 0.35, fract(beat));
+    let left = p == ${DOOM_HORN_L}u || p == ${DOOM_TOWER_L}u || p == ${DOOM_WING_L}u || p == ${DOOM_GEAR_L}u;
+    let side = select(1.0, -1.0, left);
+    if (p >= ${DOOM_PETAL_F}u && p <= ${DOOM_PETAL_FR}u) || (p >= ${DOOM_PETAL_B}u && p <= ${DOOM_PETAL_BR}u) {
+        var hinge = vec3f(13.0, 3.0, 0.0);
+        var out = vec2f(1.0, 0.0);
+        if p == ${DOOM_PETAL_L}u { hinge = vec3f(-7.0, 3.0, -20.0); out = vec2f(0.0, -1.0); }
+        if p == ${DOOM_PETAL_R}u { hinge = vec3f(-7.0, 3.0, 20.0); out = vec2f(0.0, 1.0); }
+        if p == ${DOOM_PETAL_FL}u { hinge = vec3f(8.0, 3.0, -14.5); out = vec2f(0.7071, -0.7071); }
+        if p == ${DOOM_PETAL_FR}u { hinge = vec3f(8.0, 3.0, 14.5); out = vec2f(0.7071, 0.7071); }
+        if p == ${DOOM_PETAL_B}u { hinge = vec3f(-32.0, 3.0, 0.0); out = vec2f(-1.0, 0.0); }
+        if p == ${DOOM_PETAL_BL}u { hinge = vec3f(-25.0, 3.0, -17.0); out = vec2f(-0.7071, -0.7071); }
+        if p == ${DOOM_PETAL_BR}u { hinge = vec3f(-25.0, 3.0, 17.0); out = vec2f(-0.7071, 0.7071); }
+        // Once down they telescope back, so the open stage is not all ramp.
+        let short = select(0.5, 0.8, p == ${DOOM_PETAL_L}u || p == ${DOOM_PETAL_R}u);
+        q = mdl_stretch(q, hinge, vec3f(1.0, mix(1.0, short, smoothstep(0.6, 0.95, o)), 1.0));
+        // The front drops first, then the rest peel away.
+        let start = select(0.1, 0.02, p == ${DOOM_PETAL_F}u);
+        let t = smoothstep(start, start + 0.5, o);
+        let fall = select(1.66, 1.64, p >= ${DOOM_PETAL_FL}u && p <= ${DOOM_PETAL_FR}u);
+        return mdl_about(q, hinge, vec3f(out.y, 0.0, -out.x), fall * t * t);
+    }
+    if p == ${DOOM_SPIRE}u {
+        let t = smoothstep(0.15, 0.7, o);
+        let wide = mix(2.45, 1.0, smoothstep(0.1, 0.55, o));
+        q = mdl_stretch(q, vec3f(-16.0, 46.0, 0.0), vec3f(wide, 1.0, wide));
+        q.pos += vec3f(9.0, -13.0, 0.0) * (1.0 - t);
+    }
+    if p == ${DOOM_ROSE}u {
+        let t = smoothstep(0.45, 0.85, o);
+        q = mdl_stretch(q, vec3f(-16.0, 50.0, 0.0), vec3f(mix(0.15, 1.0, t)));
+        q.pos += vec3f(9.0, -13.0, 0.0) * (1.0 - smoothstep(0.15, 0.7, o));
+    }
+    if p == ${DOOM_BUTTRESS}u {
+        q = mdl_stretch(q, vec3f(-18.0, 30.0, 0.0), vec3f(1.0, 1.0, mix(0.45, 1.0, smoothstep(0.3, 0.6, o))));
+    }
+    if p == ${DOOM_JAW}u {
+        let shut = 0.5 * (1.0 - smoothstep(0.65, 0.95, o));
+        q = mdl_about(q, vec3f(${DOOM_JAW_X}, ${DOOM_JAW_Y}, 0.0), vec3f(0.0, 0.0, 1.0), shut - 0.13 * kick * o);
+        q.pos.x -= 7.0 * (1.0 - smoothstep(0.1, 0.45, o));
+    }
+    if p == ${DOOM_HORN_L}u || p == ${DOOM_HORN_R}u {
+        let t = smoothstep(0.5, 0.95, o);
+        let root = vec3f(-6.0, ${DOOM_HORN_Y}, side * ${DOOM_HORN_Z});
+        q = mdl_stretch(q, root, vec3f(mix(0.45, 1.0, t)));
+        q = mdl_about(q, root, vec3f(1.0, 0.0, 0.0), -side * 0.95 * (1.0 - t));
+    }
+    if p == ${DOOM_TOWER_L}u || p == ${DOOM_TOWER_R}u {
+        let out = smoothstep(0.22, 0.55, o);
+        let rise = smoothstep(0.4, 0.78, o);
+        q = mdl_stretch(q, vec3f(-6.0, 7.0, side * 24.0), vec3f(1.0, mix(0.58, 1.0, rise), mix(0.6, 1.0, out)));
+        q.pos.z -= side * 13.0 * (1.0 - out);
+    }
+    if p == ${DOOM_WING_L}u || p == ${DOOM_WING_R}u {
+        let t = smoothstep(0.42, 0.9, o);
+        let hinge = vec3f(-7.0, 7.0, side * 30.0);
+        q = mdl_stretch(q, hinge, vec3f(1.0, mix(0.55, 1.0, t), mix(0.14, 1.0, t)));
+        q = mdl_about(q, hinge, vec3f(0.0, 1.0, 0.0), side * 1.25 * (1.0 - t));
+        q.pos.z -= side * 17.0 * (1.0 - smoothstep(0.25, 0.6, o));
+    }
+    if p == ${DOOM_ARCH}u {
+        let t = smoothstep(0.55, 0.92, o);
+        q = mdl_stretch(q, vec3f(-12.0, 30.0, 0.0), vec3f(1.0, mix(0.35, 1.0, t), mix(0.35, 1.0, t)));
+    }
+    if p == ${DOOM_HALO}u {
+        let c = vec3f(${DOOM_HALO_X}, ${DOOM_HALO_Y}, 0.0);
+        q = mdl_about(q, c, vec3f(1.0, 0.0, 0.0), tick * 0.1309);
+        let t = smoothstep(0.45, 0.9, o);
+        q = mdl_stretch(q, c, vec3f(1.0, mix(0.45, 1.0, t), mix(0.45, 1.0, t)));
+        q.pos += vec3f(5.0, -10.0, 0.0) * (1.0 - t);
+    }
+    if p == ${DOOM_GEAR_L}u || p == ${DOOM_GEAR_R}u {
+        q = mdl_about(q, vec3f(${DOOM_GEAR_X}, ${DOOM_GEAR_Y}, side * ${DOOM_GEAR_Z}), vec3f(1.0, 0.0, 0.0), side * tick * 0.5236);
+    }
+    if p == ${DOOM_LEGS}u {
+        let t = smoothstep(0.0, 0.35, o);
+        let hip = vec3f(select(3.0, -21.0, q.pos.x < -8.0), 11.0, select(-27.0, 27.0, q.pos.z > 0.0));
+        q = mdl_stretch(q, hip, vec3f(mix(0.22, 1.0, t)));
+    }
+    return q;
+}
+
 // phase counts wingbeats.
 fn gull_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32) -> Posed {
     var q = Posed(pos, nrm);
@@ -266,5 +426,49 @@ fn gull_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32) -> Posed {
         q = mdl_turn(q, vec3f(0.0, 0.02, side * ${GULL_WING_Z}), vec3f(-side * up, 0.0, 0.0));
     }
     return q;
+}
+
+struct Surface { nrm: vec3f, tint: vec3f, rough: f32 }
+
+fn mdl_hash3(c: vec3f) -> f32 {
+    let q = fract(c * vec3f(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yzx + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+// Value noise in -1..1 with its gradient in yzw.
+fn mdl_grain(p: vec3f) -> vec4f {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let d = 6.0 * f * (1.0 - f);
+    let a = mdl_hash3(i); let b = mdl_hash3(i + vec3f(1.0, 0.0, 0.0));
+    let c = mdl_hash3(i + vec3f(0.0, 1.0, 0.0)); let e = mdl_hash3(i + vec3f(1.0, 1.0, 0.0));
+    let g = mdl_hash3(i + vec3f(0.0, 0.0, 1.0)); let h = mdl_hash3(i + vec3f(1.0, 0.0, 1.0));
+    let k = mdl_hash3(i + vec3f(0.0, 1.0, 1.0)); let l = mdl_hash3(i + vec3f(1.0, 1.0, 1.0));
+    let x0 = mix(mix(a, b, u.x), mix(c, e, u.x), u.y);
+    let x1 = mix(mix(g, h, u.x), mix(k, l, u.x), u.y);
+    let dx = mix(mix(b - a, e - c, u.y), mix(h - g, l - k, u.y), u.z);
+    let dy = mix(mix(c - a, e - b, u.x), mix(k - g, l - h, u.x), u.z);
+    return vec4f(mix(x0, x1, u.z), dx * d.x, dy * d.y, (x1 - x0) * d.z) * 2.0 - vec4f(1.0, 0.0, 0.0, 0.0);
+}
+
+// Fine detail for material ${COAL_HEAP} (coal); anything else comes back plain.
+// p and n are in model space, dist is metres from the eye. tint multiplies the colour.
+fn surface(mat: u32, p: vec3f, n: vec3f, dist: f32) -> Surface {
+    var s = Surface(n, vec3f(1.0), 0.85);
+    if mat == ${COAL_HEAP}u {
+        s.rough = 0.8;
+        let near = 1.0 - smoothstep(12.0, 45.0, dist);
+        let far = 1.0 - smoothstep(60.0, 220.0, dist);
+        let lumps = mdl_grain(p * 6.0);
+        let clods = mdl_grain(p * 1.6);
+        let slope = lumps.yzw * 0.30 * near + clods.yzw * 0.22 * far;
+        s.nrm = normalize(n - (slope - n * dot(slope, n)));
+        s.tint = vec3f(1.0 + 0.30 * lumps.x * near + 0.16 * clods.x * far);
+        // A fresh face here and there glints.
+        s.rough = mix(s.rough, 0.35, near * step(0.72, mdl_hash3(floor(p * 9.0))));
+    }
+    return s;
 }
 """

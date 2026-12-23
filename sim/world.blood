@@ -15,6 +15,11 @@ pub fn init(mut w: World, ground: [f32], arena: Arena, zombies: u32, trucks: u32
     w.replacements = 0
     w.evictions = 0
     w.awake = 0
+    w.act = 0
+    w.act_time = 0.0
+    w.flips = 0
+    w.obstacle_count = 0
+    w.heap_count = 0
     w.tick = 0
     w.clock = 0.0
     w.awake_time = 0.0
@@ -55,13 +60,20 @@ pub fn step(mut w: World, ground: [f32], dt: f32, beat: f32, kick: f32, focus: [
     for _ in 0..n {
         w.tick += 1
         w.clock += h
-        update_trucks(mut w, ground, h)
-        collide_trucks(mut w)
-        settle_trucks(mut w, ground, h)
-        if w.awake != 0 {
-            build_grid(mut w)
-            trample(mut w, h)
-            update_zombies(mut w, ground, h)
+        if w.act == 0 {
+            update_trucks(mut w, ground, h)
+            collide_trucks(mut w, h)
+            settle_trucks(mut w, ground, h)
+            if w.awake != 0 {
+                build_grid(mut w)
+                trample(mut w, h)
+                update_zombies(mut w, ground, h)
+                zombies_round_obstacles(mut w, ground)
+            }
+            trucks_round_obstacles(mut w, h)
+            trucks_round_heaps(mut w, h)
+        } else {
+            update_act(mut w, ground, h)
         }
         update_particles(mut w, ground, h)
     }

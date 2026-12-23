@@ -5,11 +5,11 @@ import json
 from PIL import Image
 from scipy import ndimage
 
-from common import ARENA, CACHE, COLLAR, ELEV, IMAGERY, LAYERS, OUT, np, url
+from common import ARENA, PLANT, CACHE, COLLAR, ELEV, IMAGERY, LAYERS, OUT, np, url
 
 SEA_BELOW = 1.5          # m; lower ground joined to the open sea is sea
 H_STEP = {"corridor": 5, "westport": 3, "gorge": 3, "mine": 1}       # in 2 cm units, to compress better
-QUALITY = {"corridor": 86, "westport": 91, "gorge": 88, "mine": 89, "arena": 90}
+QUALITY = {"corridor": 86, "westport": 91, "gorge": 88, "mine": 89, "arena": 90, "plant": 88}
 TILES = (4, 2)
 
 
@@ -162,7 +162,8 @@ def main():
     meta = {"heightScale": {"metres": "v * 0.02 - 50", "type": "u16le", "compression": "gzip"},
             "axes": "x east, z south, y up; x = E - 1505680, z = 5386464 - N (EPSG:2193)",
             "layers": {}}
-    for name, (x0, z0, w, d, hres, ires) in {**LAYERS, "arena": (*ARENA, None, 0.25)}.items():
+    for name, (x0, z0, w, d, hres, ires) in {**LAYERS, "arena": (*ARENA, None, 0.25),
+                                                    "plant": (*PLANT, None, 0.25)}.items():
         if name != "corridor":
             img, ok, used = load(f"{name}_img")
             sheets |= set(used)

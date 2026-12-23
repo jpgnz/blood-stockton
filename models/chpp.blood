@@ -1,0 +1,941 @@
+namespace models
+
+// The coal handling and preparation plant, laid out from the aerial imagery and the
+// surface model. Everything below is written in world metres with heights above sea
+// level, and moved to the anchor by mdl_at.
+
+pub const CHPP_X: f32 = 620.0
+pub const CHPP_Y: f32 = 795.0
+pub const CHPP_Z: f32 = 400.0
+
+/// The level the coal cones stand on. A cone's surface is CHPP_PAD_Y + height * (1 - distance / radius).
+pub const CHPP_PAD_Y: f32 = 795.1
+
+const P_WALL: u32 = 0xff3a5434
+const WALL_DARK: u32 = 0xff32462c
+const P_ROOF: u32 = 0xff6a7a5c
+const P_TRIM: u32 = 0xffaab0a8
+const P_STEEL: u32 = 0xff5a5854
+const P_STEEL_GREEN: u32 = 0xff364a26
+const P_OXIDE: u32 = 0xff23487a
+const P_RED: u32 = 0xff2c3e92
+const RED_ROOF: u32 = 0xff405298
+const P_SHED: u32 = 0xffa4aeb0
+const SHED_ROOF: u32 = 0xffb4bcbc
+const CONCRETE: u32 = 0xff82888c
+const SOOT: u32 = 0xff161414
+const SLURRY: u32 = 0xff1c2024
+const P_TUBE: u32 = 0xff3a5228
+const RAIL_YELLOW: u32 = 0xff18a8e0
+const P_STRIP: u32 = 0xffa4b0ac
+const P_LOUVRE: u32 = 0xff8c968c
+const P_CREAM: u32 = 0xff96bcc8
+const HEAP: u32 = 0xff34363a
+const P_LIT: u32 = 0xff58b4f0
+const FLOOD: u32 = 0xffdcf4ff
+const BEACON: u32 = 0xff1420ff
+
+fn mdl_at(x: f32, y: f32, z: f32) -> V3 { v3(x - CHPP_X, y - CHPP_Y, z - CHPP_Z) }
+
+/// A point on the plant's own grid: `s` south-east along the load-out from the middle of the
+/// main building, `t` south-west across it, `y` above sea level.
+fn mdl_grid(s: f32, t: f32, y: f32) -> V3 {
+    mdl_at(594.02 + 0.83389 * s - 0.55194 * t, y, 328.66 + 0.55194 * s + 0.83389 * t)
+}
+
+/// The load-out runs along this line of the grid.
+const BELT_T: f32 = -4.17
+
+fn mdl_metal(color: u32) -> Pen { Pen { color, mat: METAL } }
+fn mdl_flat(color: u32) -> Pen { Pen { color } }
+fn mdl_lit(color: u32) -> Pen { Pen { color, mat: GLOW } }
+
+/// A shade of `color` that changes from panel to panel.
+fn mdl_patchy(color: u32, p: V3) -> u32 {
+    let n: f32 = mdl_far_noise(p.mul(0.37))
+    let c: u32 = shade(color, 0.82 + 0.36 * mdl_far_noise(p.mul(1.31).add(v3(7.0, 3.0, 1.0))))
+    blend(c, P_OXIDE, std.f32.clamp((n - 0.66) * 4.5, 0.0, 0.75))
+}
+
+/// A vertical cladding panel between two points on the ground, ribbed, facing left of
+/// travel seen from above (outward when a footprint is walked anticlockwise in x,z).
+fn mdl_cladding(mut m: Mesh, a: V3, b: V3, top_a: f32, top_b: f32, color: u32) {
+    let run: V3 = v3(b.x - a.x, 0.0, b.z - a.z)
+    let len: f32 = run.length()
+    let out: V3 = v3(run.z, 0.0, 0.0 - run.x).unit()
+    let n: u32 = (len / 3.0).to_u32() + 1
+    for i in 0..n {
+        let t0: f32 = i.to_f32() / n.to_f32()
+        let t1: f32 = (i + 1).to_f32() / n.to_f32()
+        let p: V3 = a.mix(b, t0)
+        let q: V3 = a.mix(b, t1)
+        let h0: f32 = std.f32.lerp(top_a, top_b, t0)
+        let h1: f32 = std.f32.lerp(top_a, top_b, t1)
+        let low: f32 = std.f32.min(h0, h1)
+        // Sheets come in lengths: each gets its own weathering.
+        let rows: u32 = ((low - a.y) / 6.5).to_u32() + 1
+        for r in 0..rows {
+            let y0: f32 = std.f32.lerp(a.y, low, r.to_f32() / rows.to_f32())
+            let last: bool = r + 1 == rows
+            let y1: f32 = std.f32.lerp(a.y, low, (r + 1).to_f32() / rows.to_f32())
+            let grime: f32 = if r == 0 { 0.7 } else { 1.0 }
+            let pen: Pen = mdl_metal(shade(mdl_patchy(color, v3(p.x, y0, p.z)), grime))
+            m.quad_out(
+                v3(p.x, y0, p.z), v3(q.x, y0, q.z),
+                v3(q.x, if last { h1 } else { y1 }, q.z), v3(p.x, if last { h0 } else { y1 }, p.z), out, pen,
+            )
+        }
+        // A raised rib at every joint.
+        let rib: V3 = out.mul(0.14)
+        let side: V3 = run.unit().mul(0.11)
+        m.quad_out(
+            p.sub(side), p.add(rib), v3(p.x + rib.x, h0, p.z + rib.z), v3(p.x - side.x, h0, p.z - side.z),
+            out.sub(run.unit()), mdl_metal(shade(color, 1.18)),
+        )
+        m.quad_out(
+            p.add(rib), p.add(side), v3(p.x + side.x, h0, p.z + side.z), v3(p.x + rib.x, h0, p.z + rib.z),
+            out.add(run.unit()), mdl_metal(shade(color, 0.7)),
+        )
+    }
+}
+
+/// A lit or dead window on a wall whose outward direction is `out`.
+fn mdl_window(mut m: Mesh, c: V3, out: V3, w: f32, h: f32, lit: bool) {
+    let side: V3 = v3(out.z, 0.0, 0.0 - out.x).mul(w * 0.5)
+    let up: V3 = v3(0.0, h * 0.5, 0.0)
+    let p: V3 = c.add(out.mul(0.18))
+    let pen: Pen = if lit { mdl_lit(P_LIT) } else { Pen { color: 0xff302820, mat: GLASS } }
+    m.quad_out(p.sub(side).sub(up), p.add(side).sub(up), p.add(side).add(up), p.sub(side).add(up), out, pen)
+    m.beam(p.sub(side).sub(up), p.add(side).sub(up), 0.16, 0.16, 0.0, mdl_metal(P_TRIM))
+    m.beam(p.sub(up), p.add(up), 0.08, 0.08, 0.0, mdl_metal(WALL_DARK))
+}
+
+fn mdl_rail(mut m: Mesh, a: V3, b: V3, color: u32) {
+    let pen: Pen = mdl_metal(color)
+    let up: V3 = v3(0.0, 1.1, 0.0)
+    let n: u32 = (b.sub(a).length() / 3.0).to_u32() + 1
+    for i in 0..=n {
+        let p: V3 = a.mix(b, i.to_f32() / n.to_f32())
+        m.cyl(p, p.add(up), 0.06, 0.06, 3, false, pen)
+    }
+    m.cyl(a.add(up), b.add(up), 0.08, 0.08, 3, false, pen)
+    m.cyl(a.add(up.mul(0.55)), b.add(up.mul(0.55)), 0.05, 0.05, 3, false, pen)
+}
+
+/// Zig-zag escape stairs climbing `height` against a wall from `foot`, running along `along`.
+fn mdl_stairs(mut m: Mesh, foot: V3, along: V3, out: V3, height: f32) {
+    let flights: u32 = (height / 4.0).to_u32() + 1
+    let rise: f32 = height / flights.to_f32()
+    let steel: Pen = mdl_metal(P_STEEL)
+    for f in 0..flights {
+        let from: f32 = if f % 2 == 0 { 0.0 } else { 5.0 }
+        let a: V3 = foot.add(out.mul(0.9)).add(along.mul(from)).add(v3(0.0, f.to_f32() * rise, 0.0))
+        let b: V3 = foot.add(out.mul(0.9)).add(along.mul(5.0 - from)).add(v3(0.0, (f + 1).to_f32() * rise, 0.0))
+        m.beam(a, b, 1.1, 0.22, 0.0, steel)
+        mdl_rail(mut m, a.add(out.mul(0.55)), b.add(out.mul(0.55)), 0xff2090d0)
+        m.beam(b.sub(out.mul(0.6)), b.add(out.mul(0.7)), 1.4, 0.18, 0.0, steel)
+        m.cyl(v3(b.x, foot.y - 1.5, b.z).add(out.mul(0.6)), b.add(out.mul(0.6)), 0.12, 0.12, 4, false, steel)
+    }
+}
+
+/// A gabled, clad building whose ridge runs from (ax, az) to (bx, bz).
+fn mdl_building(mut m: Mesh, ax: f32, az: f32, bx: f32, bz: f32, width: f32, ground: f32, eave: f32, ridge: f32, wall: u32, roof: u32) {
+    let a: V3 = mdl_at(ax, ground, az)
+    let b: V3 = mdl_at(bx, ground, bz)
+    let u: V3 = b.sub(a).unit()
+    let v: V3 = v3(0.0 - u.z, 0.0, u.x)
+    let half: V3 = v.mul(width * 0.5)
+    let down: V3 = v3(0.0, -1.8, 0.0)
+    let top: f32 = a.y + eave
+    let peak: f32 = a.y + ridge
+    let c0: V3 = a.sub(half).add(down)
+    let c1: V3 = b.sub(half).add(down)
+    let c2: V3 = b.add(half).add(down)
+    let c3: V3 = a.add(half).add(down)
+    mdl_cladding(mut m, c0, c1, top, top, wall)
+    mdl_cladding(mut m, c2, c3, top, top, wall)
+    // The gable ends climb to the ridge.
+    mdl_cladding(mut m, c1, b.add(down), top, peak, wall)
+    mdl_cladding(mut m, b.add(down), c2, peak, top, wall)
+    mdl_cladding(mut m, c3, a.add(down), top, peak, wall)
+    mdl_cladding(mut m, a.add(down), c0, peak, top, wall)
+    // Roof sheets with overlapping ribs.
+    let len: f32 = b.sub(a).length()
+    let n: u32 = (len / 2.0).to_u32() + 1
+    for side in [-1.0f32, 1.0] {
+        let lip: V3 = v.mul(side * (width * 0.5 + 0.5))
+        let normal: V3 = lip.mul((peak - top) / (width * 0.5 + 0.5) / (width * 0.5 + 0.5)).add(v3(0.0, 1.0, 0.0))
+        for i in 0..n {
+            let p: V3 = a.add(u.mul(len * i.to_f32() / n.to_f32() - if i == 0 { 0.4 } else { 0.0 }))
+            let q: V3 = a.add(u.mul(len * (i + 1).to_f32() / n.to_f32() + if i + 1 == n { 0.4 } else { 0.0 }))
+            let e0: V3 = v3(p.x + lip.x, top, p.z + lip.z)
+            let e1: V3 = v3(q.x + lip.x, top, q.z + lip.z)
+            let r0: V3 = v3(p.x, peak, p.z)
+            let r1: V3 = v3(q.x, peak, q.z)
+            let tone: u32 = mdl_patchy(roof, p.add(lip))
+            m.quad_out(e0, e1, r1, r0, normal, mdl_metal(tone))
+            m.beam(e0.add(v3(0.0, 0.08, 0.0)), r0.add(v3(0.0, 0.08, 0.0)), 0.16, 0.14, 0.0, mdl_metal(shade(tone, 1.2)))
+        }
+        m.beam(v3(a.x + lip.x, top, a.z + lip.z), v3(b.x + lip.x, top, b.z + lip.z), 0.3, 0.35, 0.0, mdl_metal(P_TRIM))
+        // Downpipes.
+        let out: V3 = v.mul(side)
+        let count: u32 = (len / 11.0).to_u32() + 1
+        for i in 0..=count {
+            if eave > 15.0 { break }
+            let s: f32 = 0.3 + (len - 0.6) * i.to_f32() / count.to_f32()
+            let p: V3 = a.add(u.mul(s)).add(v.mul(side * (width * 0.5 + 0.3)))
+            m.cyl(v3(p.x, a.y - 1.0, p.z), v3(p.x, top, p.z), 0.14, 0.14, 4, false, mdl_metal(P_TRIM))
+        }
+        // Windows in bands, a door at ground level.
+        let rows: u32 = std.num.max((eave / 6.5).to_u32(), 1)
+        for r in 0..rows {
+            if wall == P_WALL || wall == WALL_DARK { break }
+            let y: f32 = a.y + 3.0 + r.to_f32() * 6.5
+            if y + 0.8 > top { continue }
+            let count: u32 = (len / 4.2).to_u32()
+            for i in 0..count {
+                let s: f32 = (i.to_f32() + 0.5) * len / count.to_f32()
+                let p: V3 = a.add(u.mul(s)).add(v.mul(side * width * 0.5))
+                let pick: f32 = mdl_far_noise(v3(p.x * 0.9, y * 0.7, p.z * 0.9))
+                if pick < 0.42 { continue }
+                mdl_window(mut m, v3(p.x, y, p.z), out, 1.7, 1.1, pick > 0.53)
+            }
+        }
+        let door: V3 = a.add(u.mul(len * if side < 0.0 { 0.3 } else { 0.7 })).add(v.mul(side * (width * 0.5 + 0.2)))
+        m.beam(v3(door.x, a.y - 0.5, door.z), v3(door.x, a.y + 2.6, door.z), 1.5, 0.2, 0.0, mdl_metal(SOOT))
+    }
+    m.beam(v3(a.x, peak, a.z), v3(b.x, peak, b.z), 0.7, 0.3, 0.0, mdl_metal(P_TRIM))
+    // Ridge ventilators.
+    let vents: u32 = if eave > 15.0 { 0 } else { (len / 7.0).to_u32() }
+    for i in 0..vents {
+        let p: V3 = a.add(u.mul((i.to_f32() + 0.5) * len / vents.to_f32()))
+        m.beam(v3(p.x, peak, p.z).sub(u.mul(1.3)), v3(p.x, peak, p.z).add(u.mul(1.3)), 1.1, 1.0, 0.1, mdl_metal(shade(roof, 0.75)))
+    }
+}
+
+/// Two raking tube legs with a single cross, standing on a concrete wall across the feet.
+fn mdl_trestle(mut m: Mesh, at: V3, ground: f32, bearing: f32, width: f32, color: u32) {
+    let across: V3 = v3(0.0 - bearing.sin(), 0.0, bearing.cos())
+    let pen: Pen = mdl_metal(color)
+    let h: f32 = at.y - ground
+    let splay: f32 = width * 0.5 + h * 0.19
+    let top_l: V3 = at.sub(across.mul(width * 0.42))
+    let top_r: V3 = at.add(across.mul(width * 0.42))
+    let foot_l: V3 = v3(at.x, ground + 0.6, at.z).sub(across.mul(splay))
+    let foot_r: V3 = v3(at.x, ground + 0.6, at.z).add(across.mul(splay))
+    m.cyl(foot_l, top_l, 0.34, 0.34, 6, false, pen)
+    m.cyl(foot_r, top_r, 0.34, 0.34, 6, false, pen)
+    m.beam(top_l, top_r, 0.4, 0.5, 0.0, pen)
+    m.cyl(foot_l, top_r, 0.15, 0.15, 3, false, pen)
+    m.cyl(foot_r, top_l, 0.15, 0.15, 3, false, pen)
+    let wall_a: V3 = foot_l.sub(across.mul(1.2))
+    let wall_b: V3 = foot_r.add(across.mul(1.2))
+    m.beam(v3(wall_a.x, ground - 0.5, wall_a.z), v3(wall_b.x, ground - 0.5, wall_b.z), 1.4, 2.4, 0.0, mdl_flat(CONCRETE))
+    for e in [wall_a, wall_b] {
+        m.beam(v3(e.x, ground - 0.2, e.z), v3(e.x, ground + 0.75, e.z), 1.5, 0.12, 0.0, mdl_flat(RAIL_YELLOW))
+    }
+}
+
+/// An enclosed conveyor from deck point `a` to `b`: a flanged round tube when `round`, else
+/// a box with rounded shoulders and louvre panels.
+fn mdl_gallery(mut m: Mesh, a: V3, b: V3, w: f32, h: f32, round: bool, color: u32) {
+    let d: V3 = b.sub(a)
+    let len: f32 = d.length()
+    let u: V3 = d.unit()
+    let across: V3 = v3(0.0 - d.z, 0.0, d.x).unit()
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    let n: u32 = (len / 4.0).to_u32() + 1
+    for i in 0..n {
+        let p: V3 = a.mix(b, i.to_f32() / n.to_f32())
+        let q: V3 = a.mix(b, (i + 1).to_f32() / n.to_f32())
+        let tone: u32 = mdl_patchy(color, p)
+        if round {
+            let c: V3 = up.mul(h * 0.5)
+            m.cyl(p.add(c), q.add(c), w * 0.5, w * 0.5, 10, false, mdl_metal(tone))
+            if i % 2 == 0 {
+                m.cyl(p.add(c), p.add(c).add(u.mul(0.3)), w * 0.57, w * 0.57, 10, false, mdl_metal(shade(color, 0.8)))
+                m.block(p.x - 0.12, p.y + h - 0.05, p.z - 0.12, p.x + 0.12, p.y + h + 0.3, p.z + 0.12, 0.0, mdl_flat(P_STRIP))
+            }
+        } else {
+            for side in [-1.0f32, 1.0] {
+                let s: V3 = across.mul(side * w * 0.5)
+                let inner: V3 = across.mul(side * w * 0.28)
+                let eave: V3 = up.mul(h * 0.74)
+                m.quad_out(p.add(s), q.add(s), q.add(s).add(eave), p.add(s).add(eave), s, mdl_metal(tone))
+                m.quad_out(p.add(s).add(eave), q.add(s).add(eave), q.add(inner).add(up.mul(h)), p.add(inner).add(up.mul(h)), s.add(up.mul(w)), mdl_metal(shade(tone, 1.12)))
+                m.quad_out(p.add(inner).add(up.mul(h)), q.add(inner).add(up.mul(h)), q.add(up.mul(h)), p.add(up.mul(h)), up, mdl_metal(shade(tone, 1.2)))
+                for k in [0.12f32, 0.56] {
+                    let lo: V3 = p.add(s.mul(1.012)).add(eave.mul(k))
+                    let hi: V3 = q.add(s.mul(1.012)).add(eave.mul(k))
+                    m.quad_out(lo, hi, hi.add(up.mul(0.16)), lo.add(up.mul(0.16)), s, mdl_metal(shade(tone, 0.72)))
+                }
+                m.beam(p.add(s.mul(1.02)), p.add(s.mul(1.02)).add(eave), 0.12, 0.12, 0.0, mdl_metal(shade(color, 0.7)))
+                if i % 2 == 0 {
+                    // A louvre panel, now and then lit from inside.
+                    let lo: V3 = p.mix(q, 0.15).add(s.mul(1.04)).add(up.mul(h * 0.32))
+                    let hi: V3 = p.mix(q, 0.85).add(s.mul(1.04)).add(up.mul(h * 0.32))
+                    let lit: bool = side > 0.0 && i % 12 == 4
+                    let pen: Pen = if lit { mdl_lit(P_LIT) } else { mdl_metal(P_LOUVRE) }
+                    m.quad_out(lo, hi, hi.add(up.mul(h * 0.34)), lo.add(up.mul(h * 0.34)), s, pen)
+                    m.beam(lo.add(up.mul(h * 0.17)).add(s.mul(0.01)), hi.add(up.mul(h * 0.17)).add(s.mul(0.01)), 0.08, 0.1, 0.0, mdl_metal(WALL_DARK))
+                }
+            }
+        }
+    }
+    // The steelwork showing underneath.
+    if !round { mdl_lattice(mut m, a.sub(up.mul(0.9)), b.sub(up.mul(0.9)), w * 0.82, 0.9, P_STEEL_GREEN) }
+}
+
+/// An open lattice carrying a belt from `a` to `b`.
+fn mdl_lattice(mut m: Mesh, a: V3, b: V3, w: f32, h: f32, color: u32) {
+    let pen: Pen = mdl_metal(color)
+    let across: V3 = v3(a.z - b.z, 0.0, b.x - a.x).unit()
+    let up: V3 = v3(0.0, h, 0.0)
+    let n: u32 = (b.sub(a).length() / (h * 1.2)).to_u32() + 1
+    for side in [-0.5f32, 0.5] {
+        let s: V3 = across.mul(w * side)
+        m.beam(a.add(s), b.add(s), 0.22, 0.22, 0.0, pen)
+        m.beam(a.add(s).add(up), b.add(s).add(up), 0.18, 0.18, 0.0, pen)
+        for i in 0..n {
+            let p: V3 = a.mix(b, i.to_f32() / n.to_f32()).add(s)
+            let q: V3 = a.mix(b, (i + 1).to_f32() / n.to_f32()).add(s)
+            m.cyl(p, p.add(up), 0.08, 0.08, 3, false, pen)
+            m.cyl(p, q.add(up), 0.07, 0.07, 3, false, pen)
+        }
+    }
+    m.beam(a.add(v3(0.0, h * 0.45, 0.0)), b.add(v3(0.0, h * 0.45, 0.0)), w * 0.6, 0.18, 0.0, mdl_flat(SOOT))
+}
+
+fn mdl_tank(mut m: Mesh, x: f32, z: f32, ground: f32, r: f32, h: f32, color: u32) {
+    let base: V3 = mdl_at(x, ground, z)
+    let top: V3 = base.add(v3(0.0, h, 0.0))
+    m.cyl(base.add(v3(0.0, -1.5, 0.0)), top, r, r, 16, false, mdl_metal(color))
+    m.cyl(top, top.add(v3(0.0, r * 0.22, 0.0)), r * 1.02, r * 0.1, 16, true, mdl_metal(shade(color, 0.85)))
+    for i in 1..4u32 {
+        let y: V3 = base.add(v3(0.0, h * i.to_f32() / 3.0 - 0.2, 0.0))
+        m.cyl(y, y.add(v3(0.0, 0.18, 0.0)), r * 1.04, r * 1.04, 16, false, mdl_metal(P_OXIDE))
+    }
+    for k in [-0.3f32, 0.3] { m.cyl(base.add(v3(r + 0.2, 0.0, k)), top.add(v3(r + 0.2, 1.0, k)), 0.06, 0.06, 3, false, mdl_metal(P_TRIM)) }
+}
+
+fn mdl_floodlight(mut m: Mesh, at: V3) {
+    m.cyl(at.add(v3(0.0, -2.5, 0.0)), at, 0.12, 0.1, 4, false, mdl_metal(P_STEEL))
+    m.beam(at.add(v3(-0.9, 0.0, 0.0)), at.add(v3(0.9, 0.0, 0.0)), 0.6, 0.5, 0.0, mdl_metal(SOOT))
+    m.block(at.x - 0.75, at.y - 0.55, at.z - 0.4, at.x + 0.75, at.y - 0.28, at.z + 0.4, 0.0, mdl_lit(FLOOD))
+}
+
+fn mdl_beacon(mut m: Mesh, at: V3) {
+    m.cyl(at, at.add(v3(0.0, 0.5, 0.0)), 0.1, 0.1, 4, false, mdl_metal(P_STEEL))
+    m.ball(at.add(v3(0.0, 0.85, 0.0)), v3(0.45, 0.45, 0.45), 8, 4, true, mdl_lit(BEACON))
+}
+
+/// A translucent sheet running up a wall from `foot`, facing `out`.
+fn mdl_strip(mut m: Mesh, foot: V3, out: V3, w: f32, h: f32, lit: bool) {
+    let side: V3 = v3(out.z, 0.0, 0.0 - out.x).mul(w * 0.5)
+    let p: V3 = foot.add(out.mul(0.22))
+    let up: V3 = v3(0.0, h, 0.0)
+    m.quad_out(p.sub(side), p.add(side), p.add(side).add(up), p.sub(side).add(up), out, mdl_metal(P_STRIP))
+    let rows: u32 = (h / 2.6).to_u32()
+    for i in 1..rows {
+        let y: V3 = v3(0.0, h * i.to_f32() / rows.to_f32(), 0.0)
+        m.beam(p.sub(side).add(y), p.add(side).add(y), 0.07, 0.07, 0.0, mdl_metal(P_TRIM))
+    }
+    if lit {
+        let q: V3 = p.add(out.mul(0.05)).add(v3(0.0, 2.6, 0.0))
+        m.quad_out(q.sub(side), q.add(side), q.add(side).add(v3(0.0, 2.2, 0.0)), q.sub(side).add(v3(0.0, 2.2, 0.0)), out, mdl_lit(P_LIT))
+    }
+}
+
+/// Evenly spaced strips along both long walls of a building.
+fn mdl_strips(mut m: Mesh, ax: f32, az: f32, bx: f32, bz: f32, width: f32, ground: f32, eave: f32, count: u32) {
+    let a: V3 = mdl_at(ax, ground, az)
+    let b: V3 = mdl_at(bx, ground, bz)
+    let u: V3 = b.sub(a).unit()
+    let v: V3 = v3(0.0 - u.z, 0.0, u.x)
+    let len: f32 = b.sub(a).length()
+    for side in [-1.0f32, 1.0] {
+        for i in 0..count {
+            let p: V3 = a.add(u.mul((i.to_f32() + 0.5) * len / count.to_f32())).add(v.mul(side * width * 0.5))
+            mdl_strip(mut m, p.add(v3(0.0, 0.4, 0.0)), v.mul(side), 0.85, eave - 0.6, false)
+        }
+    }
+}
+
+fn mdl_roller_door(mut m: Mesh, at: V3, out: V3, w: f32, h: f32) {
+    let side: V3 = v3(out.z, 0.0, 0.0 - out.x).mul(w * 0.5)
+    let p: V3 = at.add(out.mul(0.24))
+    let up: V3 = v3(0.0, h, 0.0)
+    m.quad_out(p.sub(side), p.add(side), p.add(side).add(up), p.sub(side).add(up), out, mdl_metal(shade(P_WALL, 0.72)))
+    for i in 1..6u32 {
+        let y: V3 = v3(0.0, h * i.to_f32() / 6.0, 0.0)
+        m.beam(p.sub(side).add(y), p.add(side).add(y), 0.06, 0.06, 0.0, mdl_metal(WALL_DARK))
+    }
+}
+
+/// `mdl_building` on the plant's grid: the ridge ends (s, t, s, t), then ground, eave and ridge heights.
+fn mdl_house(mut m: Mesh, ends: [f32; 4], width: f32, heights: [f32; 3], wall: u32, roof: u32) {
+    let a: V3 = mdl_grid(ends[0], ends[1], 0.0)
+    let b: V3 = mdl_grid(ends[2], ends[3], 0.0)
+    mdl_building(
+        mut m, a.x + CHPP_X, a.z + CHPP_Z, b.x + CHPP_X, b.z + CHPP_Z, width,
+        heights[0], heights[1] - heights[0], heights[2] - heights[0], wall, roof,
+    )
+}
+
+/// A single-slope shed over s `area[0]` to `area[1]` and t `area[2]` to `area[3]`, its roof
+/// climbing from `low` at the first s to `high` at the second.
+fn mdl_lean_to(mut m: Mesh, area: [f32; 4], ground: f32, low: f32, high: f32, wall: u32) {
+    let foot: f32 = ground - 1.8
+    let a: V3 = mdl_grid(area[0], area[2], foot)
+    let b: V3 = mdl_grid(area[1], area[2], foot)
+    let c: V3 = mdl_grid(area[1], area[3], foot)
+    let d: V3 = mdl_grid(area[0], area[3], foot)
+    let lo: f32 = low - CHPP_Y
+    let hi: f32 = high - CHPP_Y
+    if area[0] < area[1] {
+        mdl_cladding(mut m, a, b, lo, hi, wall)
+        mdl_cladding(mut m, b, c, hi, hi, wall)
+        mdl_cladding(mut m, c, d, hi, lo, wall)
+        mdl_cladding(mut m, d, a, lo, lo, wall)
+    } else {
+        mdl_cladding(mut m, b, a, hi, lo, wall)
+        mdl_cladding(mut m, a, d, lo, lo, wall)
+        mdl_cladding(mut m, d, c, lo, hi, wall)
+        mdl_cladding(mut m, c, b, hi, hi, wall)
+    }
+    let out: V3 = a.sub(b).unit().mul(0.4)
+    let n: u32 = ((area[3] - area[2]) / 2.0).to_u32() + 1
+    for i in 0..n {
+        let t0: f32 = i.to_f32() / n.to_f32()
+        let t1: f32 = (i + 1).to_f32() / n.to_f32()
+        let e0: V3 = a.mix(d, t0).add(out)
+        let e1: V3 = a.mix(d, t1).add(out)
+        let r0: V3 = b.mix(c, t0)
+        let r1: V3 = b.mix(c, t1)
+        let tone: u32 = mdl_patchy(P_ROOF, e0)
+        let p: V3 = v3(e0.x, lo, e0.z)
+        let q: V3 = v3(r0.x, hi, r0.z)
+        m.quad_out(p, v3(e1.x, lo, e1.z), v3(r1.x, hi, r1.z), q, v3(0.0, 1.0, 0.0), mdl_metal(tone))
+        m.beam(p.add(v3(0.0, 0.08, 0.0)), q.add(v3(0.0, 0.08, 0.0)), 0.16, 0.14, 0.0, mdl_metal(shade(tone, 1.2)))
+    }
+    m.beam(v3(a.x + out.x, lo, a.z + out.z), v3(d.x + out.x, lo, d.z + out.z), 0.3, 0.35, 0.0, mdl_metal(P_TRIM))
+}
+
+/// The stair tower turned to the plant's grid.
+fn mdl_grid_stairs(mut m: Mesh, foot: V3, height: f32) {
+    let mark: u64 = m.mark()
+    mdl_stair_tower(mut m, foot, height)
+    m.turn_since(mark, 1, -0.5847, foot)
+}
+
+/// The main preparation plant: the tall green block and everything bolted to it.
+fn mdl_plant(mut m: Mesh) {
+    mdl_building(mut m, 580.8, 319.9, 607.3, 337.4, 15.5, 802.0, 23.5, 25.4, P_WALL, P_ROOF)
+    let u: V3 = v3(0.834, 0.0, 0.552)
+    let v: V3 = v3(-0.552, 0.0, 0.834)
+    let a: V3 = mdl_at(580.8, 802.0, 319.9)
+    let len: f32 = 31.8
+    // Six tall translucent strips down each long face, two on each gable.
+    for side in [-1.0f32, 1.0] {
+        for i in 0..6u32 {
+            let p: V3 = a.add(u.mul(2.4 + i.to_f32() * 5.4)).add(v.mul(side * 7.75))
+            mdl_strip(mut m, p.add(v3(0.0, 1.2, 0.0)), v.mul(side), 1.1, 22.2, (i == 1 && side > 0.0) || (i == 4 && side < 0.0))
+        }
+    }
+    for k in [-3.4f32, 3.4] {
+        mdl_strip(mut m, a.add(v.mul(k)).add(v3(0.0, 1.2, 0.0)), u.mul(-1.0), 1.3, 22.8, false)
+        mdl_strip(mut m, a.add(u.mul(len)).add(v.mul(k)).add(v3(0.0, 11.0, 0.0)), u, 1.3, 13.0, false)
+    }
+    // The south-east gable has lost its lower sheets: cream steelwork and lit floors behind.
+    let g: V3 = a.add(u.mul(len + 0.3))
+    let dark: Pen = mdl_flat(SOOT)
+    m.quad_out(g.add(v.mul(-7.0)), g.add(v.mul(7.0)), g.add(v.mul(7.0)).add(v3(0.0, 10.5, 0.0)), g.add(v.mul(-7.0)).add(v3(0.0, 10.5, 0.0)), u, dark)
+    let steel: Pen = mdl_metal(P_CREAM)
+    for i in 0..5u32 {
+        let z: V3 = v.mul(-7.0 + i.to_f32() * 3.5)
+        m.beam(g.add(z).add(u.mul(0.35)).add(v3(0.0, -1.0, 0.0)), g.add(z).add(u.mul(0.35)).add(v3(0.0, 10.5, 0.0)), 0.4, 0.4, 0.0, steel)
+    }
+    for y in [3.4f32, 7.0, 10.5] {
+        let l: V3 = g.add(v3(0.0, y, 0.0)).add(u.mul(0.5))
+        m.beam(l.add(v.mul(-7.2)), l.add(v.mul(7.2)), 0.35, 0.45, 0.0, steel)
+        mdl_rail(mut m, l.add(v.mul(-7.0)).add(u.mul(0.4)), l.add(v.mul(-1.0)).add(u.mul(0.4)), RAIL_YELLOW)
+    }
+    m.beam(g.add(v.mul(-7.0)).add(u.mul(0.4)), g.add(v.mul(-3.5)).add(u.mul(0.4)).add(v3(0.0, 3.4, 0.0)), 0.25, 0.25, 0.0, steel)
+    m.beam(g.add(v.mul(3.5)).add(u.mul(0.4)).add(v3(0.0, 3.4, 0.0)), g.add(v.mul(7.0)).add(u.mul(0.4)).add(v3(0.0, 7.0, 0.0)), 0.25, 0.25, 0.0, steel)
+    m.block(g.x - 0.3, g.y + 4.0, g.z - 0.3, g.x + 0.9, g.y + 5.2, g.z + 0.9, 0.1, mdl_lit(P_LIT))
+    // A low door and a fire escape at the north-west end.
+    mdl_roller_door(mut m, a.add(v.mul(5.0)), u.mul(-1.0), 3.0, 4.0)
+    // Long vents on the south-west slope of the roof.
+    for i in 0..4u32 {
+        let p: V3 = a.add(u.mul(3.5 + i.to_f32() * 6.8)).add(v.mul(3.6)).add(v3(0.0, 24.85, 0.0))
+        m.beam(p, p.add(u.mul(4.2)), 0.9, 0.5, 0.1, mdl_metal(shade(P_ROOF, 0.8)))
+    }
+    for i in 0..3u32 {
+        let p: V3 = a.add(u.mul(5.0 + i.to_f32() * 11.0)).add(v.mul(8.1)).add(v3(0.0, 22.0, 0.0))
+        mdl_floodlight(mut m, p.add(v3(0.0, 1.0, 0.0)))
+    }
+    mdl_beacon(mut m, a.add(v3(0.0, 25.8, 0.0)))
+    mdl_beacon(mut m, mdl_at(607.3, 827.5, 337.4))
+    // The long workshop wing to the north: a gable with a lean-to down each side.
+    mdl_house(mut m, [-17.5, -57.3, -17.5, -31.2], 10.6, [801.6, 808.2, 809.4], P_WALL, P_ROOF)
+    mdl_lean_to(mut m, [-33.5, -22.8, -57.2, -45.0], 801.6, 806.6, 808.2, P_WALL)
+    mdl_lean_to(mut m, [-28.0, -22.8, -45.0, -35.0], 801.6, 807.3, 808.2, P_WALL)
+    mdl_lean_to(mut m, [-6.4, -12.2, -50.5, -31.7], 801.6, 804.6, 805.3, WALL_DARK)
+    let west: V3 = mdl_grid(-1.0, 0.0, 0.0).sub(mdl_grid(0.0, 0.0, 0.0))
+    let south: V3 = mdl_grid(0.0, 1.0, 0.0).sub(mdl_grid(0.0, 0.0, 0.0))
+    for i in 0..4u32 { mdl_strip(mut m, mdl_grid(-33.5, -55.6 + i.to_f32() * 3.0, 802.0), west, 0.85, 4.4, false) }
+    for i in 0..3u32 { mdl_strip(mut m, mdl_grid(-28.0, -43.6 + i.to_f32() * 3.6, 802.0), west, 0.85, 5.0, false) }
+    for i in 0..4u32 { mdl_strip(mut m, mdl_grid(-6.4, -48.4 + i.to_f32() * 4.8, 802.0), west.mul(-1.0), 0.85, 2.4, false) }
+    mdl_roller_door(mut m, mdl_grid(-33.5, -51.0, 801.6), west, 4.2, 4.2)
+    mdl_roller_door(mut m, mdl_grid(-28.0, -38.2, 801.6), west, 4.2, 4.6)
+    mdl_roller_door(mut m, mdl_grid(-17.5, -57.3, 801.6), south.mul(-1.0), 4.2, 4.6)
+    // Offices, the store beside the main building, and the links between them.
+    mdl_house(mut m, [-25.3, -24.4, -8.2, -24.4], 13.6, [801.9, 804.4, 807.0], P_WALL, P_ROOF)
+    for i in 0..5u32 {
+        let p: V3 = mdl_grid(-23.2 + i.to_f32() * 3.3, -24.4, 803.4)
+        for side in [-1.0f32, 1.0] { mdl_window(mut m, p.add(south.mul(side * 6.8)), south.mul(side), 1.5, 1.1, i % 2 == 0) }
+    }
+    mdl_house(mut m, [-7.4, -14.7, 9.6, -14.7], 12.0, [801.8, 807.2, 809.1], P_WALL, P_ROOF)
+    let sa: V3 = mdl_grid(-7.4, -14.7, 0.0)
+    let sb: V3 = mdl_grid(9.6, -14.7, 0.0)
+    mdl_strips(mut m, sa.x + CHPP_X, sa.z + CHPP_Z, sb.x + CHPP_X, sb.z + CHPP_Z, 12.0, 801.8, 5.4, 3)
+    mdl_house(mut m, [-7.0, -24.0, 11.0, -24.0], 5.8, [801.8, 805.4, 805.9], WALL_DARK, P_ROOF)
+    mdl_lean_to(mut m, [-15.0, -7.6, -17.2, -11.5], 801.9, 805.3, 805.5, P_WALL)
+    mdl_house(mut m, [-21.6, 11.1, -11.4, 11.1], 7.4, [802.2, 807.2, 808.4], P_WALL, P_ROOF)
+    mdl_tank(mut m, 583.3, 304.4, 801.9, 2.3, 2.3, SOOT)
+    mdl_tank(mut m, 587.2, 307.3, 801.9, 2.3, 2.3, SOOT)
+    // Pump house, the cream water tank and the dark tanks south-west.
+    mdl_house(mut m, [-24.7, 40.2, -9.8, 40.2], 8.0, [802.0, 806.0, 807.0], P_WALL, P_ROOF)
+    mdl_roller_door(mut m, mdl_grid(-15.0, 36.2, 802.0), v3(0.552, 0.0, -0.834), 2.6, 2.8)
+    mdl_tank(mut m, 569.9, 363.4, 801.9, 3.2, 4.1, P_CREAM)
+    mdl_tank(mut m, 570.4, 344.0, 802.0, 2.9, 7.0, P_STEEL_GREEN)
+    mdl_tank(mut m, 559.5, 341.2, 802.0, 2.2, 2.9, SOOT)
+    mdl_tank(mut m, 546.3, 373.0, 801.6, 2.0, 3.5, SHED_ROOF)
+    mdl_tank(mut m, 540.8, 379.6, 801.6, 1.8, 3.0, SHED_ROOF)
+    mdl_tank(mut m, 536.0, 387.2, 801.6, 1.7, 2.6, P_TRIM)
+    // The rusty open ring lying beside the conveyor.
+    let ring: V3 = mdl_at(554.5, 801.0, 390.5)
+    m.lathe(ring, v3(0.0, 1.0, 0.0), [[4.2, 0.0], [4.2, 4.0], [3.6, 4.0], [3.6, 0.0]], 18, mdl_metal(P_OXIDE))
+    // Pipe runs on sleepers across the yard.
+    for k in 0..3u32 {
+        let o: f32 = k.to_f32() * 1.1
+        let pen: Pen = mdl_metal(if k == 1 { RAIL_YELLOW } else { P_STEEL_GREEN })
+        m.cyl(mdl_at(552.0 + o, 802.8, 362.0), mdl_at(573.0 + o, 802.8, 369.5), 0.22, 0.22, 5, false, pen)
+        m.cyl(mdl_at(573.0 + o, 802.8, 369.5), mdl_at(579.0 + o, 806.0, 341.0), 0.22, 0.22, 5, false, pen)
+        m.cyl(mdl_at(546.0 + o, 802.8, 368.0), mdl_at(530.0 + o, 802.6, 392.0), 0.22, 0.22, 5, false, pen)
+    }
+}
+
+/// The raised settling tank on its columns, with the raking bridge across it.
+fn mdl_thickener(mut m: Mesh) {
+    let c: V3 = mdl_at(585.2, 804.2, 352.9)
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    m.lathe(c, up, [[1.5, 0.3], [12.2, 2.2], [12.3, 4.3], [11.7, 4.4], [11.7, 3.8]], 32, mdl_metal(P_TUBE))
+    m.lathe(c.add(v3(0.0, 3.8, 0.0)), up, [[11.7, 0.0], [0.0, 0.0]], 32, mdl_flat(SLURRY))
+    m.lathe(c.add(v3(0.0, -1.7, 0.0)), up, [[13.0, 0.0], [0.0, 0.0]], 24, mdl_flat(CONCRETE))
+    for i in 0..18u32 {
+        let t: f32 = i.to_f32() / 18.0 * std.f32.TAU
+        let p: V3 = c.add(v3(t.cos() * 11.4, -3.4, t.sin() * 11.4))
+        m.cyl(p, p.add(v3(0.0, 5.7, 0.0)), 0.28, 0.28, 4, false, mdl_metal(P_STEEL_GREEN))
+        if i % 3 == 0 { m.cyl(c.add(v3(t.cos() * 5.0, -2.4, t.sin() * 5.0)), c.add(v3(t.cos() * 5.0, 1.0, t.sin() * 5.0)), 0.3, 0.3, 4, false, mdl_metal(P_STEEL_GREEN)) }
+    }
+    let a: V3 = mdl_grid(5.8, 8.2, 809.0)
+    let b: V3 = mdl_grid(5.8, 36.6, 809.0)
+    mdl_lattice(mut m, a, b, 2.4, 1.6, P_STEEL_GREEN)
+    mdl_rail(mut m, a.add(v3(0.95, 1.6, 0.63)), b.add(v3(0.95, 1.6, 0.63)), RAIL_YELLOW)
+    mdl_rail(mut m, a.add(v3(-0.95, 1.6, -0.63)), b.add(v3(-0.95, 1.6, -0.63)), RAIL_YELLOW)
+    m.cyl(c, c.add(v3(0.0, 6.6, 0.0)), 1.1, 0.9, 10, true, mdl_metal(P_STEEL_GREEN))
+}
+
+/// Raw coal feed from the north-west: the open truss, the house it enters, and the two
+/// reagent tanks in their concrete bund beside a heap.
+fn mdl_feed(mut m: Mesh) {
+    let a: V3 = mdl_grid(-50.0, -6.1, 811.2)
+    let b: V3 = mdl_grid(-21.0, -6.1, 805.5)
+    mdl_lattice(mut m, a, b, 3.0, 2.2, P_STEEL_GREEN)
+    let side: V3 = v3(-0.552, 0.0, 0.834).mul(1.9)
+    for s in [-1.0f32, 1.0] {
+        mdl_rail(mut m, a.add(side.mul(s)), b.add(side.mul(s)), RAIL_YELLOW)
+    }
+    m.block(a.x - 3.0, a.y - 0.2, a.z - 3.0, a.x + 1.0, a.y, a.z + 1.0, 0.0, mdl_metal(P_STEEL))
+    mdl_rail(mut m, a.add(v3(-3.0, 0.0, -3.0)), a.add(v3(1.0, 0.0, -3.0)), RAIL_YELLOW)
+    mdl_rail(mut m, a.add(v3(-3.0, 0.0, -3.0)), a.add(v3(-3.0, 0.0, 1.0)), RAIL_YELLOW)
+    for leg in CHPP_NW_LEGS { mdl_trestle(mut m, mdl_at(leg[0], leg[2], leg[1]), leg[3] - CHPP_Y, leg[4], 3.0, P_STEEL_GREEN) }
+    // The house on stilts where it meets the gable.
+    mdl_house(mut m, [-21.6, -6.0, -15.9, -6.0], 5.4, [805.0, 808.2, 809.3], P_WALL, P_ROOF)
+    for i in 0..4u32 {
+        let s: f32 = if i % 2 == 0 { -21.2 } else { -16.4 }
+        let t: f32 = if i < 2 { -8.4 } else { -3.6 }
+        m.beam(mdl_grid(s, t, 800.5), mdl_grid(s, t, 805.0), 0.4, 0.4, 0.0, mdl_metal(P_STEEL_GREEN))
+    }
+    for t in [[569.35f32, 299.9], [574.5, 292.0]] {
+        mdl_tank(mut m, t[0], t[1], 800.8, 2.8, 5.4, P_STEEL_GREEN)
+        let p: V3 = mdl_at(t[0], 807.0, t[1])
+        mdl_rail(mut m, p.add(v3(-2.6, 0.0, -2.6)), p.add(v3(2.6, 0.0, -2.6)), RAIL_YELLOW)
+        mdl_rail(mut m, p.add(v3(-2.6, 0.0, 2.6)), p.add(v3(2.6, 0.0, 2.6)), RAIL_YELLOW)
+    }
+    let walk_a: V3 = mdl_grid(-37.0, -8.0, 808.0)
+    let walk_b: V3 = mdl_grid(-37.0, -22.6, 808.0)
+    m.beam(walk_a, walk_b, 1.6, 0.25, 0.0, mdl_metal(P_STEEL))
+    mdl_rail(mut m, walk_a.add(v3(0.67, 0.0, 0.44)), walk_b.add(v3(0.67, 0.0, 0.44)), RAIL_YELLOW)
+    mdl_rail(mut m, walk_a.add(v3(-0.67, 0.0, -0.44)), walk_b.add(v3(-0.67, 0.0, -0.44)), RAIL_YELLOW)
+    for i in 0..5u32 {
+        let x: f32 = 571.0 + i.to_f32() * 0.9
+        m.cyl(mdl_at(x, 801.0, 296.3), mdl_at(x, 807.3, 296.3 - i.to_f32() * 0.4), 0.14, 0.14, 4, false, mdl_metal(if i % 2 == 0 { P_TRIM } else { P_STEEL }))
+    }
+    let wall: Pen = mdl_flat(CONCRETE)
+    for w in [[-41.5f32, -26.0, -41.5, 3.7], [-41.5, 3.7, -31.5, 3.7], [-41.5, -24.5, -31.5, -24.5], [-31.5, -24.5, -31.5, -8.0]] {
+        m.beam(mdl_grid(w[0], w[1], 801.8), mdl_grid(w[2], w[3], 801.8), 0.6, 2.6, 0.0, wall)
+    }
+    // The heap under the end of the feed.
+    for c in [[-51.0f32, -7.6, 12.4, 9.2, 31.0], [-55.5, -18.6, 11.4, 7.2, 47.0]] {
+        let heap: V3 = mdl_grid(c[0], c[1], 0.0)
+        mdl_cone(mut m, [heap.x + CHPP_X, heap.z + CHPP_Z, c[2], c[3]], 800.6, c[4])
+    }
+}
+
+/// A zig-zag stair tower in yellow rails climbing from `foot`.
+fn mdl_stair_tower(mut m: Mesh, foot: V3, height: f32) {
+    let flights: u32 = (height / 3.2).to_u32() + 1
+    let rise: f32 = height / flights.to_f32()
+    for i in 0..4u32 {
+        let x: f32 = if i % 2 == 0 { -1.9 } else { 1.9 }
+        let z: f32 = if i < 2 { -1.1 } else { 1.1 }
+        m.beam(foot.add(v3(x, -1.0, z)), foot.add(v3(x, height + 1.1, z)), 0.2, 0.2, 0.0, mdl_metal(P_STEEL_GREEN))
+    }
+    for f in 0..flights {
+        let s: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+        let a: V3 = foot.add(v3(-1.7 * s, f.to_f32() * rise, 0.0))
+        let b: V3 = foot.add(v3(1.7 * s, (f + 1).to_f32() * rise, 0.0))
+        m.beam(a, b, 1.0, 0.15, 0.0, mdl_metal(P_STEEL))
+        mdl_rail(mut m, a.add(v3(0.0, 0.0, 0.6)), b.add(v3(0.0, 0.0, 0.6)), RAIL_YELLOW)
+        m.beam(b.add(v3(0.0, 0.0, -1.1)), b.add(v3(0.0, 0.0, 1.1)), 1.0, 0.15, 0.0, mdl_metal(RAIL_YELLOW))
+    }
+}
+
+/// A floodlight on a drop rod from the steelwork at height `hang`.
+fn mdl_hung_light(mut m: Mesh, at: V3, hang: f32) {
+    m.cyl(at, v3(at.x, hang, at.z), 0.06, 0.06, 4, false, mdl_metal(P_STEEL))
+    m.block(at.x - 0.6, at.y + 0.1, at.z - 0.3, at.x + 0.6, at.y + 0.45, at.z + 0.3, 0.0, mdl_metal(SOOT))
+    m.block(at.x - 0.5, at.y, at.z - 0.24, at.x + 0.5, at.y + 0.1, at.z + 0.24, 0.0, mdl_lit(FLOOD))
+}
+
+/// A cone of coal as it falls from a chute: ragged crest, runnels and slumps down the
+/// flanks, and a toe that eases into the ground. Stays within half a metre of the plain cone.
+fn mdl_cone(mut m: Mesh, cone: [f32; 4], ground: f32, seed: f32) {
+    let rings: u32 = 18
+    let n: u32 = 80
+    let pad: V3 = mdl_at(cone[0], ground, cone[1])
+    let base: u32 = m.verts.len().to_u32()
+    for j in 0..=rings {
+        let k: f32 = j.to_f32() / rings.to_f32() * 1.12
+        for i in 0..n {
+            let a: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let c: f32 = a.cos()
+            let s: f32 = a.sin()
+            let r: f32 = k * cone[2]
+            let runnel: f32 = 0.6 * noise(v3(seed + 20.0 + c * 6.0, 3.0 + k * 2.6, seed + 20.0 + s * 6.0)) + 0.4 * noise(v3(seed + 40.0 + c * 15.0, k * 6.0, seed + 40.0 + s * 15.0)) - 0.5
+            let slump: f32 = noise(v3(seed + 9.0 + c * 1.7, k * 3.1, seed + 9.0 + s * 1.7)) - 0.5
+            let toe: f32 = std.f32.clamp((k - 0.8) / 0.32, 0.0, 1.0)
+            let lift: f32 = (runnel * 0.42 + slump * 0.5) * std.f32.min(k * 5.0, 1.0) * (1.0 - toe * 0.6)
+            let y: f32 = cone[3] * (1.0 - k) + toe * toe * (cone[3] * 0.12 - 0.35) + lift
+            let crest: f32 = cone[3] - 0.42 + 0.5 * (noise(v3(seed + c * 1.3 + 5.0, 1.0, seed + s * 1.3 + 5.0)) - 0.5)
+            let dust: f32 = 0.8 + 0.35 * k + 0.5 * runnel
+            let _ = m.vert(v3(pad.x + c * r, pad.y + std.f32.min(y, crest), pad.z + s * r), v3(0.0, 1.0, 0.0), Pen { color: shade(HEAP, dust), mat: COAL_HEAP })
+        }
+    }
+    // Normals from the neighbours, so the runnels catch the light.
+    for j in 0..=rings {
+        for i in 0..n {
+            let out: u32 = std.num.min(j + 1, rings)
+            let inn: u32 = if j == 0 { 0 } else { j - 1 }
+            let dr: V3 = vpos(m.verts[(base + out * n + i).to_u64()]).sub(vpos(m.verts[(base + inn * n + i).to_u64()]))
+            let ring: u32 = std.num.max(j, 1)
+            let da: V3 = vpos(m.verts[(base + ring * n + (i + 1) % n).to_u64()]).sub(vpos(m.verts[(base + ring * n + (i + n - 1) % n).to_u64()]))
+            let nrm: V3 = da.cross(dr).unit()
+            if j == 0 { nrm = v3(0.0, 1.0, 0.0) }
+            let at: u64 = (base + j * n + i).to_u64()
+            m.verts[at] = Vertex { nrm: [nrm.x, nrm.y, nrm.z], ..m.verts[at] }
+        }
+    }
+    for j in 0..rings {
+        for i in 0..n {
+            let p: u32 = base + j * n + i
+            let q: u32 = base + j * n + (i + 1) % n
+            m.quad_at(p, q, q + n, p + n)
+        }
+    }
+}
+
+/// South-east: the long box gallery out over the stockpile yard, its five tripper houses,
+/// the heaps under them and the light poles along the pad.
+fn mdl_stockpile_gantry(mut m: Mesh) {
+    // Level out of the building, up past the road in two wider lifts, then the long run.
+    for g in [
+        [14.5f32, 804.9, 34.0, 804.9, 4.2], [34.0, 804.9, 45.4, 807.0, 5.6], [45.4, 804.8, 51.0, 805.2, 4.2],
+        [51.0, 805.2, 65.5, 807.9, 5.8], [65.5, 807.9, 72.5, 809.0, 4.2],
+    ] { mdl_gallery(mut m, mdl_grid(g[0], BELT_T, g[1]), mdl_grid(g[2], BELT_T, g[3]), g[4], 3.3, false, P_STEEL_GREEN) }
+    mdl_gallery(mut m, mdl_grid(72.5, BELT_T, 809.0), mdl_grid(233.0, BELT_T, 809.85), 3.8, 3.2, false, P_STEEL_GREEN)
+    for leg in CHPP_SE_LEGS { mdl_trestle(mut m, mdl_at(leg[0], leg[2] - 0.9, leg[1]), leg[3] - CHPP_Y, leg[4], 3.8, P_STEEL_GREEN) }
+    for h in [90.0f32, 125.0, 160.0, 195.0, 230.0] {
+        let y: f32 = 809.0 + (h - 72.5) * 0.0053
+        mdl_gallery(mut m, mdl_grid(h - 4.2, BELT_T, y - 0.4), mdl_grid(h + 4.2, BELT_T, y - 0.4), 6.0, 3.7, false, WALL_DARK)
+        for side in [-1.0f32, 1.0] { m.ball(mdl_grid(h, BELT_T + side * 3.15, y + 2.0), v3(0.25, 0.25, 0.25), 6, 3, true, mdl_lit(0xff50ff60)) }
+        let mouth: V3 = mdl_grid(h, BELT_T, 807.7)
+        m.cyl(mouth, mdl_grid(h, BELT_T, y - 0.4), 0.8, 1.5, 8, false, mdl_metal(WALL_DARK))
+        mdl_hung_light(mut m, mdl_grid(h + 5.2, BELT_T + 2.6, 808.3), y + 0.2 - CHPP_Y)
+    }
+    for i in 0..CHPP_CONES.len() { mdl_cone(mut m, CHPP_CONES[i], CHPP_PAD_Y, i.to_f32() * 7.3 + 2.0) }
+    // The bare head of the gantry, its platform and drive.
+    mdl_lattice(mut m, mdl_grid(233.0, BELT_T, 810.3), mdl_grid(254.0, BELT_T, 810.3), 3.6, 2.6, P_STEEL_GREEN)
+    mdl_rail(mut m, mdl_grid(233.0, -2.3, 810.3), mdl_grid(254.0, -2.3, 810.3), RAIL_YELLOW)
+    mdl_rail(mut m, mdl_grid(233.0, -6.1, 810.3), mdl_grid(254.0, -6.1, 810.3), RAIL_YELLOW)
+    for s in [248.8f32, 253.6] {
+        for t in [-6.0f32, -2.4] { m.beam(mdl_grid(s, t, 795.0), mdl_grid(s, t, 812.6), 0.32, 0.32, 0.0, mdl_metal(P_STEEL_GREEN)) }
+        m.beam(mdl_grid(s, -6.2, 812.6), mdl_grid(s, -2.2, 812.6), 0.35, 0.4, 0.0, mdl_metal(P_STEEL_GREEN))
+        m.cyl(mdl_grid(s, -6.0, 796.4), mdl_grid(s, -2.4, 803.0), 0.12, 0.12, 4, false, mdl_metal(P_STEEL_GREEN))
+        m.cyl(mdl_grid(s, -2.4, 803.0), mdl_grid(s, -6.0, 809.6), 0.12, 0.12, 4, false, mdl_metal(P_STEEL_GREEN))
+    }
+    for t in [-6.0f32, -2.4] {
+        m.beam(mdl_grid(248.8, t, 812.6), mdl_grid(253.6, t, 812.6), 0.35, 0.4, 0.0, mdl_metal(P_STEEL_GREEN))
+        m.cyl(mdl_grid(248.8, t, 796.4), mdl_grid(253.6, t, 803.0), 0.12, 0.12, 4, false, mdl_metal(P_STEEL_GREEN))
+        m.cyl(mdl_grid(253.6, t, 803.0), mdl_grid(248.8, t, 809.6), 0.12, 0.12, 4, false, mdl_metal(P_STEEL_GREEN))
+    }
+    // The head pulley and its drive, over a concrete slab, with the stairs alongside.
+    m.rod(mdl_grid(252.6, -5.6, 811.4), mdl_grid(252.6, -2.8, 811.4), 0.55, 12, mdl_metal(P_STEEL))
+    m.beam(mdl_grid(250.4, -3.2, 811.2), mdl_grid(252.0, -3.2, 811.2), 1.0, 0.9, 0.05, mdl_metal(P_STEEL_GREEN))
+    m.beam(mdl_grid(248.4, -5.6, 795.6), mdl_grid(254.6, -5.6, 795.6), 8.4, 1.6, 0.0, mdl_flat(CONCRETE))
+    mdl_grid_stairs(mut m, mdl_grid(251.2, -7.7, 796.3), 14.4)
+    mdl_beacon(mut m, mdl_grid(253.6, BELT_T, 812.8))
+    mdl_house(mut m, [66.6, BELT_T, 75.6, BELT_T], 5.8, [807.2, 811.4, 812.6], P_WALL, P_ROOF)
+    mdl_trestle(mut m, mdl_grid(67.6, BELT_T, 807.2), 800.3 - CHPP_Y, 0.5847, 5.4, P_STEEL_GREEN)
+    mdl_grid_stairs(mut m, mdl_grid(72.0, -8.4, 797.6), 10.6)
+    // The landing across to the house, and its window band.
+    m.beam(mdl_grid(72.0, -8.4, 808.2), mdl_grid(72.0, -6.6, 808.2), 2.2, 0.2, 0.0, mdl_metal(RAIL_YELLOW))
+    for i in 0..5u32 {
+        let p: V3 = mdl_grid(67.6 + i.to_f32() * 1.75, BELT_T, 809.8)
+        for side in [-1.0f32, 1.0] { mdl_window(mut m, p.add(v3(-0.552, 0.0, 0.834).mul(side * 2.95)), v3(-0.552, 0.0, 0.834).mul(side), 1.4, 1.8, i == 2) }
+    }
+    let wall: Pen = mdl_flat(CONCRETE)
+    for w in CHPP_WALLS { m.beam(mdl_at(w[0], w[4] - 1.5, w[1]), mdl_at(w[2], w[4] - 1.5, w[3]), 0.55, 3.0, 0.0, wall) }
+    // Light poles where they really stand, and the old pipe along the edge of the pad.
+    for p in CHPP_POLES {
+        let top: V3 = mdl_grid(p[0], p[1], p[2])
+        m.cyl(top.add(v3(0.0, -19.0, 0.0)), top, 0.22, 0.12, 8, false, mdl_metal(P_TRIM))
+        mdl_floodlight(mut m, top.add(v3(0.0, 0.05, 0.0)))
+    }
+    // The reclaim feeder in its pit, and the hopper that starts the belt.
+    let green: Pen = mdl_metal(P_TUBE)
+    for w in [[174.8f32, 797.4], [184.5, 796.0]] {
+        for s in [-2.0f32, 2.0] {
+            for t in [42.8f32, 47.2] { m.beam(mdl_grid(w[0] + s, t, 790.5), mdl_grid(w[0] + s, t, w[1]), 0.35, 0.35, 0.0, mdl_metal(P_STEEL_GREEN)) }
+            m.beam(mdl_grid(w[0] + s, 42.6, w[1] + 1.4), mdl_grid(w[0] + s, 47.4, w[1] + 1.4), 0.2, 3.0, 0.0, green)
+        }
+        for t in [42.7f32, 47.3] { m.beam(mdl_grid(w[0] - 2.0, t, w[1] + 1.4), mdl_grid(w[0] + 2.0, t, w[1] + 1.4), 0.2, 3.0, 0.0, green) }
+        m.beam(mdl_grid(w[0] - 1.9, 45.0, w[1] + 0.4), mdl_grid(w[0] + 1.9, 45.0, w[1] + 0.4), 4.4, 0.5, 0.0, mdl_flat(SOOT))
+    }
+    mdl_rail(mut m, mdl_grid(172.8, 42.6, 800.3), mdl_grid(172.8, 47.4, 800.3), P_TRIM)
+    mdl_rail(mut m, mdl_grid(172.8, 47.4, 800.3), mdl_grid(176.8, 47.4, 800.3), P_TRIM)
+    m.cyl(mdl_grid(186.0, 29.4, 795.5), mdl_grid(214.0, 29.6, 795.3), 0.42, 0.42, 12, true, mdl_metal(P_OXIDE))
+    m.cyl(mdl_grid(214.6, 29.9, 795.3), mdl_grid(241.0, 29.5, 795.2), 0.42, 0.42, 12, true, mdl_metal(P_OXIDE))
+}
+
+/// South-west: the round tube down to the reclaim hopper, by way of the surge bin.
+fn mdl_south_west(mut m: Mesh) {
+    mdl_gallery(mut m, mdl_grid(-5.3, 7.9, 818.6), mdl_grid(-5.3, 103.3, 803.5), 3.0, 3.0, true, P_TUBE)
+    mdl_gallery(mut m, mdl_grid(-5.3, 121.5, 818.7), mdl_grid(-5.1, 202.0, 805.6), 3.0, 3.0, true, P_TUBE)
+    // The drive house at the foot of the first tube, and the belt on into the bin.
+    mdl_lean_to(mut m, [-3.8, -10.6, 102.8, 106.6], 802.0, 805.6, 806.5, P_WALL)
+    mdl_lattice(mut m, mdl_grid(-5.3, 106.0, 803.4), mdl_grid(-5.3, 113.5, 802.9), 2.2, 1.4, P_STEEL_GREEN)
+    for leg in CHPP_SW_LEGS { mdl_trestle(mut m, mdl_at(leg[0], leg[2], leg[1]), leg[3] - CHPP_Y, leg[4], 3.4, P_STEEL_GREEN) }
+    // The stair platform on one of the trestles.
+    mdl_grid_stairs(mut m, mdl_grid(-8.6, 62.6, 801.6), 6.4)
+    mdl_grid_stairs(mut m, mdl_grid(-8.6, 146.5, 802.4), 8.4)
+    // The round surge bin with its cone, on raking legs.
+    let c: V3 = mdl_grid(-5.2, 118.0, 802.0)
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    m.lathe(c, up, [[0.8, 6.0], [5.0, 12.0], [5.0, 16.0], [3.6, 17.2]], 16, mdl_metal(mdl_patchy(P_TUBE, c)))
+    m.lathe(c, up, [[5.15, 11.9], [5.15, 12.4]], 16, mdl_metal(P_STEEL_GREEN))
+    let pen: Pen = mdl_metal(P_STEEL_GREEN)
+    for i in 0..6u32 {
+        let t: f32 = i.to_f32() / 6.0 * std.f32.TAU
+        let t1: f32 = (i + 1).to_f32() / 6.0 * std.f32.TAU
+        let foot: V3 = c.add(v3(t.cos() * 6.6, -1.0, t.sin() * 6.6))
+        let top: V3 = c.add(v3(t.cos() * 5.0, 13.0, t.sin() * 5.0))
+        m.cyl(foot, top, 0.32, 0.32, 5, false, pen)
+        m.cyl(foot, c.add(v3(t1.cos() * 5.0, 12.0, t1.sin() * 5.0)), 0.12, 0.12, 3, false, pen)
+        m.cyl(c.add(v3(t1.cos() * 6.6, -1.0, t1.sin() * 6.6)), top, 0.12, 0.12, 3, false, pen)
+    }
+    mdl_house(mut m, [-5.6, 114.6, -5.6, 121.6], 6.0, [818.4, 822.9, 823.8], P_WALL, P_ROOF)
+    let deck: V3 = mdl_grid(-5.2, 118.0, 818.2)
+    let deck_mark: u64 = m.mark()
+    for s in [-1.0f32, 1.0] {
+        mdl_rail(mut m, deck.add(v3(s * 4.4, 0.0, -4.4)), deck.add(v3(s * 4.4, 0.0, 4.4)), RAIL_YELLOW)
+        mdl_rail(mut m, deck.add(v3(-4.4, 0.0, s * 4.4)), deck.add(v3(4.4, 0.0, s * 4.4)), RAIL_YELLOW)
+    }
+    m.block(deck.x - 4.4, deck.y - 0.3, deck.z - 4.4, deck.x + 4.4, deck.y, deck.z + 4.4, 0.0, mdl_metal(P_STEEL_GREEN))
+    m.turn_since(deck_mark, 1, -0.5847, deck)
+    // The narrow clad stair and lift tower beside it.
+    mdl_house(mut m, [-16.0, 115.1, -11.0, 115.1], 4.8, [802.0, 818.5, 819.3], P_WALL, P_ROOF)
+    for s in [-1.0f32, 1.0] {
+        let out: V3 = v3(-0.552, 0.0, 0.834).mul(s)
+        mdl_strip(mut m, mdl_grid(-13.5, 115.1, 803.0).add(out.mul(2.4)), out, 0.8, 15.0, false)
+    }
+    m.cyl(mdl_grid(-1.6, 113.4, 818.0), mdl_grid(-1.6, 113.4, 825.5), 0.25, 0.15, 5, false, mdl_metal(P_TRIM))
+    mdl_floodlight(mut m, mdl_grid(-1.6, 113.4, 826.0))
+    mdl_beacon(mut m, mdl_grid(-5.6, 118.0, 823.9))
+    // The belt carrying on from the tube's foot into the hopper.
+    mdl_lattice(mut m, mdl_grid(-5.1, 201.5, 805.6), mdl_grid(-5.1, 212.0, 804.8), 2.0, 1.4, P_STEEL_GREEN)
+    m.beam(mdl_grid(-5.1, 205.0, 802.0), mdl_grid(-5.1, 205.0, 805.4), 0.4, 0.4, 0.0, mdl_metal(P_STEEL_GREEN))
+    mdl_hopper(mut m)
+}
+
+/// A point near the hopper: `a` metres towards the tipping side, `b` along the tube's line, `y` up.
+fn mdl_hop(a: f32, b: f32, y: f32) -> V3 { mdl_grid(a + 1.0, 210.3 + b, 804.0 + y) }
+
+/// The dump hopper at the far end: concrete walls, the green bin, the breaker drum and a
+/// yellow lifting frame.
+fn mdl_hopper(mut m: Mesh) {
+    let wall: Pen = mdl_flat(CONCRETE)
+    // Two tall piers hold the bin; the walls behind them hold the deck that trucks tip from.
+    for b in [-7.4f32, 5.8] {
+        m.beam(mdl_hop(2.6, b, 6.0), mdl_hop(8.2, b, 6.0), 2.6, 14.4, 0.1, wall)
+        m.beam(mdl_hop(8.0, b, 10.4), mdl_hop(17.0, b, 10.4), 0.9, 6.8, 0.0, wall)
+        m.beam(mdl_hop(-10.0, b, -0.2), mdl_hop(2.6, b, -0.2), 0.8, 2.2, 0.0, wall)
+    }
+    m.beam(mdl_hop(8.0, -0.8, 6.4), mdl_hop(9.0, -0.8, 6.4), 12.0, 12.0, 0.0, wall)
+    m.beam(mdl_hop(8.6, -0.8, 12.2), mdl_hop(18.0, -0.8, 12.2), 12.4, 0.5, 0.0, wall)
+    // The bin: a ribbed trough widening upwards.
+    let green: Pen = mdl_metal(P_TUBE)
+    let lo: [V3; 4] = [mdl_hop(4.2, -2.6, 5.6), mdl_hop(4.2, 1.0, 5.6), mdl_hop(7.0, 1.0, 5.6), mdl_hop(7.0, -2.6, 5.6)]
+    let hi: [V3; 4] = [mdl_hop(2.6, -5.9, 11.6), mdl_hop(2.6, 4.3, 11.6), mdl_hop(8.0, 4.3, 11.6), mdl_hop(8.0, -5.9, 11.6)]
+    for i in 0..4u64 {
+        let j: u64 = (i + 1) % 4
+        let out: V3 = lo[i].add(lo[j]).mul(0.5).sub(mdl_hop(5.6, -0.8, 5.6))
+        m.quad_out(lo[i], lo[j], hi[j], hi[i], out, green)
+        m.quad_out(hi[i], hi[j], hi[j].add(v3(0.0, 1.6, 0.0)), hi[i].add(v3(0.0, 1.6, 0.0)), out, green)
+        for k in 1..4u32 {
+            let t: f32 = k.to_f32() / 4.0
+            m.beam(lo[i].mix(hi[i], t), lo[j].mix(hi[j], t), 0.3, 0.3, 0.0, mdl_metal(P_STEEL_GREEN))
+        }
+        m.beam(lo[i].sub(v3(0.0, 4.0, 0.0)), lo[i], 0.45, 0.45, 0.0, mdl_metal(P_STEEL_GREEN))
+    }
+    // Feeder up from the bin to the drum, and the drum itself.
+    m.beam(mdl_hop(5.6, -0.8, 5.0), mdl_hop(-5.6, -0.8, 8.4), 2.4, 1.1, 0.1, green)
+    m.beam(mdl_hop(-6.4, 0.6, 4.0), mdl_hop(-6.4, 0.6, 8.6), 2.2, 2.4, 0.1, green)
+    // The high back plate that trucks tip against.
+    m.beam(mdl_hop(2.5, -5.9, 14.4), mdl_hop(2.5, 4.3, 14.4), 0.3, 3.0, 0.0, green)
+    m.rod(mdl_hop(-6.6, 1.5, 4.4), mdl_hop(-6.6, 9.0, 4.4), 2.3, 20, green)
+    for b in [2.4f32, 7.4] { m.rod(mdl_hop(-6.6, b, 4.4), mdl_hop(-6.6, b + 0.5, 4.4), 2.6, 20, mdl_metal(P_STEEL_GREEN)) }
+    for b in [-4.0f32, 4.0] {
+        for a in [-9.5f32, -3.5] { m.beam(mdl_hop(a, b, -1.0), mdl_hop(a, b, 8.5), 0.4, 0.4, 0.0, mdl_metal(RAIL_YELLOW)) }
+        m.beam(mdl_hop(-9.5, b, 8.5), mdl_hop(-3.5, b, 8.5), 0.45, 0.45, 0.0, mdl_metal(RAIL_YELLOW))
+    }
+    m.beam(mdl_hop(-6.5, -4.0, 8.5), mdl_hop(-6.5, 4.0, 8.5), 0.5, 0.6, 0.0, mdl_metal(RAIL_YELLOW))
+    mdl_rail(mut m, mdl_hop(-10.0, -6.0, 1.5), mdl_hop(-1.0, -6.0, 1.5), RAIL_YELLOW)
+    mdl_rail(mut m, mdl_hop(-10.0, 6.0, 1.5), mdl_hop(-1.0, 6.0, 1.5), RAIL_YELLOW)
+    m.beam(mdl_hop(-13.0, -5.0, 0.0), mdl_hop(-9.0, -5.0, 3.5), 1.2, 0.2, 0.0, mdl_metal(P_STEEL))
+    mdl_rail(mut m, mdl_hop(-13.0, -5.6, 0.0), mdl_hop(-9.0, -5.6, 3.5), RAIL_YELLOW)
+    m.cyl(mdl_grid(-11.0, 204.0, 802.5), mdl_grid(-11.0, 204.0, 822.5), 0.25, 0.15, 5, false, mdl_metal(P_TRIM))
+    mdl_floodlight(mut m, mdl_grid(-11.0, 204.0, 823.0))
+}
+
+/// The belts to the south-east, under the road, and up to the red load-out.
+fn mdl_load_out(mut m: Mesh) {
+    for i in 0..CHPP_BELT.len() - 1 {
+        let p: [f32; 4] = CHPP_BELT[i]
+        let q: [f32; 4] = CHPP_BELT[i + 1]
+        if p[3] < 0.5 { continue }
+        let a: V3 = mdl_at(p[0], p[2] + 1.0, p[1])
+        let b: V3 = mdl_at(q[0], q[2] + 1.0, q[1])
+        let rusty: bool = p[0] > 893.0
+        let across: V3 = v3(a.z - b.z, 0.0, b.x - a.x).unit()
+        for s in [-0.8f32, 0.8] {
+            m.beam(a.add(across.mul(s)), b.add(across.mul(s)), 0.2, 0.35, 0.0, mdl_metal(if rusty { P_OXIDE } else { P_STEEL_GREEN }))
+            m.beam(a.add(across.mul(s)).add(v3(0.0, -4.6, 0.0)), a.add(across.mul(s)), 0.25, 0.25, 0.0, mdl_metal(P_STEEL))
+        }
+        // A half-round hood over the belt.
+        let lid: V3 = v3(0.0, 0.25, 0.0)
+        m.beam(a.add(lid), b.add(lid), 1.5, 0.5, 0.2, mdl_metal(mdl_patchy(if rusty { RED_ROOF } else { P_ROOF }, a)))
+    }
+    // Headwalls where the belt dives under the haul road.
+    m.beam(mdl_at(791.3, 791.8, 524.2), mdl_at(803.0, 791.8, 509.0), 2.2, 4.5, 0.2, mdl_flat(CONCRETE))
+    m.beam(mdl_at(807.0, 791.6, 544.0), mdl_at(824.0, 791.6, 522.8), 2.2, 4.5, 0.2, mdl_flat(CONCRETE))
+    mdl_building(mut m, 896.4, 581.4, 903.0, 586.0, 7.0, 780.6, 3.8, 5.0, P_RED, RED_ROOF)
+    // Screening house on its own side belt.
+    mdl_building(mut m, 864.6, 602.6, 869.6, 610.6, 7.0, 783.5, 9.5, 11.0, WALL_DARK, RED_ROOF)
+    mdl_lattice(mut m, mdl_at(872.0, 785.0, 602.6), mdl_at(896.5, 787.0, 590.0), 2.0, 1.5, P_OXIDE)
+    mdl_building(mut m, 958.5, 632.1, 978.9, 646.6, 5.4, 776.6, 3.7, 4.5, P_RED, RED_ROOF)
+    // The climbing and level galleries into the load-out.
+    mdl_gallery(mut m, mdl_at(934.0, 778.2, 615.4), mdl_at(959.0, 777.6, 632.6), 2.4, 2.4, false, P_RED)
+    mdl_gallery(mut m, mdl_at(978.0, 776.6, 646.0), mdl_at(1036.5, 773.0, 687.4), 2.8, 3.0, false, P_RED)
+    for leg in CHPP_LOAD_LEGS {
+        if leg[2] - leg[3] > 4.0 { mdl_trestle(mut m, mdl_at(leg[0], leg[2], leg[1]), leg[3] - CHPP_Y, leg[4], 3.2, P_OXIDE) }
+    }
+    // The load-out tower and its lower wings.
+    mdl_building(mut m, 1046.4, 682.8, 1034.2, 700.4, 8.8, 751.0, 23.4, 25.2, P_RED, RED_ROOF)
+    mdl_building(mut m, 1055.9, 685.4, 1036.1, 713.7, 12.6, 750.0, 5.5, 7.1, P_RED, RED_ROOF)
+    mdl_building(mut m, 1055.0, 677.5, 1049.0, 686.1, 9.6, 750.0, 5.2, 6.6, P_RED, RED_ROOF)
+    let t: V3 = mdl_at(1045.6, 751.0, 682.6)
+    mdl_stairs(mut m, t.add(v3(5.5, 0.0, 2.5)), v3(-0.538, 0.0, 0.843), v3(0.843, 0.0, 0.538), 21.0)
+    mdl_gallery(mut m, mdl_at(1057.1, 754.5, 678.9), mdl_at(1069.6, 752.7, 661.0), 3.0, 2.4, false, P_RED)
+    mdl_gallery(mut m, mdl_at(1057.6, 751.0, 692.2), mdl_at(1082.0, 749.9, 709.3), 2.6, 2.2, false, P_RED)
+    for k in [-1.0f32, 1.0] { mdl_trestle(mut m, mdl_at(1064.0 + k * 3.2, 753.1, 669.1 - k * 4.6), 747.0 - CHPP_Y, -0.95, 3.0, P_OXIDE) }
+    mdl_trestle(mut m, mdl_at(1079.5, 749.6, 707.6), 742.6 - CHPP_Y, 0.57, 2.8, P_OXIDE)
+    // Loading spouts over the siding.
+    for i in 0..3u32 {
+        let p: V3 = mdl_at(1050.0 - i.to_f32() * 4.0, 757.5, 690.0 + i.to_f32() * 6.0).add(v3(7.5, -1.8, 5.5))
+        m.cyl(p, p.add(v3(0.0, -3.4, 0.0)), 1.4, 0.6, 8, false, mdl_metal(P_OXIDE))
+        m.beam(p.add(v3(-3.5, 0.5, -2.4)), p.add(v3(0.0, 0.5, 0.0)), 1.6, 1.6, 0.1, mdl_metal(P_RED))
+    }
+    mdl_floodlight(mut m, mdl_at(1038.0, 778.6, 687.0))
+    mdl_floodlight(mut m, mdl_at(1041.5, 778.6, 696.0))
+    mdl_beacon(mut m, mdl_at(1046.4, 776.3, 682.8))
+    mdl_beacon(mut m, mdl_at(1034.2, 776.3, 700.4))
+}
+
+/// The workshops and offices to the south, plain sheds.
+fn mdl_workshops(mut m: Mesh) {
+    mdl_building(mut m, 730.7, 744.8, 766.6, 721.5, 15.4, 792.2, 12.9, 14.5, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 733.0, 733.0, 752.0, 719.0, 7.0, 792.2, 4.5, 5.5, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 763.0, 710.0, 776.0, 722.0, 10.0, 792.2, 3.4, 4.6, P_WALL, P_ROOF)
+    mdl_building(mut m, 806.8, 722.9, 794.2, 737.6, 9.0, 792.3, 8.8, 9.9, P_SHED, WALL_DARK)
+    mdl_building(mut m, 814.1, 729.0, 801.5, 743.8, 9.0, 792.3, 8.8, 9.9, P_SHED, WALL_DARK)
+    mdl_building(mut m, 821.6, 740.2, 811.8, 751.6, 15.6, 792.3, 11.3, 12.6, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 835.0, 725.0, 824.0, 738.0, 10.0, 792.3, 7.9, 9.0, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 807.4, 705.5, 828.6, 723.7, 12.0, 792.3, 3.6, 4.5, P_SHED, P_WALL)
+    mdl_building(mut m, 824.0, 776.0, 843.0, 760.0, 10.0, 794.6, 4.4, 5.6, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 672.1, 701.4, 667.9, 721.8, 20.4, 798.3, 7.9, 9.6, P_SHED, SHED_ROOF)
+    mdl_building(mut m, 758.0, 660.0, 768.0, 669.0, 10.0, 792.9, 4.0, 5.0, SHED_ROOF, SHED_ROOF)
+    mdl_building(mut m, 673.2, 873.2, 692.6, 855.3, 16.6, 786.1, 5.2, 8.0, P_SHED, RED_ROOF)
+    for i in 0..4u32 {
+        let k: f32 = i.to_f32() * 3.4
+        mdl_building(mut m, 687.0 + k, 812.0 - k * 0.8, 693.0 + k, 802.0 - k * 0.8, 2.6, 793.0, 2.6, 2.9, SHED_ROOF, SHED_ROOF)
+    }
+    for p in [[669.0f32, 812.0, 714.0], [748.0, 808.5, 734.0], [806.0, 806.0, 726.0]] {
+        mdl_floodlight(mut m, mdl_at(p[0] + 4.0, p[1], p[2] - 6.0))
+    }
+}
+
+/// The plant as it stands, origin at (CHPP_X, CHPP_Y, CHPP_Z), axes matching the world.
+pub fn chpp() -> Mesh {
+    let m: Mesh = Mesh.new()
+    mdl_plant(mut m)
+    mdl_thickener(mut m)
+    mdl_feed(mut m)
+    mdl_stockpile_gantry(mut m)
+    mdl_south_west(mut m)
+    mdl_load_out(mut m)
+    mdl_workshops(mut m)
+    // Every floodlight the game knows about has a fitting.
+    for i in 0..CHPP_LAMPS.len() {
+        let p: [f32; 3] = CHPP_LAMPS[i]
+        // Those on the poles and under the drop houses are already built.
+        if i < 9 { continue }
+        mdl_floodlight(mut m, v3(p[0], p[1] + 0.55, p[2]))
+    }
+    m
+}
+
+/// `noise` for coordinates hundreds of metres either side of the anchor.
+fn mdl_far_noise(p: V3) -> f32 { noise(p.add(v3(997.0, 997.0, 997.0))) }

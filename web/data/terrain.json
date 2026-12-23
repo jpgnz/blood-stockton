@@ -130,6 +130,25 @@
         "medianSlopeDeg": 4.3,
         "fractionUnder8Deg": 0.63
       }
+    },
+    "plant": {
+      "x0": 104,
+      "z0": -128,
+      "width": 1024,
+      "depth": 1024,
+      "heights": {
+        "layer": "mine"
+      },
+      "imagery": {
+        "files": [
+          "plant.webp"
+        ],
+        "columns": 1,
+        "rows": 1,
+        "tileWidth": 4096,
+        "tileHeight": 4096,
+        "metresPerPixel": 0.25
+      }
     }
   },
   "sources": [

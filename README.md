@@ -1,12 +1,13 @@
 # Stockton
 
-It's a lovely day on the West Coast. Can you hear that?
+It's a lovely day on the West Coast, and Day Shift has just knocked off...
 
-![Zombies headbanging in front of a skull-topped speaker stack](docs/stage.jpg)
+![A huge skull-faced stage with lasers, a crowd of zombies and coal heaps in front of it](docs/stage.jpg)
 
 A ride for the browser, written in [Blood](https://github.com/anomalyco/blood). You fly out of the Buller
 Gorge, over Westport and up the coast, with death metal somewhere on the wind. Then you cross the
-Papahaua Range.
+Papahaua Range, and night shift starts. Stay to the end: something is coming down from space, and
+DJ GecKo is on it.
 
 **Loud, with flashing lights.**
 
@@ -18,7 +19,7 @@ Serve the `web` folder and open it in a recent desktop Chrome or Edge. It needs 
 python3 -m http.server 8666 --directory web
 ```
 
-The download is about 54 MB, nearly all of it terrain. To put it online, see [Deploy it](#deploy-it), or
+The download is about 58 MB, nearly all of it terrain. To put it online, see [Deploy it](#deploy-it), or
 upload `web` to any static host with HTTPS.
 
 | Control | Does |
@@ -28,8 +29,10 @@ upload `web` to any static host with HTTPS.
 | Q, E | down, up |
 | Shift | faster |
 | Scroll | zoom |
+| Escape, or "Reset camera" | back to the show |
 
 Leave the controls alone for a few seconds and the camera goes back to cutting to the music.
+Add `?t=192` to the address to start that many seconds in.
 
 ## How it works
 
@@ -76,7 +79,7 @@ It serves plain HTTP on port 8080. Put a proxy with HTTPS in front, such as Cadd
 browsers turn WebGPU off without HTTPS, except on localhost. `.env.example` shows how to change the port or
 stay on one version.
 
-To release a version, push a tag such as `v1.0.0`. To try the container before publishing, run this in
+To release a version, push a tag such as `v0.0.1`. To try the container before publishing, run this in
 `deploy/docker`:
 
 ```sh

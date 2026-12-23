@@ -1,0 +1,242 @@
+/// WGSL for the thing from space: its fall, the blast, the cloud and the lasers.
+namespace game
+
+/// Goes after `COMMON` and `MOVERS`.
+pub const NOVA: str = r#"
+// The burning trail behind the falling stage.
+@vertex fn vs_comet(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let uv = corner(i);
+  let k = f32(id);
+  let h = vec3f(hash2(vec2f(k, 1.7)), hash2(vec2f(k, 5.1)), hash2(vec2f(k, 9.3))) - 0.5;
+  let age = k / 180.0;
+  // The first few make the glowing shock in front, the rest stream out behind.
+  let back = select(age * age * 3600.0 + 25.0, -18.0 - k * 3.0, k < 8.0);
+  let away = normalize(f.fall.xyz - f.nova.xyz + vec3f(0.0, 0.01, 0.0));
+  let wide = select(30.0 + age * 170.0, 62.0 - k * 4.0, k < 8.0);
+  let flutter = fract(f.cam.w * 3.0 + h.x * 7.0);
+  let at = f.fall.xyz + vec3f(0, 25, 0) + away * (back + flutter * 26.0) + h * wide * 1.3;
+  let rel = at - f.cam.xyz;
+  let dist = length(rel);
+  let half_size = max(wide * (0.8 + h.y), dist * 0.0035);
+  let p = rel + (normalize(f.right.xyz) * uv.x + normalize(f.up.xyz) * uv.y) * half_size;
+  let hot = mix(vec3f(9.0, 5.2, 2.2), vec3f(1.3, 0.16, 0.03), smoothstep(0.0, 0.55, age));
+  let fade = pow(1.0 - age, 1.5) * f.fall.w;
+  return Puff(f.vp * vec4f(p, 1.0), uv, vec4f(hot, 0.8 * fade), k * 0.71 + floor(f.cam.w * 14.0) * 0.37, 1.0);
+}
+
+fn hash3(p: vec3f) -> f32 {
+  var q = fract(p * 0.1031);
+  q += dot(q, q.zyx + 31.32);
+  return fract((q.x + q.y) * q.z);
+}
+fn noise3(p: vec3f) -> f32 {
+  let i = floor(p);
+  let t = fract(p);
+  let u = t * t * (3.0 - 2.0 * t);
+  let a = mix(mix(hash3(i), hash3(i + vec3f(1, 0, 0)), u.x), mix(hash3(i + vec3f(0, 1, 0)), hash3(i + vec3f(1, 1, 0)), u.x), u.y);
+  let b = mix(mix(hash3(i + vec3f(0, 0, 1)), hash3(i + vec3f(1, 0, 1)), u.x), mix(hash3(i + vec3f(0, 1, 1)), hash3(i + vec3f(1, 1, 1)), u.x), u.y);
+  return mix(a, b, u.z);
+}
+
+// The mushroom cloud. It is marched into a small picture first, with how far away each part is, then laid
+// into the scene at that distance.
+@group(1) @binding(0) var cloud_t: texture_2d<f32>;
+@group(1) @binding(1) var cloud_far_t: texture_2d<f32>;
+struct March { @location(0) col: vec4f, @location(1) far: f32 }
+
+fn cloud_height() -> f32 { return 80.0 + 760.0 * (1.0 - exp(-f.nova.w / 7.0)) + f.nova.w * 2.0; }
+// The wind takes it off behind the stage, clear of the crowd.
+fn cloud_foot() -> vec3f {
+  return f.nova.xyz - vec3f(f.party.z, 0.0, f.party.w) * 260.0 * (1.0 - exp(-max(f.nova.w - 1.5, 0.0) / 8.0));
+}
+@vertex fn vs_cloud(@builtin(vertex_index) i: u32) -> Screen { return screen(i); }
+
+// x: how far outside the cloud, y: how far outside the cap, z: how far from the middle of the stem.
+fn cloud_shape(p: vec3f, h: f32) -> vec3f {
+  let t = f.nova.w;
+  let r = length(p.xz);
+  let ring = h * 0.24 + 26.0;
+  let fat = h * 0.17 + 34.0;
+  let cap = length(vec2f(r - ring, (p.y - h) * 1.15)) - fat;
+  let crown = length(vec3f(p.x, (p.y - h - fat * 0.25) * 1.7, p.z)) - ring - fat * 0.55;
+  let neck = 26.0 + h * 0.035 + 60.0 * exp(-p.y / 45.0) + 34.0 * smoothstep(h * 0.6, h, p.y);
+  let stem = max(r - neck, p.y - h);
+  let skirt = length(vec2f(r - 70.0 - 210.0 * (1.0 - exp(-t * 0.5)), (p.y - 14.0) * 1.6)) - 34.0 * exp(-t * 0.08) + 130.0 * smoothstep(5.0, 14.0, t);
+  return vec3f(min(min(cap, crown), min(stem, skirt)), cap + fat * 0.55, r);
+}
+@fragment fn fs_march(s: Screen) -> March {
+  let t = f.nova.w;
+  let dir = normalize(f.forward.xyz + f.right.xyz * s.uv.x + f.up.xyz * s.uv.y);
+  let start = f.cam.xyz - cloud_foot();
+  let h = cloud_height();
+  // Only march where the ray passes through a sphere around the cloud.
+  let o = start - vec3f(0.0, h * 0.55, 0.0);
+  let reach = h * 0.78 + 130.0;
+  let b = dot(o, dir);
+  let disc = b * b - dot(o, o) + reach * reach;
+  let middle = max(-b, 1.0);
+  if (disc <= 0.0) { return March(vec4f(0.0), middle); }
+  let far = -b + sqrt(disc);
+  var at = max(-b - sqrt(disc), 0.0);
+  if (far <= at) { return March(vec4f(0.0), middle); }
+  let size = (far - at) / 48.0;
+  at += size * hash2(s.pos.xy);
+  var light_left = 1.0;
+  var col = vec3f(0.0);
+  var seen = 0.0;
+  let fire = 26.0 * exp(-t * 0.42) + 6.0 * exp(-t * 0.035);
+  let tint = mix(vec3f(0.30, 0.05, 0.02), f.wash.rgb * 0.30, f.party.x) * (0.35 + f.wash.w);
+  let roll = t * 0.55 * exp(-t * 0.03);
+  for (var i = 0; i < 48 && at < far; i++) {
+    let p = start + dir * at;
+    let shape = cloud_shape(p, h);
+    // Empty air: jump most of the way to the cloud.
+    if (shape.x > 60.0) { at += max(size, (shape.x - 60.0) * 0.6); continue; }
+    let here = at;
+    at += size;
+    if (p.y < -20.0) { continue; }
+    // Rolls outwards over the top and back in underneath.
+    let q = vec3f(p.x, p.y - t * 16.0, p.z) * 0.017 + vec3f(0.0, sin(shape.z * 0.012 - roll), 0.0);
+    let n = noise3(q) * 0.55 + noise3(q * 2.3 + 7.0) * 0.28 + noise3(q * 5.1 + 3.0) * 0.17;
+    // Thins out around the lens, so that flying through it never blinds you.
+    let thick = clamp((-shape.x + (n - 0.42) * 130.0) / 38.0, 0.0, 1.0) * smoothstep(20.0, 160.0, here);
+    if (thick < 0.01) { continue; }
+    let core = exp(-max(shape.y, 0.0) / 42.0) + 0.7 * exp(-max(shape.z - 8.0, 0.0) / 24.0) * step(p.y, h);
+    let block = 1.0 - exp(-thick * size * 0.035);
+    let lid = clamp((n * 60.0 - cloud_shape(p + vec3f(18.0, 34.0, 10.0), h).x) / 38.0, 0.0, 1.0);
+    let heat = pow(core * (0.45 + n * 1.1), 2.0);
+    var e = vec3f(1.0, 0.36, 0.09) * heat * fire * 0.16 + vec3f(1.0, 0.75, 0.45) * heat * heat * fire * 0.10;
+    e += vec3f(0.050, 0.040, 0.040) * (1.0 - lid * 0.75) * (1.0 + 7.0 * f.weather.x);
+    e += tint * (exp(-p.y / 260.0) + 0.22) * max(n * 3.2 - 0.9, 0.05);
+    col += e * block * light_left;
+    seen += here * block * light_left;
+    light_left *= 1.0 - block;
+    if (light_left < 0.02) { break; }
+  }
+  let cover = 1.0 - light_left;
+  let fade = 1.0 - smoothstep(75.0, 120.0, t);
+  return March(vec4f(min(col, vec3f(30.0)), cover) * fade, select(middle, seen / max(cover, 0.001), cover > 0.001));
+}
+struct Laid { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 }
+@fragment fn fs_cloud(s: Screen) -> Laid {
+  let px = 1.0 / vec2f(textureDimensions(cloud_t));
+  let uv = s.uv * vec2f(0.5, -0.5) + 0.5;
+  var c = vec4f(0.0);
+  for (var i = 0; i < 4; i++) { c += textureSampleLevel(cloud_t, smooth_s, uv + (vec2f(f32(i & 1), f32(i >> 1)) - 0.5) * px * 1.3, 0.0) * 0.25; }
+  if (c.a < 0.002) { discard; }
+  let ray = f.forward.xyz + f.right.xyz * s.uv.x + f.up.xyz * s.uv.y;
+  let depth = textureSampleLevel(cloud_far_t, smooth_s, uv, 0.0).r / length(ray);
+  // Never in front of the stage.
+  let stage = dot(f.nova.xyz - f.cam.xyz, f.forward.xyz) + 45.0;
+  return Laid(c, clamp(0.5 / max(max(depth, stage), 1.0), 0.0, 1.0));
+}
+
+// Fans of laser light.
+@vertex fn vs_laser(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let uv = corner(i);
+  let along = uv.y * 0.5 + 0.5;
+  let emitter = id / 7u;
+  let blade = f32(id % 7u) - 3.0;
+  let beat = f.weather.z;
+  let k = f32(emitter);
+  let front = vec3f(f.party.z, 0.0, f.party.w);
+  let side = vec3f(-front.z, 0.0, front.x);
+  let foot = on_stage(LASERS[emitter % 12u]);
+  // Every four bars the fans change what they do.
+  let mode = floor(beat / 16.0) % 3.0;
+  let swing = sin(beat * 0.7854 + k * 0.9) * 0.55;
+  var spread = 0.09 + 0.07 * sin(beat * 0.3927 + k);
+  if (mode == 1.0) { spread = 0.02 + 0.14 * abs(fract(beat * 0.25) * 2.0 - 1.0); }
+  if (mode == 2.0) { spread = 0.05; }
+  let yaw = blade * spread + swing * select(1.0, 0.35, mode == 1.0);
+  let lift = 0.10 + 0.22 * sin(beat * 0.19635 + k * 1.7) + select(0.0, blade * 0.06, mode == 2.0);
+  let dir = normalize(front * cos(yaw) + side * sin(yaw) + vec3f(0.0, lift, 0.0));
+  let p = foot + dir * along * 520.0 - f.cam.xyz;
+  let wide = normalize(cross(dir, normalize(p))) * max(0.10, length(p) * 0.0011);
+  // Half of the emitters fire at a time, swapping every other beat.
+  var on = step(0.25, fract((k + floor(beat * 0.5)) * 0.5));
+  // In the breakdown one blade at a time looks about in the dark, and more join in as it builds.
+  let calm = 1.0 - smoothstep(0.25, 0.75, f.arena.w);
+  let alone = step(0.5, f32(blade == 0.0)) * step(abs(k - floor(beat / 4.0) % 12.0), 0.5 + 6.0 * f.arena.w * f.arena.w);
+  on = mix(on, alone, step(0.01, calm));
+  let color = party(floor(beat / 8.0) * 0.21 + k * 0.33) * 2.6;
+  return Puff(f.vp * vec4f(p + wide * uv.x, 1.0), vec2f(uv.x, along), vec4f(color, f.party.x * f.arena.w * smoothstep(0.75, 1.0, f.party.y) * (mix(0.12, 0.0, calm) + on * mix(0.9, 2.4, calm))), k, 1.0);
+}
+@fragment fn fs_laser(p: Puff) -> @location(0) vec4f {
+  let edge = max(1.0 - abs(p.uv.x), 0.0);
+  let haze = 0.35 + 1.1 * noise(vec2f(p.uv.y * 60.0 - f.cam.w * 1.3, p.seed * 9.0));
+  return vec4f(p.color.rgb * edge * haze * pow(max(1.0 - p.uv.y, 0.0), 0.7) * p.color.a * near_lens(p, 1.0, 9.0), 0.0);
+}
+
+fn facing_us(rel: vec3f, uv: vec2f, half_size: f32) -> vec4f {
+  return f.vp * vec4f(rel + (normalize(f.right.xyz) * uv.x + normalize(f.up.xyz) * uv.y) * half_size, 1.0);
+}
+
+// Flame cannons: all of them at the top of every phrase, then one after another in the wild parts.
+fn fires(cannon: u32, beat: f32) -> f32 {
+  let into = beat - floor(beat / 16.0) * 16.0;
+  if (beat < 340.0) { return 0.0; }
+  if (into < 1.5) { return step(0.3, f.arena.w); }
+  let turn = floor(into) % 6.0;
+  return step(0.9, f.arena.w) * step(8.0, into) * step(abs(f32(cannon % 6u) - turn), 0.5) * step(fract(into), 0.6);
+}
+@vertex fn vs_flame(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let uv = corner(i);
+  let cannon = id / 20u;
+  let k = f32(id % 20u);
+  let h = vec3f(hash2(vec2f(f32(id), 2.3)), hash2(vec2f(f32(id), 6.1)), hash2(vec2f(f32(id), 8.7)));
+  let age = fract(f.cam.w * 1.5 + k / 20.0 + h.x * 0.05);
+  // Each puff left the nozzle a moment ago, so ask whether the cannon was lit then.
+  let lit = fires(cannon, f.weather.z - age * 2.1);
+  if (lit * f.party.x == 0.0) { return Puff(nothing(), uv, vec4f(0.0), 0.0, 1.0); }
+  let rise = 34.0 * (1.0 - pow(1.0 - age, 2.0));
+  let p = on_stage(FLAMES[cannon]) - f.cam.xyz + vec3f(h.y - 0.5, 0.0, h.z - 0.5) * age * 9.0 + vec3f(0.0, rise, 0.0);
+  let hot = mix(vec3f(9.0, 4.4, 1.2), vec3f(2.4, 0.35, 0.04), smoothstep(0.0, 0.7, age));
+  return Puff(facing_us(p, uv, 0.8 + age * 5.5), uv, vec4f(hot, 0.9 * (1.0 - age)), f32(id) * 0.71, 1.0);
+}
+
+// Steam and sparks from the hinges while the stage unfolds.
+const HINGES = array<vec3f, 12>(vec3f(13.0, 3.0, 0.0), vec3f(8.0, 3.0, -14.5), vec3f(8.0, 3.0, 14.5), vec3f(-7.0, 3.0, -20.0), vec3f(-7.0, 3.0, 20.0),
+  vec3f(4.0, 9.0, -28.0), vec3f(4.0, 9.0, 28.0), vec3f(-2.0, 22.0, -26.0), vec3f(-2.0, 22.0, 26.0), vec3f(2.0, 38.0, -10.0), vec3f(2.0, 38.0, 10.0), vec3f(-4.0, 46.0, 0.0));
+@vertex fn vs_steam(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let uv = corner(i);
+  let hinge = id % 12u;
+  let spark = id >= 288u;
+  let h = vec3f(hash2(vec2f(f32(id), 3.7)), hash2(vec2f(f32(id), 1.9)), hash2(vec2f(f32(id), 7.3)));
+  // Everything here left on one of the slams, or hisses out just before them.
+  let beat = f.weather.z;
+  let slam = select(floor(332.0 + h.z * 4.0), 336.0 + floor(h.z * 5.0), h.x > 0.35 || spark);
+  let age = (beat - slam) / 3.2 / select(1.6 + h.y * 2.2, 0.5 + h.y * 0.7, spark);
+  if (age <= 0.0 || age >= 1.0) { return Puff(nothing(), uv, vec4f(0.0), 0.0, 1.0); }
+  let foot = HINGES[hinge];
+  let out = normalize(vec3f(foot.x + 6.0, 0.0, foot.z) + vec3f(h.x - 0.5, 0.0, h.y - 0.5) * 22.0);
+  let burst = 1.0 - pow(1.0 - age, 3.0);
+  if (spark) {
+    let go = out * 26.0 * burst + vec3f(0.0, 16.0 * age * (h.x + 0.4) - 26.0 * age * age, 0.0) + (h - 0.5) * 24.0 * burst;
+    let p = on_stage(foot + go) - f.cam.xyz;
+    return Puff(facing_us(p, uv, max(0.22, length(p) * 0.0012)), uv, vec4f(vec3f(12.0, 5.5, 1.5) * (1.0 - age), 1.0), 0.0, 1.0);
+  }
+  let p = on_stage(foot + out * 24.0 * burst + vec3f(0.0, 9.0 * age + 5.0 * h.y * burst, 0.0)) - f.cam.xyz;
+  let col = mix(vec3f(0.11, 0.09, 0.085), f.wash.rgb * 0.16, f.party.x * 0.6) * (0.7 + 1.2 * f.wash.w) + vec3f(1.0, 0.30, 0.06) * 0.22 * (1.0 - age);
+  return Puff(facing_us(p, uv, 3.0 + 13.0 * burst), uv, vec4f(col, 0.75 * pow(1.0 - age, 1.5)), f32(id) * 0.71, 0.0);
+}
+
+// The glowsticks of the far crowd, where the zombies are too small to hold a real one.
+@vertex fn vs_stick(@builtin(vertex_index) i: u32, @location(4) at: vec4f, @location(5) state: vec4f) -> Puff {
+  let uv = corner(i);
+  let seed = state.w;
+  if (state.y != 7.0 || fract(seed * 11.9 + 0.17) > 0.35) { return Puff(nothing(), uv, vec4f(0.0), 0.0, 1.0); }
+  let t = fract(state.x);
+  let sway = sin(state.x * 3.14159) * 0.4;
+  let up = 2.15 + 1.7 * t * (1.0 - t);
+  let p = at.xyz + vec3f(sin(at.w) * sway, up * state.z, cos(at.w) * sway) - f.cam.xyz;
+  let dist = length(p);
+  let half_size = max(0.16, dist * 0.0014);
+  // Tilting back and forth makes them twinkle.
+  let wink = 0.35 + 0.65 * abs(sin(state.x * 3.14159 + seed * 40.0));
+  return Puff(facing_us(p, uv, half_size), uv, vec4f(stick(seed) * wink * 3.2 * min(1.0, 0.03 / (half_size * half_size)) * smoothstep(4.0, 12.0, dist), 1.0), seed, 1.0);
+}
+@fragment fn fs_stick(p: Puff) -> @location(0) vec4f {
+  return vec4f(p.color.rgb * smoothstep(1.0, 0.2, length(p.uv)), 0.0);
+}
+"#

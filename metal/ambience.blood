@@ -1,0 +1,98 @@
+namespace metal
+
+// Four layers the game places around the camera: river, surf, gulls, wind.
+
+@repr(C) @derive(Copy)
+pub struct Wave {
+    at: f32
+    len: f32
+    low: f32
+    hiss: f32
+    crackle: f32
+    under: f32
+}
+
+@repr(C)
+pub struct Ambience {
+    seed: u32
+    river_at: u32
+    flow: [f32; 4]
+    water: [Biquad; 2]
+    wave: [Wave; 2]
+    wind: [Biquad; 2]
+    wind_low: f32
+    gust: f32
+    gust_to: f32
+    gust_left: u32
+}
+
+pub fn Ambience.setup(mut a: Ambience, seed: u32) {
+    a.seed = seed + 0x77aa11
+    a.water[0].bandpass(420.0, 0.8)
+    a.water[1].bandpass(1150.0, 0.9)
+    a.wind[0].bandpass(360.0, 0.9)
+    a.wind[1].bandpass(470.0, 1.0)
+    a.wave[0] = Wave { at: 0.2, len: 8.5, low: 0.0, hiss: 0.0, crackle: 0.0, under: 0.0 }
+    a.wave[1] = Wave { at: 0.65, len: 11.0, low: 0.0, hiss: 0.0, crackle: 0.0, under: 0.0 }
+}
+
+pub fn Ambience.river(mut a: Ambience, bank: [f32]) -> Stereo {
+    let len = sample_len(RIVER_L)
+    let at = a.river_at
+    a.river_at = if at + 1 >= len { 0 } else { at + 1 }
+    // The broad rush of the current: two bands of filtered noise that drift.
+    a.flow[0] = tiny(a.flow[0] + 0.12 * (noise(mut a.seed) - a.flow[0]))
+    a.flow[1] = tiny(a.flow[1] + 0.12 * (noise(mut a.seed) - a.flow[1]))
+    a.flow[2] += 0.0002 * (noise(mut a.seed) - a.flow[2])
+    let l = a.water[0].run(a.flow[0])
+    let r = a.water[1].run(a.flow[1])
+    let swirl = 1.0 + 9.0 * a.flow[2]
+    Stereo {
+        l: bank[(sample_start(RIVER_L) + at).to_u64()] * 0.75 + (l * 1.3 + r * 0.25) * swirl,
+        r: bank[(sample_start(RIVER_R) + at).to_u64()] * 0.75 + (r * 0.8 + l * 0.45) * swirl,
+    }
+}
+
+pub fn Ambience.surf(mut a: Ambience) -> Stereo {
+    let y = Stereo { l: 0.0, r: 0.0 }
+    for i in 0..2u64 {
+        let w = a.wave[i]
+        w.at += 1.0 / (w.len * SR)
+        if w.at >= 1.0 {
+            w.at = 0.0
+            w.len = 6.5 + 6.0 * unit(mut a.seed)
+        }
+        let u = w.at
+        let n = noise(mut a.seed)
+        // The wave builds, breaks at 0.3, washes up the sand and drags back.
+        let build = if u < 0.3 { (u / 0.3) * (u / 0.3) } else { std.f32.max(0.0, 1.0 - (u - 0.3) * 4.0) }
+        let since = u - 0.3
+        let crash = if since < 0.0 { 0.0 } else { clampf(since * 40.0, 0.0, 1.0) * fall(since, 0.13) }
+        let back = clampf((u - 0.55) * 5.0, 0.0, 1.0) * clampf((1.0 - u) * 4.0, 0.0, 1.0)
+        w.low = tiny(w.low + (0.012 + 0.03 * build) * (n - w.low))
+        w.hiss = tiny(w.hiss + (0.08 + 0.4 * crash) * (n - w.hiss))
+        w.under = tiny(w.under + 0.05 * (w.hiss - w.under))
+        if rnd(mut a.seed) % 40 == 0 { w.crackle = unit(mut a.seed) }
+        w.crackle *= 0.995
+        let drag = (w.hiss - w.under) * back * (0.25 + 1.4 * w.crackle)
+        let v = w.low * build * 1.5 + w.hiss * crash * 0.95 + drag * 0.55
+        a.wave[i] = w
+        y.l += v * if i == 0 { 1.0 } else { 0.3 }
+        y.r += v * if i == 0 { 0.3 } else { 1.0 }
+    }
+    y
+}
+
+pub fn Ambience.wind(mut a: Ambience) -> Stereo {
+    if a.gust_left == 0 {
+        a.gust_to = unit(mut a.seed)
+        a.gust_left = 20000 + rnd(mut a.seed) % 60000
+    }
+    a.gust_left -= 1
+    a.gust += (a.gust_to - a.gust) * 0.00004
+    a.wind_low = tiny(a.wind_low + 0.004 * (noise(mut a.seed) - a.wind_low))
+    let g = 0.35 + a.gust
+    let l = a.wind[0].run(noise(mut a.seed))
+    let r = a.wind[1].run(noise(mut a.seed))
+    Stereo { l: l * g + a.wind_low * 2.2 * g, r: r * g + a.wind_low * 2.2 * g }
+}

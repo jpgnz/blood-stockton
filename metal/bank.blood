@@ -18,10 +18,21 @@ pub const BLAST: u32 = 11
 pub const HORN: u32 = 12
 pub const SPLAT: u32 = 13
 pub const GULL: u32 = 14
-pub const SAMPLES: u32 = 15
-pub const BANK: u64 = 899200
+pub const GULL_MEW: u32 = 15
+pub const GULL_KEK: u32 = 16
+pub const GABBER: u32 = 17
+pub const NUKE: u32 = 18
+pub const WAR_HORN: u32 = 19
+pub const CROWD: u32 = 20
+pub const RIVER_L: u32 = 21
+pub const RIVER_R: u32 = 22
+pub const SAMPLES: u32 = 23
+pub const BANK: u64 = 2363200
 
-const LENGTH: [u32; 15] = [14400, 19200, 16000, 19200, 24000, 105600, 48000, 14400, 192000, 72000, 72000, 134400, 86400, 19200, 62400]
+const LENGTH: [u32; 23] = [
+    14400, 19200, 16000, 19200, 24000, 105600, 48000, 14400, 192000, 72000, 72000, 134400, 86400, 19200,
+    96000, 57600, 38400, 14400, 336000, 120000, 288000, 288000, 288000,
+]
 
 pub fn sample_len(id: u32) -> u32 { LENGTH[id.to_u64()] }
 
@@ -91,9 +102,19 @@ fn Gen.begin(mut g: Gen) {
     } else if id == SPLAT {
         g.f[0].lowpass(1900.0, 1.4)
         g.f[1].highpass(250.0, 0.7)
-    } else if id == GULL {
-        g.f[0].peak(2300.0, 1.5, 9.0)
-        g.f[1].highpass(700.0, 0.7)
+    } else if id <= GULL_KEK {
+        g.f[0].peak(2100.0, 1.8, 8.0)
+        g.f[1].highpass(750.0, 0.8)
+        g.f[2].peak(3600.0, 2.5, 6.0)
+    } else if id == GABBER {
+        g.f[0].lowpass(6000.0, 0.8)
+        g.f[1].highpass(35.0, 0.7)
+    } else if id == NUKE {
+        g.f[0].lowpass(150.0, 0.8)
+        g.f[1].lowpass(1100.0, 0.7)
+    } else if id == WAR_HORN {
+        g.f[0].peak(620.0, 1.2, 9.0)
+        g.f[1].lowpass(2400.0, 0.8)
     }
 }
 
@@ -233,22 +254,144 @@ fn Gen.voice(mut g: Gen, t: f32) -> f32 {
         let thump = g.osc(1, 70.0 + 90.0 * fall(t, 0.02)) * fall(t, 0.06)
         sat(wet * bubbles * 4.0 + thump * 1.3)
     } else {
-        // Gull: three falling "kyow" calls with a rough, nasal tone.
-        let starts: [f32; 3] = [0.0, 0.42, 0.80]
-        let y: f32 = 0.0
+        g.gull(t)
+    }
+}
+
+/// One herring-gull call: `GULL` is the long laughing call, `GULL_MEW` two
+/// drawn-out cries, `GULL_KEK` short alarm notes.
+fn Gen.gull(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    let count: u64 = if id == GULL { 7 } else if id == GULL_MEW { 2 } else { 4 }
+    let y: f32 = 0.0
+    for k in 0..count {
+        let kf = k.to_f32()
+        let at = if id == GULL {
+            if k == 0 { 0.0 } else { 0.42 + (kf - 1.0) * 0.235 }
+        } else if id == GULL_MEW {
+            kf * 0.56
+        } else {
+            kf * 0.17
+        }
+        let dur: f32 = if id == GULL { if k == 0 { 0.36 } else { 0.20 - 0.006 * kf } } else if id == GULL_MEW { 0.48 } else { 0.10 }
+        let u = (t - at) / dur
+        if u < 0.0 || u >= 1.0 { continue }
+        // A quick rise, then a long fall, with a little waver.
+        let bend = if u < 0.18 { u / 0.18 } else { 1.0 - 0.75 * (u - 0.18) / 0.82 }
+        let base: f32 = if id == GULL_MEW { 640.0 } else if id == GULL_KEK { 820.0 } else { 720.0 }
+        let hz = base + 420.0 * bend - 6.0 * kf + 16.0 * sin1(t * 27.0) + 9.0 * n
+        let p = g.phase[0] + hz / SR
+        g.phase[0] = p - std.f32.floor(p)
+        let rough = 1.0 - (0.12 + 0.35 * u) * (0.5 + 0.5 * g.osc(1, 112.0))
+        let tone: f32 = 0.55 * sin1(p) + sin1(p * 2.0) + 0.75 * sin1(p * 3.0) + 0.4 * sin1(p * 4.0) + 0.22 * sin1(p * 5.0)
+        let env = clampf(u * dur / 0.018, 0.0, 1.0) * clampf((1.0 - u) * 3.5, 0.0, 1.0)
+        y = (tone + n * 0.22) * rough * env * (if id == GULL { 1.0 - 0.05 * kf } else { 1.0 })
+    }
+    let a = g.f[0].run(y)
+    let b = g.f[1].run(a)
+    g.f[2].run(b) * 0.3
+}
+
+fn Gen.act(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    if id == GABBER {
+        // A sine dropping in pitch, driven hard twice: the tail becomes a note.
+        let tone = g.osc(0, 52.0 + 260.0 * fall(t, 0.014) + 55.0 * fall(t, 0.09)) * (0.35 + 0.65 * fall(t, 0.14))
+        let first = sat(tone * 7.0 + 0.25)
+        let second = sat(first * 4.0 - 0.3)
+        let click = n * fall(t, 0.002)
+        let a = g.f[0].run(second + click * 0.8)
+        g.f[1].run(a) * clampf((0.29 - t) / 0.03, 0.0, 1.0)
+    } else if id == NUKE {
+        let sub = g.osc(0, 19.0 + 55.0 * fall(t, 0.6)) * (0.7 * fall(t, 2.4) + 0.5 * fall(t, 0.4))
+        let crack = n * (fall(t, 0.035) + (if t > 0.085 { 0.7 * fall(t - 0.085, 0.06) } else { 0.0 }))
+        let low = g.f[0].run(n)
+        let roar = g.f[1].run(n)
+        // The rumble rolls: it swells and falls as it echoes off the hills.
+        let roll = 1.0 + 0.45 * sin1(t * 0.9) * sin1(t * 0.37)
+        sat(sub * 2.4 + crack * 1.5 + low * 5.0 * fall(t, 2.0) * roll + roar * 1.4 * fall(t, 0.7)) * fall(t, 3.6) * clampf(t * 900.0, 0.0, 1.0)
+    } else {
+        // War horns: a low open fifth with a slow swell, like brass.
+        let env = clampf(t / 0.45, 0.0, 1.0) * clampf((2.45 - t) / 0.35, 0.0, 1.0)
+        let notes: [f32; 3] = [123.47, 185.0, 247.5]
+        let sum: f32 = 0.0
         for k in 0..3u64 {
-            let u = (t - starts[k]) / 0.34
-            if u >= 0.0 && u < 1.0 {
-                let hz = 1050.0 + 620.0 * sin1(u * 0.42) - 420.0 * u * u
-                let rough = 0.8 + 0.2 * g.osc(1, 68.0)
-                let p = g.phase[0] + hz / SR
-                g.phase[0] = p - std.f32.floor(p)
-                let tone = sin1(p) + 0.55 * sin1(p * 2.0) + 0.3 * sin1(p * 3.0)
-                y = tone * rough * clampf(u * 14.0, 0.0, 1.0) * (1.0 - u) * (1.0 - 0.2 * k.to_f32())
+            let p = g.phase[k] + notes[k] * (1.0 - 0.02 * fall(t, 0.2)) * (1.0 + 0.002 * sin1(t * 5.0 + k.to_f32() * 0.3)) / SR
+            g.phase[k] = p - std.f32.floor(p)
+            let top = 4.0 + 12.0 * env
+            for h in 1..14u64 {
+                let hf = h.to_f32()
+                if hf < top { sum += sin1(p * hf) / hf }
             }
         }
-        let c0 = g.f[0].run(y + n * 0.01 * y.abs())
-        g.f[1].run(c0) * 0.5
+        let a = g.f[0].run(sum + n * 0.04)
+        sat(g.f[1].run(a) * 0.55) * env
+    }
+}
+
+fn wrapped(at: u64, len: u64) -> u64 {
+    if at >= len { at - len } else { at }
+}
+
+/// One voice of the rave crowd, mixed around the end so the loop has no seam.
+fn Gen.shout(mut g: Gen, mut bank: [f32], start: u64, len: u64) {
+    let from = (unit(mut g.seed) * (len - 1).to_f32()).to_u64()
+    let dur = 0.2 + 0.8 * unit(mut g.seed)
+    let n = (dur * SR).to_u64()
+    let hz = 150.0 * std.f32.exp2(1.7 * unit(mut g.seed))
+    let glide = noise(mut g.seed) * 0.25
+    let first = 500.0 + 500.0 * unit(mut g.seed)
+    let second = 1100.0 + 900.0 * unit(mut g.seed)
+    let weight: [f32; 6] = [0.0; 6]
+    for h in 0..6u64 {
+        let f = hz * (h + 1).to_f32()
+        let a = (f - first) / 250.0
+        let b = (f - second) / 350.0
+        weight[h] = (0.12 + 1.0 / (1.0 + a * a) + 0.7 / (1.0 + b * b)) / (h + 1).to_f32()
+    }
+    let amp = 0.3 + 0.7 * unit(mut g.seed)
+    let p: f32 = 0.0
+    let breath: f32 = 0.0
+    for i in 0..n {
+        let u = i.to_f32() / n.to_f32()
+        p += hz * (1.0 + glide * u + 0.02 * sin1(u * dur * 6.0)) / SR
+        if p >= 1.0 { p -= 1.0 }
+        let tone: f32 = 0.0
+        for h in 0..6u64 { tone += weight[h] * sin1(p * (h + 1).to_f32()) }
+        breath += 0.25 * (noise(mut g.seed) - breath)
+        let env = 4.0 * u * (1.0 - u)
+        let at = start + wrapped(from + i, len)
+        bank[at] += (tone + breath * 0.5) * env * amp
+    }
+}
+
+/// A river bubble (a short rising chirp), now and then a stone's tick.
+fn Gen.bubble(mut g: Gen, mut bank: [f32], start: u64, len: u64) {
+    let from = (unit(mut g.seed) * (len - 1).to_f32()).to_u64()
+    let big = unit(mut g.seed)
+    let hz = 280.0 * std.f32.exp2(3.0 * unit(mut g.seed))
+    let tau = 0.004 + 0.016 * unit(mut g.seed)
+    let n = (tau * 4.0 * SR).to_u64()
+    let amp = 0.04 + big * big * big
+    let rise = 0.2 + 0.8 * unit(mut g.seed)
+    let p: f32 = 0.0
+    let step = std.f32.exp(-1.0 / (tau * SR))
+    let env: f32 = 1.0
+    for i in 0..n {
+        let u = i.to_f32() / n.to_f32()
+        p += hz * (1.0 + rise * u) / SR
+        if p >= 1.0 { p -= 1.0 }
+        env *= step
+        let at = start + wrapped(from + i, len)
+        bank[at] += sin1(p) * env * amp * clampf(u * 12.0, 0.0, 1.0)
+    }
+    if rnd(mut g.seed) % 5 == 0 {
+        for i in 0..90u64 {
+            let at = start + wrapped(from + i, len)
+            bank[at] += noise(mut g.seed) * 0.12 * (1.0 - i.to_f32() / 90.0)
+        }
     }
 }
 
@@ -259,10 +402,29 @@ pub fn Gen.advance(mut g: Gen, mut bank: [f32], budget: u32) -> f32 {
     let id = g.id
     let start = sample_start(id)
     let len = sample_len(id)
+    if id >= CROWD {
+        // These are built from events scattered over the whole loop.
+        let total: u32 = if id == CROWD { 420 } else { 2400 }
+        let many: u32 = if id == CROWD { 1 } else { 24 }
+        for _ in 0..many {
+            if g.cursor >= total { break }
+            if id == CROWD { g.shout(mut bank, start.to_u64(), len.to_u64()) } else { g.bubble(mut bank, start.to_u64(), len.to_u64()) }
+            g.cursor += 1
+        }
+        if g.cursor >= total {
+            g.peak = 0.000001
+            for i in 0..len.to_u64() {
+                let v = bank[start.to_u64() + i].abs()
+                if v > g.peak { g.peak = v }
+            }
+            g.finish(mut bank, start, len)
+        }
+        return g.done()
+    }
     let end = if g.cursor + budget < len { g.cursor + budget } else { len }
     while g.cursor < end {
         let t = g.cursor.to_f32() / SR
-        let y = if id <= TOM_LOW { g.drum(t) } else if id <= HAT { g.cymbal(t) } else if id <= BLAST { g.big(t) } else { g.voice(t) }
+        let y = if id <= TOM_LOW { g.drum(t) } else if id <= HAT { g.cymbal(t) } else if id <= BLAST { g.big(t) } else if id <= GULL_KEK { g.voice(t) } else { g.act(t) }
         // A short release so no sample ends on a step.
         let left = (len - g.cursor).to_f32() / 960.0
         let v = y * clampf(left, 0.0, 1.0)
@@ -270,13 +432,21 @@ pub fn Gen.advance(mut g: Gen, mut bank: [f32], budget: u32) -> f32 {
         if v.abs() > g.peak { g.peak = v.abs() }
         g.cursor += 1
     }
-    if g.cursor >= len {
-        let k = 0.95 / g.peak
-        for i in 0..len.to_u64() { bank[start.to_u64() + i] *= k }
-        g.id += 1
-        g.cursor = 0
-    }
-    if g.id >= SAMPLES { 1.0 } else { (sample_start(g.id) + g.cursor).to_f32() / BANK.to_f32() }
+    if g.cursor >= len { g.finish(mut bank, start, len) }
+    g.done()
+}
+
+fn Gen.finish(mut g: Gen, mut bank: [f32], start: u32, len: u32) {
+    let k = 0.95 / g.peak
+    for i in 0..len.to_u64() { bank[start.to_u64() + i] *= k }
+    g.id += 1
+    g.cursor = 0
+}
+
+fn Gen.done(g: Gen) -> f32 {
+    if g.id >= SAMPLES { return 1.0 }
+    let part: u32 = if g.id >= CROWD { 0 } else { g.cursor }
+    (sample_start(g.id) + part).to_f32() / BANK.to_f32()
 }
 
 /// One sample being played.

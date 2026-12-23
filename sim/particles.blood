@@ -18,7 +18,7 @@ priv fn emit(mut w: World, kind: u32, x: f32, y: f32, z: f32, vx: f32, vy: f32, 
     if n >= MAX_PARTICLES * 3 / 4 && kind == DUST && chance(mut w) < 0.8 { return }
     if n >= MAX_PARTICLES {
         if kind == DUST || kind == BLOOD { return }
-        at = (chance(mut w) * 8191.0).to_u64()
+        at = (chance(mut w) * 16383.0).to_u64()
     } else {
         w.particle_count += 1
     }

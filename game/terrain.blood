@@ -19,8 +19,10 @@ pub const TERRAIN: str = r#"
 @group(1) @binding(10) var i_west: texture_2d<f32>;
 @group(1) @binding(11) var i_gorge: texture_2d<f32>;
 @group(1) @binding(12) var i_arena: texture_2d<f32>;
+@group(1) @binding(13) var i_plant: texture_2d<f32>;
 
 const CORR = vec4f(-27728.0, -6016.0, 32768.0, 26624.0);
+const PLANT = vec4f(104.0, -128.0, 1024.0, 1024.0);
 const GORGE = vec4f(-20352.0, 15616.0, 4096.0, 4096.0);
 const MINE = vec4f(-2048.0, -2048.0, 4096.0, 4096.0);
 
@@ -55,7 +57,17 @@ fn ground(xz: vec2f) -> f32 {
   if (wm > 0.0) { h = mix(h, sample_h(h_mine, um), wm); }
   if (ww > 0.0) { h = mix(h, sample_h(h_west, uw), ww); }
   if (wg > 0.0) { h = mix(h, sample_h(h_gorge, ug), wg); }
+  if (f.nova.w > 0.0) { h = max(h, heap(xz)); }
   return h;
+}
+// The rubble thrown up by the landing, level under the stage. `heap_height` in acts.blood is the same.
+fn heap(xz: vec2f) -> f32 {
+  let front = f.party.zw;
+  let p = vec2f(dot(xz - f.nova.xz, front), dot(xz - f.nova.xz, vec2f(-front.y, front.x)));
+  let wide = length(max(abs(p - vec2f(5.0, 0.0)) - vec2f(17.0, 57.0), vec2f(0.0)));
+  let back = length(max(abs(p + vec2f(24.0, 0.0)) - vec2f(20.0, 30.0), vec2f(0.0)));
+  let d = min(wide, back);
+  return f.nova.y - 1.0 - d * 1.3 + (noise(xz * 0.35) - 0.5) * min(d, 3.0);
 }
 
 struct V { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1) rel: vec3f }
@@ -66,19 +78,40 @@ struct V { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1
   let cell = exp2(f32(level) + 1.0);
   let half_grid = f32(GRID) * 0.5;
   let centre = floor(f.cam.xz / (cell * 2.0)) * cell * 2.0;
-  var xz = centre + (ij - half_grid) * cell;
-  // Slide odd vertices onto the next level's grid towards the outside, so levels meet without cracks.
+  let xz = centre + (ij - half_grid) * cell;
+  // Fade each vertex onto the next level's surface towards the outside, so levels meet without cracks.
+  // Vertices never move sideways: sliding them over rough ground makes it boil.
   let off = abs(xz - f.cam.xz) / (cell * half_grid);
-  let morph = clamp((max(off.x, off.y) - 0.70) / 0.22, 0.0, 1.0);
-  xz -= fract(ij * 0.5) * 2.0 * cell * morph;
-  var y = ground(xz);
+  let morph = clamp((max(off.x, off.y) - 0.52) / 0.42, 0.0, 1.0);
+  var y = 0.0;
+  if (morph < 1.0) { y = ground(xz); }
+  if (morph > 0.0) {
+    // Odd vertices sit halfway along an edge of the next level's triangles.
+    let edge = fract(ij * 0.5) * 2.0 * vec2f(cell, -cell);
+    y = mix(y, 0.5 * (ground(xz - edge) + ground(xz + edge)), morph);
+  }
   let ring = max(abs(ij.x - half_grid), abs(ij.y - half_grid));
-  if (level > 0u && ring < half_grid * 0.5 - 0.5) { y -= cell * 2.0; }
+  // The finer level can sit one cell off centre, so only drop what it always covers.
+  if (level > 0u && ring < half_grid * 0.5 - 1.5) { y -= cell * 2.0; }
   let world = vec3f(xz.x, y, xz.y);
   let rel = world - f.cam.xyz;
   return V(f.vp * vec4f(rel, 1.0), world, rel);
 }
 
+// Like `fbm`, but layers finer than a pixel fade to their average instead of sparkling. `wide` is the size of a pixel.
+fn grit(p0: vec2f, octaves: i32, wide: f32) -> f32 {
+  var p = p0;
+  var size = wide;
+  var sum = 0.0;
+  var amp = 0.5;
+  for (var i = 0; i < octaves; i++) {
+    sum += amp * mix(noise(p), 0.5, smoothstep(0.4, 1.0, size));
+    p = mat2x2f(1.6, 1.2, -1.2, 1.6) * p + 17.3;
+    size *= 2.0;
+    amp *= 0.5;
+  }
+  return sum;
+}
 fn unpack(t: vec4f) -> vec3f {
   let xz = t.xy * 2.0 - 1.0;
   return vec3f(xz.x, sqrt(max(1.0 - dot(xz, xz), 0.02)), xz.y);
@@ -94,6 +127,7 @@ fn unpack(t: vec4f) -> vec3f {
   let ua = place(xz, arena);
   let dx = dpdx(xz);
   let dy = dpdy(xz);
+  let face = normalize(cross(dpdy(v.world), dpdx(v.world)) + vec3f(0.0, 1e-9, 0.0));
   let wm = inside(um, 4096.0, 128.0);
   let ww = inside(uw, west.z, 128.0);
   let ug = place(xz, GORGE);
@@ -108,7 +142,13 @@ fn unpack(t: vec4f) -> vec3f {
   albedo = mix(albedo, textureSampleGrad(i_gorge, smooth_s, ug, dx / 4096.0, dy / 4096.0).rgb, wg);
   packed = mix(packed, textureSampleGrad(n_gorge, smooth_s, ug, dx / 4096.0, dy / 4096.0), wg);
   albedo = mix(albedo, textureSampleGrad(i_arena, smooth_s, ua, dx / arena.z, dy / arena.z).rgb, wa);
+  let up = place(xz, PLANT);
+  albedo = mix(albedo, textureSampleGrad(i_plant, smooth_s, up, dx / 1024.0, dy / 1024.0).rgb, inside(up, 1024.0, 64.0));
+  let blast = distance(xz, f.nova.xz);
+  let scorch = select(0.0, smoothstep(190.0, 30.0, blast + (noise(xz * 0.06) - 0.5) * 70.0), f.nova.w > 0.0);
+  albedo *= 1.0 - 0.8 * scorch;
   var n = unpack(packed);
+  if (f.nova.w > 0.0 && blast < 90.0) { n = mix(n, face, step(v.world.y, heap(xz) + 0.4)); }
 
   let dist = length(v.rel);
   let view = -v.rel / dist;
@@ -120,14 +160,15 @@ fn unpack(t: vec4f) -> vec3f {
     let green = smoothstep(0.0, 0.06, albedo.g - max(albedo.r, albedo.b));
     let e = 0.18;
     let q = xz * 0.9;
-    let coarse = fbm(xz * 0.16, 3);
-    let a = fbm(q, 4) + coarse;
-    let b = fbm(q + vec2f(e, 0), 4) + coarse;
-    let c = fbm(q + vec2f(0, e), 4) + coarse;
+    let wide = max(length(dx), length(dy));
+    let coarse = grit(xz * 0.16, 3, wide * 0.16);
+    let a = grit(q, 4, wide * 0.9) + coarse;
+    let b = grit(q + vec2f(e, 0), 4, wide * 0.9) + coarse;
+    let c = grit(q + vec2f(0, e), 4, wide * 0.9) + coarse;
     let bump = mix(0.75, 1.2, green) * near;
     n = normalize(n + vec3f(a - b, 0.0, a - c) * bump * 2.2);
     let grain = mix(1.0, 0.55 + a * 0.95, near * 0.8);
-    let fine = 1.0 + (noise(xz * 7.0) - 0.5) * 0.35 * (1.0 - smoothstep(8.0, 70.0, dist));
+    let fine = 1.0 + (noise(xz * 7.0) - 0.5) * 0.35 * (1.0 - smoothstep(8.0, 70.0, dist)) * (1.0 - smoothstep(0.4, 1.0, wide * 7.0));
     albedo *= grain * fine;
   }
 
@@ -137,6 +178,13 @@ fn unpack(t: vec4f) -> vec3f {
   let base = pow(albedo, vec3f(mix(1.0, 1.12, f.shadow_at.w))) * mix(1.0, 0.55, wet) * mix(vec3f(1.0), vec3f(0.30, 0.26, 0.23), f.shadow_at.w);
   col = light(v.world, normalize(mix(n, vec3f(0, 1, 0), wet * 0.8)), view, base * concave, 0.12 + 0.8 * wet, 0.0);
 
+  if (f.nova.w > 0.0 && f.nova.w < 9.0) {
+    // The front of the shockwave tears across the ground, and cracks glow where it landed.
+    let front = (blast - f.nova.w * 120.0) / (6.0 + f.nova.w * 5.0);
+    col += vec3f(3.2, 1.5, 0.55) * exp(-front * front) * exp(-f.nova.w * 0.55) * (0.5 + noise(xz * 0.2));
+    let crack = smoothstep(0.06, 0.0, abs(noise(xz * 0.11) - 0.5)) * scorch;
+    col += vec3f(3.0, 0.7, 0.08) * crack * exp(-f.nova.w * 0.35);
+  }
   if (sea > 0.0) {
     let t = f.cam.w;
     let far = 1.0 / (1.0 + dist * 0.0015);

@@ -15,21 +15,38 @@
   button:disabled { opacity: .5; cursor: progress }
   button:focus-visible { outline: 3px solid #f42; outline-offset: 3px }
   .riding #title { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
-  #caption { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: clamp(3rem, 9vh, 6rem); margin: 0; font-size: clamp(1.4rem, 4vw, 3rem); font-weight: 800;
-    letter-spacing: -.02em; text-shadow: 0 2px 24px #000a; opacity: 0; transition: opacity .6s; pointer-events: none }
+  /* Place names, and the way home under them. */
+  #words { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: clamp(3.6rem, 9vh, 6rem); display: flex; flex-direction: column; align-items: start; pointer-events: none }
+  #caption, #home, #reset { margin: 0; font-size: clamp(1.4rem, 4vw, 3rem); font-weight: 800; line-height: 1.5; letter-spacing: -.02em; text-shadow: 0 2px 24px #000a }
+  #caption { opacity: 0; transition: opacity .6s }
   #caption.shown { opacity: 1 }
+  #home, #reset { display: none; padding: 0; background: none; color: inherit; text-align: left; pointer-events: auto; animation: appear .6s }
+  #reset { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: 1.2rem; font-size: 1.1rem }
+  :is(#home, #reset):hover { text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .15em }
+  .taken #reset, .knock-off #home { display: block }
+  @keyframes appear { from { opacity: 0 } }
+  #blackout { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .8s }
+  .dark #blackout { opacity: 1 }
   footer { position: fixed; right: .6rem; bottom: .4rem; font-size: .7rem; opacity: .7; text-shadow: 0 0 4px #000; pointer-events: none }
   #error { display: none; position: fixed; inset: 0; place-content: center; padding: 2rem; background: #000; text-align: center }
   .failed #error { display: grid }
+  @media (max-width: 48rem) {
+    #reset { bottom: 3rem }
+    #words { bottom: 5.4rem }
+  }
 </style>
 <canvas id="view"></canvas>
-<p id="caption" aria-live="polite"></p>
 <div id="title">
   <h1>Stockton</h1>
-  <p>It’s a lovely day on the West Coast. Can you hear that?</p>
+  <p>It’s a lovely day on the West Coast, and Day Shift has just knocked off...</p>
   <button id="go" disabled>Loading…</button>
-  <p><small>Loud. Flashing lights. Headphones recommended.</small></p>
 </div>
+<div id="words">
+  <p id="caption" aria-live="polite"></p>
+  <button id="home">Return to day shift...</button>
+</div>
+<button id="reset">Reset camera</button>
+<div id="blackout"></div>
 <div id="error" role="alert"></div>
 <footer id="credit">Terrain and imagery: LINZ and West Coast Regional Council, CC BY 4.0</footer>
 <script type="module" src="host.js"></script>
