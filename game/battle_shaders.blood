@@ -76,10 +76,12 @@ fn stick(seed: f32) -> vec3f { return party(floor(fract(seed * 7.7) * 6.0) / 6.0
 }
 @vertex fn cast_zombie(v: Vert, i: Walker) -> @builtin(position) vec4f { return shade_at(walker(v, i)); }
 
-// Props reuse the zombie instance: `state` is 0 for still things, 1 for the stage, 2 for gulls, 3 for the second stage
-// and 4 for the coal plant.
+// Props reuse the zombie instance: `state` is 0 for still things, 1 for the stage, 2 for gulls, 3 for the second stage,
+// 4 for the coal plant and 5 for the balloon.
 const SIGN = 60u;
 const SIGN_AT = vec3f(-5.0, 63.5, 0.0);
+// The balloon's burner: a long blast every two bars. `burn` in game/balloon.blood is the same.
+fn burn() -> f32 { return pow(0.5 + 0.5 * cos(f.weather.z * 0.7853982), 3.0); }
 fn prop(v: Vert, i: Walker) -> Posed {
   var q = Posed(v.pos, v.nrm);
   let part = v.part & 255u;
@@ -89,6 +91,11 @@ fn prop(v: Vert, i: Walker) -> Posed {
     q.pos = SIGN_AT + (q.pos - SIGN_AT) * smoothstep(0.8, 1.0, f.party.y);
   } else if (i.state.y == 3.0) { q = doom_pose(part, v.pos, v.nrm, f.weather.y, f.weather.z, f.party.y); }
   if (i.state.y == 2.0) { q = gull_pose(part, v.pos, v.nrm, i.state.x); }
+  if (i.state.y == 5.0) {
+    // He nods along with every other kick, harder when the music is.
+    let nod = 0.02 + 0.055 * f.arena.w * cos(f.weather.z * 3.1415927);
+    q = balloon_pose(part, v.pos, v.nrm, nod, 0.05 * sin(f.weather.z * 0.3927), burn());
+  }
   return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
 }
 @vertex fn vs_prop(v: Vert, i: Walker) -> Out {
@@ -105,6 +112,14 @@ fn prop(v: Vert, i: Walker) -> Posed {
   var o = out(prop(v, i), v, vec4f(glow, 0.0, 0.0, i.state.w));
   if (i.state.y == 2.0) { o.color *= 2.4; }
   if (i.state.y == 4.0) { o.mood = vec4f(mix(7.0, (8.0 + 9.0 * f.wash.w) * mix(0.35, 1.0, f.arena.w), f.party.x) * mix(0.3, 1.0, smoothstep(10.0, 80.0, distance(o.world, f.cam.xyz))), 0.0, -1.0, i.state.w); }
+  if (i.state.y == 5.0) {
+    // Out for the held breath before the drop, like everything else.
+    let on = smoothstep(0.0, 0.15, f.arena.w);
+    var inside = 5.0 * on + 0.2;
+    if (part == 2u) { inside = 2.4 * on; }
+    if (((v.part >> 8u) & 255u) == 9u) { inside = (0.34 + 0.24 * burn()) * on; }
+    o.mood = vec4f(inside, 0.0, 0.0, i.state.w);
+  }
   if (i.state.y == 3.0) {
     glow = (4.0 + 5.0 * f.wash.w) * mix(0.2, 1.0, smoothstep(10.0, 150.0, distance(o.world, f.cam.xyz)));
     // White hot on the way down, hottest underneath, then slowly cooling.
@@ -241,7 +256,10 @@ fn plant_show(at: vec3f, n: vec3f) -> vec3f {
     c *= s.tint * 0.45;
     gloss = 1.0 - s.rough;
   }
-  if (dist < 160.0 && o.mat != 8u) {
+  if (o.mat == 9u) {
+    gloss = 0.12;
+  }
+  if (dist < 160.0 && o.mat != 8u && o.mat != 9u) {
     let side = o.local.xy + o.local.zz * vec2f(0.7, 0.4);
     let dirt = fbm(side * 1.7 + o.mood.w * 37.0, 4);
     let mud = smoothstep(3.6, 0.2, o.local.y) * step(2.5, o.mood.x) * step(o.mood.x, 4.99);
@@ -254,6 +272,12 @@ fn plant_show(at: vec3f, n: vec3f) -> vec3f {
   c = mix(c, vec3f(0.012, 0.010, 0.010), max(o.mood.y, 0.0) * 0.92);
   var lit = light(o.world, n, view, c, gloss, metal);
   if (o.mood.z < -0.5 && f.party.x > 0.0) { lit += level_off(plant_show(o.world, n), 0.8, 1.2) * (0.04 + 2.0 * c); }
+  // A follow spot on him from up to one side of us, and the burner warm through his skin.
+  if (o.mat == 9u) {
+    let aim = normalize(view + cross(view, vec3f(0.0, 0.55, 0.0)) + vec3f(0.0, 0.5, 0.0));
+    let spot = pow(max(dot(n, aim), 0.0), 1.5);
+    lit += c * o.mood.x * (vec3f(0.30, 0.17, 0.11) + vec3f(1.7, 1.55, 1.4) * spot);
+  }
   // A red rim from the burning sky keeps silhouettes readable.
   let rim = pow(max(1.0 - max(dot(n, view), 0.0), 0.0), 3.0) * f.shadow_at.w;
   lit += vec3f(0.30, 0.030, 0.010) * rim * (0.35 + 0.9 * f.wash.w) * max(n.y + 0.5, 0.0) * select(1.0, 0.2, o.mat == 8u);

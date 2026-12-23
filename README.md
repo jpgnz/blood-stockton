@@ -19,7 +19,7 @@ Serve the `web` folder and open it in a recent desktop Chrome or Edge. It needs 
 python3 -m http.server 8666 --directory web
 ```
 
-The download is about 58 MB, nearly all of it terrain. To put it online, see [Deploy it](#deploy-it), or
+The download is about 88 MB: 58 MB of terrain and 30 MB of music. To put it online, see [Deploy it](#deploy-it), or
 upload `web` to any static host with HTTPS.
 
 | Control | Does |
@@ -30,6 +30,7 @@ upload `web` to any static host with HTTPS.
 | Shift | faster |
 | Scroll | zoom |
 | Escape, or "Reset camera" | back to the show |
+| The dashes at the bottom | how far through each scene you are; click one to go to its start |
 
 Leave the controls alone for a few seconds and the camera goes back to cutting to the music.
 Add `?t=192` to the address to start that many seconds in.
@@ -37,8 +38,8 @@ Add `?t=192` to the address to start that many seconds in.
 ## How it works
 
 Blood compiles to WebAssembly and does nearly everything: the renderer and its shaders, the flight, the
-zombies and trucks, the 3D models and all of the music. There are no 3D or audio libraries, model files or
-recordings. `web/host.js` and `web/metal.js` only pass graphics, sound, files and input between Blood and
+zombies and trucks, the 3D models and all of the sound except the song. There are no 3D or audio libraries or
+model files, and "Nuclear Riff" is the only recording. `web/host.js` and `web/metal.js` only pass graphics, sound, files and input between Blood and
 the browser.
 
 | Folder | What |
@@ -46,7 +47,7 @@ the browser.
 | `game` | story, camera, renderer, shaders |
 | `sim` | zombies, trucks, particles |
 | `models` | trucks, zombies, stage and props, built in code |
-| `metal` | the music and sound effects |
+| `metal` | plays the song and makes every other sound |
 | `tools` | build, terrain bake, screenshots |
 | `web` | what gets published |
 

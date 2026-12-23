@@ -29,6 +29,8 @@ pub extern service Host {
     /// Shows or hides the way home.
     fn offer_home(on: u32) = "host_offer_home";
     fn offer_reset(on: u32) = "host_offer_reset";
+    /// Which scene this is, the flight being 0, and how much of it is over, 0..1.
+    fn progress(scene: u32, done: f32) = "host_progress";
     fn drop() = "host_drop";
     fn hit(kind: u32, intensity: f32, pan: f32) = "host_hit";
 }

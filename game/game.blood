@@ -13,8 +13,10 @@ pub struct Game {
     /// Follows the kick, but never more than three times a second: it lights the whole picture.
     pulse: f32
     rest: f32
-    /// The last whole beat.
+    /// How many pieces of the stage have slammed open.
     slammed: f32
+    /// The beat of the last step, to notice what lies between.
+    struck: f32
     silent: u32
     keys: [u32; 7]
     arena: sim.Arena
@@ -23,6 +25,9 @@ pub struct Game {
     act: u32
     home: u32
     taken: u32
+    /// What the scene selector shows.
+    scene: u32
+    done: f32
     story: Story
     camera: Camera
     gpu: Gpu
@@ -53,6 +58,8 @@ fn Game.begin(mut g: Game) {
     g.kick = 0.0
     g.pulse = 0.0
     g.rest = 0.0
+    g.slammed = 0.0
+    g.struck = 0.0
     g.silent = 1
     g.story.start()
 }
@@ -111,6 +118,17 @@ pub fn gm_seek(mut g: Game, ground: [f32], seconds: f32) needs { Host } {
     for _ in 0..steps { g.step(ground, 1.0 / 60.0) }
 }
 
+/// Goes to the start of a scene from wherever we are: 0 is the flight, then the acts.
+@export("gm_go")
+pub fn gm_go(mut g: Game, ground: [f32], scene: u32) needs { Host } {
+    gm_reset(mut g, ground)
+    g.story.ride()
+    if scene == 0 || scene > RAVE + 1 { return }
+    // The flight costs next to nothing without the battle, and it leaves everything as the drop needs it.
+    while g.story.phase != BATTLE { g.step(ground, 1.0 / 60.0) }
+    g.open_on(ground, scene - 1)
+}
+
 @export("gm_music")
 pub fn gm_music(mut g: Game, beat: f32, kick: f32) {
     g.silent = 0
@@ -141,14 +159,14 @@ pub fn gm_input(mut g: Game, kind: u32, x: f32, y: f32) {
 fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     g.time += dt
     // Keep time between the sound engine's messages, and without sound at all.
-    g.beat += dt * 3.2
+    g.beat += dt * BEATS_PER_SECOND
     g.kick *= std.f32.exp(-dt * 9.0)
     if g.silent != 0 && g.story.phase == BATTLE { g.kick = std.num.max(g.kick, std.f32.exp(-std.f32.fract(g.beat) * 5.0)) }
     g.follow_kick(dt)
     let before = g.story.phase
     if g.story.step(dt, g.stage) {
         Host.drop()
-        g.beat = -SILENCE * 3.2
+        g.beat = -SILENCE * BEATS_PER_SECOND
     }
     if g.story.phase == BATTLE {
         if before != BATTLE {
@@ -158,9 +176,11 @@ fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
         }
         for act in g.act + 1..act_at(g.beat) + 1 { g.enter(ground, act) }
         // Every piece of the stage that slams open shakes the ground.
-        let slam = std.f32.floor(g.beat)
-        if slam >= STARTS[4] && slam < STARTS[4] + 5.0 && slam > g.slammed { g.story.shake = std.num.min(g.story.shake + 0.5, 1.6) }
+        let slam = slams(g.beat)
+        if slam > g.slammed { g.story.shake = std.num.min(g.story.shake + 0.5, 1.6) }
         g.slammed = slam
+        if strikes(g.struck, g.beat) { g.story.thunder() }
+        g.struck = g.beat
         let fall = if g.act == FALL { fall_at(g.beat, g.landing) } else { g.landing }
         if !g.camera.fly(mut g.story, g.world, ground, g.landing, g.keys, g.beat, dt) { g.camera.film(mut g.story, g.world, ground, g.arena, g.stage, fall, g.beat, dt) }
     } else {
@@ -220,13 +240,12 @@ fn Game.mix_sound(g: Game) needs { Host } {
 @export("gm_frame")
 pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     g.step(ground, dt)
-    let caption = g.story.place()
-    if g.act == RAVE && since_act(g.beat, RAVE) > 1.5 && since_act(g.beat, RAVE) < 7.5 { caption = 5 }
+    let caption: u32 = if g.act == RAVE && since_act(g.beat, RAVE) > 1.5 && since_act(g.beat, RAVE) < 7.5 { 1 } else { 0 }
     if caption != g.story.caption {
         g.story.caption = caption
-        Host.caption(CAPTIONS[caption.to_u64()])
+        Host.caption(if caption != 0 { "DJ GecKo" } else { "" })
     }
-    let home: u32 = if g.act == RAVE && since_act(g.beat, RAVE) > SHIFT { 1 } else { 0 }
+    let home: u32 = if g.act == RAVE && g.beat >= LAST_HIT { 1 } else { 0 }
     if home != g.home {
         g.home = home
         Host.offer_home(home)
@@ -236,23 +255,30 @@ pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
         g.taken = taken
         Host.offer_reset(taken)
     }
+    let scene: u32 = if g.story.phase == BATTLE { g.act + 1 } else { 0 }
+    // In steps too small to see.
+    let done = std.f32.floor(g.progress() * 1000.0) / 1000.0
+    if scene != g.scene || done != g.done {
+        g.scene = scene
+        g.done = done
+        Host.progress(scene, done)
+    }
     g.mix_sound()
     g.fill_frame(dt)
     g.gpu.begin(g.frame)
     let battle = g.story.phase == BATTLE
     let show = g.show()
-    let doom = battle && g.act >= FALL
     let cloudy = show.nova >= 0.0 && show.nova < 120.0
     if cloudy { g.gpu.march_cloud(g.battle.march_cloud) }
     if battle {
         g.gpu.begin_shadow()
-        g.battle.cast(doom)
+        g.battle.cast(g.act)
         Host.end()
     }
     let gulls = g.story.along < WESTPORT + 3.0
     let stage_near = g.story.along > RIDGE - 1.0
     g.gpu.begin_scene()
-    if stage_near { g.battle.draw_solids(doom) }
+    if stage_near { g.battle.draw_solids(g.act) }
     if gulls { g.battle.draw_gulls() }
     g.gpu.draw_sky()
     if battle { g.battle.draw_effects(g.world.particle_count, g.story.flash, show, g.gpu.cloud_group) }
@@ -337,6 +363,7 @@ fn Game.fill_frame(mut g: Game, dt: f32) needs { Host } {
     put(mut g.frame, 92, math.Vec3.new(show.rave, show.open, show.facing.x), show.facing.z)
     put(mut g.frame, 96, show.wash, g.pulse * s.dark)
     g.battle.move_doom(show.fall)
+    if g.act == RAVE { g.battle.fly_balloon(show, g.beat) }
     if s.along < WESTPORT + 3.0 || s.along > RIDGE - 1.0 { g.battle.prepare(g.world, View { eye: s.eye, forward, sides: right.scale(lens * aspect), ups: up.scale(lens) }, s.along < WESTPORT + 3.0, t) }
 }
 

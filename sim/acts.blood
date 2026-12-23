@@ -243,12 +243,62 @@ pub fn march(mut w: World, ground: [f32], route: [[f32; 2]], arena: Arena) requi
     }
 }
 
+/// Takes the march `seconds` further at once, to about where `step` would. The trucks still drive, in
+/// coarse steps, because they jostle for room; everyone else is put down where their legs would have got them.
+pub fn march_on(mut w: World, ground: [f32], seconds: f32) {
+    let h: f32 = 0.05
+    for _ in 0..(seconds / h).to_u32() {
+        for i in 0..MAX_TRUCKS { march_truck(mut w, ground, i, h) }
+        nudge_apart(mut w, h)
+        trucks_round_obstacles(mut w, h)
+        trucks_round_heaps(mut w, h)
+    }
+    w.act_time += seconds
+    w.event_count = 0
+    w.particle_count = 0
+    mark_lanes(mut w)
+    for i in 0..w.zombie_count.to_u64() {
+        if w.bodies[i].mode == RIDING {
+            ride(mut w, i, 0.0)
+            continue
+        }
+        let b = w.bodies[i]
+        let turn = w.route_entry + w.zombies[i].seed * 30.0
+        let along = b.home_x + b.speed * seconds
+        w.bodies[i].home_x = minf(along, turn)
+        road_zombie(mut w, ground, i, h, 0.0)
+        let way = road_way(w, w.bodies[i].home_x)
+        w.zombies[i].heading = heading_of(way[0], way[1])
+        w.bodies[i].vx = 0.0
+        w.bodies[i].vz = 0.0
+        if along <= turn { continue }
+        // Across the pad to their place in the crowd.
+        w.bodies[i].mode = FREE
+        let p = w.zombies[i].pos
+        let spot = spot_in(mut w, b.local_x, b.local_z, 9.0)
+        let dx = spot[0] - p[0]
+        let dz = spot[1] - p[2]
+        let k = minf(1.0, (along - turn) * 0.8 / maxf(1.0, len2(dx, dz)))
+        let x = p[0] + dx * k
+        let z = p[2] + dz * k
+        w.zombies[i].pos = [x, ground_height(ground, x, z), z]
+        w.zombies[i].heading = heading_of(dx, dz)
+    }
+}
+
 /// Everyone stops and turns to stare at (`x`, `z`), keeping well clear of it.
 pub fn gaze(mut w: World, x: f32, z: f32) {
     w.act = GAZING
     w.act_time = 0.0
     w.gaze_x = x
     w.gaze_z = z
+}
+
+/// Gives everyone `seconds` to back away from what they are staring at, in steps too coarse to watch.
+pub fn gaze_on(mut w: World, ground: [f32], seconds: f32) {
+    for _ in 0..(seconds * 10.0).to_u32() { update_act(mut w, ground, 0.1) }
+    w.event_count = 0
+    w.particle_count = 0
 }
 
 priv fn ride(mut w: World, i: u64, h: f32) {
@@ -1103,7 +1153,7 @@ priv fn update_act(mut w: World, ground: [f32], h: f32) {
             let dx = w.zombies[i].pos[0] - w.gaze_x
             let dz = w.zombies[i].pos[2] - w.gaze_z
             let d2 = dx * dx + dz * dz
-            let panic = t > 7.0 + seed * 1.5
+            let panic = t > 5.0 + seed * 1.5
             let clear = if panic { 74.0 + seed * 24.0 } else { 62.0 + seed * 8.0 }
             if d2 < clear * clear {
                 let d = maxf(0.5, root(d2))

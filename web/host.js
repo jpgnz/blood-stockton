@@ -1,6 +1,7 @@
 // The browser side of a Blood program: it starts the wasm module and forwards graphics, files, sound and
 // input. Everything that decides what happens or what is drawn lives in Blood (see ../game).
 const canvas = document.getElementById('view')
+const scenes = document.getElementById('scenes')
 const query = new URLSearchParams(location.search)
 const utf8 = new TextDecoder()
 const fail = (message) => {
@@ -125,10 +126,15 @@ const env = {
   },
   host_offer_home: (on) => document.body.classList.toggle('knock-off', on !== 0),
   host_offer_reset: (on) => document.body.classList.toggle('taken', on !== 0),
-  host_drop() {
-    jumped = -1.6
-    sound?.port.postMessage({ type: 'drop' })
+  host_progress(scene, done) {
+    const dashes = [...scenes.children]
+    if (dashes[scene].ariaCurrent !== 'step') dashes.forEach((dash, i) => {
+      dash.ariaCurrent = i === scene ? 'step' : null
+      dash.style.setProperty('--done', i < scene ? 1 : 0)
+    })
+    dashes[scene].style.setProperty('--done', done)
   },
+  host_drop: () => jump({ type: 'drop' }),
   host_hit: (kind, intensity, pan) => sound?.port.postMessage({ type: 'hit', kind, intensity, pan }),
 }
 
@@ -162,19 +168,19 @@ function mipmapper() {
   }
 }
 
-let sound, levels
-// The beat the music is jumping to. Messages sent before it got there are out of date.
-let jumped = null
+let sound, song, levels
+// How often the music has been told to jump. It sends the number back, because beats from before a jump are out of date.
+let jumps = 0
+const jump = (message) => sound?.port.postMessage({ ...message, jump: ++jumps })
 function hear({ data }) {
-  if (data.type !== 'beat' || (jumped !== null && Math.abs(data.beat - jumped) > 4)) return
-  jumped = null
-  wasm.gm_music(game, data.beat, data.level)
+  if (data.type === 'beat' && data.jump === jumps) wasm.gm_music(game, data.beat, data.level)
 }
 async function startSound() {
   try {
     const audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
     const { startMetal } = await import('./metal.js')
-    sound = await startMetal(audio)
+    sound = await startMetal(audio, { song })
+    jumps = 0
     sound.port.addEventListener('message', hear)
     sound.port.start()
   } catch (e) {
@@ -202,6 +208,7 @@ const commands = (work) => {
   work()
   device.queue.submit([encoder.finish()])
 }
+track(import('./metal.js').then(async ({ loadSong }) => (song = await loadSong('data/nuclear-riff.flac'))))
 fit()
 commands(() => wasm.gm_start(game, canvas.width, canvas.height))
 addEventListener('resize', () => {
@@ -245,12 +252,21 @@ document.body.classList.add('ready')
 loading.addEventListener('click', async () => {
   loading.disabled = true
   document.body.classList.add('riding')
+  // The page never scrolls, so a phone keeps its address bar unless asked. It has to be asked during a tap.
+  if (matchMedia('(pointer: coarse)').matches) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {})
   await startSound()
   wasm.gm_ride(game)
   if (from) skip(from)
+  scenes.inert = false
+})
+scenes.addEventListener('click', ({ target }) => {
+  if (target === scenes) return
+  wasm.gm_go(game, ground, GROUND, [...scenes.children].indexOf(target))
+  follow(0)
 })
 document.getElementById('home').addEventListener('click', async () => {
   document.body.classList.add('dark')
+  scenes.inert = true
   await new Promise((resolve) => setTimeout(resolve, 900))
   sound?.context.close()
   sound = null
@@ -264,15 +280,17 @@ document.getElementById('home').addEventListener('click', async () => {
 // waiting for the button. Both are for testing.
 function skip(seconds) {
   wasm.gm_seek(game, ground, GROUND, seconds)
+  follow(seconds)
+}
+// Takes the music to where the picture has jumped: `seconds` into the ride, or a whole bar after the drop.
+function follow(seconds) {
   const beat = wasm.gm_beat(game)
-  if (beat < 0) return
-  const bar = Math.ceil(beat / 4)
-  jumped = bar * 4
-  sound?.port.postMessage({ type: 'seek', bar })
+  jump(beat < 0 ? { type: 'cue', seconds } : { type: 'seek', bar: Math.ceil(beat / 4) })
 }
 if (from && query.has('hold')) {
   document.body.classList.add('riding')
   skip(from)
+  scenes.inert = false
 }
 requestAnimationFrame(frame)
 globalThis.ride = { seek: (seconds) => wasm.gm_seek(game, ground, GROUND, seconds), draw: (dt) => commands(() => wasm.gm_frame(game, ground, GROUND, dt)), frames: () => frames, cpu: () => cpu, levels: () => levels, beat: () => wasm.gm_beat(game), eye: () => [0, 1, 2].map((i) => wasm.gm_camera(game, i)), sound: () => sound?.context.state, device, ready: true }

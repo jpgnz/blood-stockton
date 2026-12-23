@@ -1,0 +1,678 @@
+namespace models
+
+// A hot air balloon that is a man's head, modelled from photographs: skull, jaw, nose, lids over real eyeballs, lips,
+// teeth and ears, with a short beard, messy hair and mirrored sunglasses pushed up on top. Faces +x with the bottom of
+// the basket at y = 0. His chin is at 13 m and the top of his skull at 35 m.
+
+pub const BALLOON_BASKET: u32 = 0
+/// Everything that nods: the head and all that is on it.
+pub const BALLOON_HEAD: u32 = 1
+/// The burner's flame, which stretches and shrinks.
+pub const BALLOON_FLAME: u32 = 2
+
+/// The bottom of the neck. The head nods about it.
+pub const BALLOON_MOUTH_Y: f32 = 9.6
+pub const BALLOON_BURNER_Y: f32 = 7.0
+pub const BALLOON_FLOOR_Y: f32 = 0.35
+/// Half the width of the basket.
+pub const BALLOON_HALF: f32 = 3.0
+
+const B_SKIN: u32 = 0xff90a8e0
+const B_FLUSH: u32 = 0xff6474d6
+const B_HAIR: u32 = 0xff324254
+const B_HAIR_LIGHT: u32 = 0xff465c72
+const B_BEARD: u32 = 0xff324258
+const B_GINGER: u32 = 0xff446080
+const B_LIP: u32 = 0xff6a70c4
+const B_TOOTH: u32 = 0xffd8e8f0
+const B_LASH: u32 = 0xff1c2638
+const B_WHITE: u32 = 0xffdce6ec
+const B_IRIS: u32 = 0xff786a56
+const B_BLUE: u32 = 0xffc83c1c
+const B_WICKER: u32 = 0xff4c88b8
+const B_LEATHER: u32 = 0xff24385c
+const B_STEEL: u32 = 0xff9c9894
+const B_FRAME: u32 = 0xff4a3a30
+
+/// Middle of the right eyeball and its size.
+const B_EYE: V3 = V3 { x: 6.25, y: 27.9, z: 3.05 }
+const B_EYE_R: f32 = 1.45
+/// Middle of the smile where the lips part.
+const B_SMILE_Y: f32 = 21.15
+/// He is sculpted this much too high, with room for a whole neck, and then lowered onto the collar.
+const B_DROP: f32 = 3.0
+
+fn mdl_ease(a: f32, b: f32, x: f32) -> f32 {
+    let t: f32 = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Straight lines through (x, y) points.
+fn mdl_trace(points: [[f32; 2]], x: f32) -> f32 {
+    if x <= points[0][0] { return points[0][1] }
+    for i in 1..points.len() {
+        if x <= points[i][0] {
+            let t: f32 = (x - points[i - 1][0]) / (points[i][0] - points[i - 1][0])
+            return std.f32.lerp(points[i - 1][1], points[i][1], t)
+        }
+    }
+    points[points.len() - 1][1]
+}
+
+/// 0..`h`: a soft spot centred on (z0, y0).
+fn mdl_lump(z: f32, y: f32, z0: f32, y0: f32, rz: f32, ry: f32, h: f32) -> f32 {
+    let u: f32 = (z - z0) / rz
+    let v: f32 = (y - y0) / ry
+    h * (0.0 - u * u - v * v).exp()
+}
+
+// ---- The sculpture: distances to solid shapes, melted together and carved.
+
+fn mdl_egg(p: V3, c: V3, r: V3) -> f32 {
+    let q: V3 = p.sub(c)
+    let a: f32 = v3(q.x / r.x, q.y / r.y, q.z / r.z).length()
+    let b: f32 = v3(q.x / (r.x * r.x), q.y / (r.y * r.y), q.z / (r.z * r.z)).length()
+    if b < 0.0001 { return 0.0 - std.f32.min(r.x, std.f32.min(r.y, r.z)) }
+    a * (a - 1.0) / b
+}
+
+/// A rounded rod from `a` to `b`, `ra` thick at one end and `rb` at the other.
+fn mdl_pill(p: V3, a: V3, b: V3, ra: f32, rb: f32) -> f32 {
+    let along: V3 = b.sub(a)
+    let q: V3 = p.sub(a)
+    let h: f32 = std.f32.clamp(q.dot(along) / along.dot(along), 0.0, 1.0)
+    q.sub(along.mul(h)).length() - ra - (rb - ra) * h
+}
+
+/// Both shapes, joined over a soft seam `k` wide.
+fn mdl_melt(a: f32, b: f32, k: f32) -> f32 {
+    let h: f32 = std.f32.max(k - (a - b).abs(), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+
+/// `a` with `b` cut out of it.
+fn mdl_carve(a: f32, b: f32, k: f32) -> f32 { 0.0 - mdl_melt(0.0 - a, b, k) }
+
+/// Height of the gap between the lips, `s` metres to the side.
+fn mdl_smile(s: f32) -> f32 { B_SMILE_Y + 0.072 * s * s + 0.002 * s * s * s * s }
+
+/// How far forwards the lips are there.
+fn mdl_lip_x(s: f32) -> f32 { 8.22 - 0.125 * s * s }
+
+/// Distance to the gap between the eyelids, seen from the front: narrow, hooded and turned down outside, from smiling.
+fn mdl_eye_gap(s: f32, y: f32) -> f32 {
+    let u: f32 = s - B_EYE.z
+    let v: f32 = y - B_EYE.y
+    let across: f32 = 1.0 - (u / 1.34) * (u / 1.34)
+    if across <= 0.0 { return v3(u.abs() - 1.34, v + 0.05 * u, 0.0).length() }
+    let top: f32 = 0.28 * across.sqrt() - 0.09 * u
+    let foot: f32 = -0.25 * across + 0.04 - 0.06 * u
+    std.f32.max(v - top, foot - v)
+}
+
+/// Distance from the surface of his head. The two sides are the same.
+fn mdl_flesh(at: V3) -> f32 {
+    let p: V3 = v3(at.x, at.y, at.z.abs())
+    // Skull and neck.
+    let d: f32 = mdl_egg(p, v3(-1.2, 30.0, 0.0), v3(9.3, 8.0, 7.7))
+    d = mdl_melt(d, mdl_egg(p, v3(1.6, 31.4, 0.0), v3(6.5, 5.4, 6.4)), 2.0)
+    d = mdl_melt(d, mdl_egg(p, v3(0.6, 25.0, 0.0), v3(7.1, 7.6, 7.0)), 2.0)
+    d = mdl_melt(d, mdl_pill(p, v3(-1.9, 6.0, 0.0), v3(-1.6, 23.0, 0.0), 5.9, 5.6), 1.6)
+    d = mdl_melt(d, mdl_pill(p, v3(-2.9, 23.0, 5.0), v3(2.7, 10.0, 1.5), 1.5, 1.2), 1.3)
+    d = mdl_melt(d, mdl_egg(p, v3(3.5, 13.6, 0.0), v3(0.8, 1.5, 0.8)), 1.8)
+    // Jaw, from the corner under the ear to a broad chin.
+    d = mdl_melt(d, mdl_pill(p, v3(-1.0, 24.5, 5.5), v3(-0.4, 20.6, 5.2), 1.5, 1.75), 1.8)
+    d = mdl_melt(d, mdl_pill(p, v3(-0.4, 20.6, 5.2), v3(5.4, 17.9, 1.9), 1.75, 1.9), 1.8)
+    d = mdl_melt(d, mdl_egg(p, v3(5.9, 17.9, 0.0), v3(2.1, 1.9, 2.5)), 1.2)
+    d = mdl_melt(d, mdl_egg(p, v3(5.5, 19.8, 0.0), v3(2.15, 1.7, 2.7)), 1.2)
+    if p.x < 1.5 { return d }
+
+    // Cheekbones, and cheeks bunched up by the smile.
+    d = mdl_melt(d, mdl_egg(p, v3(3.0, 26.4, 4.9), v3(3.2, 1.8, 2.1)), 2.4)
+    d = mdl_melt(d, mdl_egg(p, v3(5.1, 24.7, 3.6), v3(2.4, 2.1, 2.4)), 2.2)
+    d = mdl_melt(d, mdl_egg(p, v3(4.7, 21.6, 0.0), v3(3.5, 3.0, 3.8)), 1.6)
+    // Brow, sockets, eyes and the lids over them.
+    d = mdl_melt(d, mdl_pill(p, v3(7.6, 29.5, 0.9), v3(5.9, 29.7, 5.0), 0.8, 0.9), 1.6)
+    d = mdl_carve(d, mdl_egg(p, v3(8.35, 28.0, 3.1), v3(1.5, 1.05, 1.75)), 1.4)
+    let gap: f32 = mdl_eye_gap(p.z, p.y)
+    let ball: f32 = p.sub(B_EYE).length()
+    let lid: f32 = mdl_melt(d, ball - B_EYE_R - 0.22, 0.3)
+    // The fold that hangs over the outer half of the lid, and the pouch under it.
+    lid = mdl_melt(lid, mdl_pill(p, v3(7.45, 28.95, 2.3), v3(6.55, 28.55, 4.6), 0.38, 0.42), 0.55)
+    lid = mdl_melt(lid, mdl_pill(p, v3(7.25, 26.85, 2.2), v3(6.75, 26.95, 4.2), 0.32, 0.28), 0.7)
+    d = std.f32.min(mdl_carve(lid, std.f32.max(gap, 5.0 - p.x), 0.08), ball - B_EYE_R + 0.05)
+    // Nose: bridge, side walls, a broad round tip and the wings.
+    d = mdl_melt(d, mdl_pill(p, v3(7.35, 29.2, 0.0), v3(9.15, 25.6, 0.0), 0.72, 0.95), 0.9)
+    d = mdl_melt(d, mdl_egg(p, v3(7.7, 25.6, 0.0), v3(1.5, 2.2, 1.65)), 0.9)
+    d = mdl_melt(d, mdl_egg(p, v3(9.1, 24.75, 0.0), v3(1.25, 1.05, 1.2)), 0.8)
+    d = mdl_melt(d, mdl_egg(p, v3(8.25, 24.35, 1.2), v3(1.15, 0.80, 0.66)), 0.55)
+    // The crease from the nose round the corner of the mouth.
+    d = mdl_carve(d, mdl_pill(p, v3(8.0, 24.5, 2.15), v3(7.2, 21.9, 3.75), 0.02, 0.06), 0.8)
+    // Lips: a thin upper one and a fuller lower one.
+    let s: f32 = p.z
+    let full: f32 = std.f32.max(1.0 - (s / 3.15) * (s / 3.15), 0.0).sqrt()
+    let mid: f32 = mdl_smile(s)
+    let x: f32 = mdl_lip_x(s)
+    let across: f32 = std.f32.max(s - 3.15, 0.0)
+    let bow: f32 = 0.10 * mdl_lump(s, 0.0, 0.55, 0.0, 0.4, 1.0, 1.0)
+    let upper: f32 = v3(p.x - x, (p.y - mid - 0.30 * full - bow) * 0.95, across).length() - 0.10 - 0.20 * full
+    let lower: f32 = v3(p.x - x + 0.08, p.y - mid + 0.56 * full, across).length() - 0.10 - 0.33 * full
+    d = mdl_melt(d, std.f32.min(upper, lower) * 0.9, 0.65)
+    let wide: f32 = std.f32.max(1.0 - (s / 2.75) * (s / 2.75), 0.0).sqrt()
+    let open: f32 = std.f32.max(std.f32.max(p.y - mid - 0.15 * wide, mid - 0.24 * wide - p.y), std.f32.max(s - 2.75, x - 0.7 - p.x))
+    mdl_carve(d, open, 0.12)
+}
+
+fn mdl_flesh_normal(p: V3) -> V3 {
+    let h: f32 = 0.03
+    let a: f32 = mdl_flesh(p.add(v3(h, 0.0 - h, 0.0 - h)))
+    let b: f32 = mdl_flesh(p.add(v3(0.0 - h, 0.0 - h, h)))
+    let c: f32 = mdl_flesh(p.add(v3(0.0 - h, h, 0.0 - h)))
+    let d: f32 = mdl_flesh(p.add(v3(h, h, h)))
+    v3(a - b - c + d, c + d - a - b, b + d - a - c).unit()
+}
+
+/// How open to the light a point is, 0..1: dark in the corners of the eyes, under the nose and between the lips.
+fn mdl_open_air(p: V3, n: V3) -> f32 {
+    let shut: f32 = 0.0
+    for k in [0.25f32, 0.7, 1.6] { shut += std.f32.max(1.0 - mdl_flesh(p.add(n.mul(k))) / k, 0.0) * 0.36 }
+    std.f32.clamp(1.0 - shut, 0.12, 1.0)
+}
+
+/// Skin glows red in its creases instead of going grey.
+fn mdl_shadowed(color: u32, air: f32) -> u32 { shade(blend(color, 0xff3850a8, 0.45 * (1.0 - air)), 0.3 + 0.7 * air) }
+
+/// Where a line from outside the head towards (0, y, 0) meets it: `a` radians round from the nose, `e` up.
+fn mdl_touch(a: f32, y: f32, e: f32) -> V3 {
+    let dir: V3 = v3(e.cos() * a.cos(), e.sin(), e.cos() * a.sin())
+    let far: f32 = 13.5
+    for _ in 0..70u32 {
+        let d: f32 = mdl_flesh(v3(0.0, y, 0.0).add(dir.mul(far)))
+        if d < 0.004 { break }
+        far -= d * 0.85
+        if far < 0.05 { break }
+    }
+    v3(0.0, y, 0.0).add(dir.mul(std.f32.max(far, 0.05)))
+}
+
+// ---- What grows where, and what colour it is.
+
+/// How far round the head, for noise: finer at the front, where the triangles are.
+fn mdl_strands(a: f32) -> f32 {
+    let turn: f32 = a.abs() * 57.29578
+    let q: f32 = if turn < 28.0 { turn * 0.62 } else { 17.36 + (turn - 28.0) * 0.21 }
+    if a < 0.0 { 0.0 - q } else { q }
+}
+
+/// Degrees round from the nose.
+fn mdl_turn_of(p: V3) -> f32 { p.z.atan2(p.x).abs() * 57.29578 }
+
+/// 0..1: how bearded. The edges are ragged and it is thinner on the cheeks.
+fn mdl_beard(p: V3) -> f32 {
+    let turn: f32 = mdl_turn_of(p)
+    let s: f32 = p.z.abs()
+    let y: f32 = p.y
+    let ragged: f32 = (noise(v3(turn * 0.2, y * 1.1, 3.0)) - 0.5) * 0.8
+    let top: f32 = mdl_trace([[0.0, 23.25], [12.0, 23.2], [22.0, 22.9], [32.0, 21.7], [44.0, 21.7], [58.0, 23.0], [72.0, 25.4], [84.0, 28.6]], turn)
+    let foot: f32 = mdl_trace([[0.0, 15.4], [50.0, 16.6], [85.0, 19.2], [102.0, 24.0]], turn)
+    let up: f32 = y - mdl_smile(s)
+    let mouth: f32 = if turn > 40.0 { 1.0 } else { mdl_ease(0.8, 1.15, (s / 3.2) * (s / 3.2) + (up / if up > 0.0 { 0.50 } else { 1.0 }) * (up / if up > 0.0 { 0.50 } else { 1.0 })) }
+    // Thinner either side of the tuft under the lip.
+    let gap: f32 = 1.0 - 0.6 * mdl_lump(s, y, 1.75, 19.75, 0.75, 0.5, 1.0)
+    mdl_ease(-0.5, 0.6, top - y + ragged) * mdl_ease(-0.6, 0.8, y - foot + ragged) * (1.0 - mdl_ease(92.0, 102.0, turn)) * mouth * gap
+}
+
+/// 0..1: how hairy, cropped at the sides and back.
+fn mdl_hair(p: V3) -> f32 {
+    let turn: f32 = mdl_turn_of(p)
+    let ragged: f32 = (noise(v3(turn * 0.2, p.y * 0.9, 9.0)) - 0.5) * 1.1
+    let line: f32 = mdl_trace([[0.0, 34.8], [20.0, 35.0], [38.0, 35.2], [50.0, 33.6], [60.0, 31.4], [72.0, 29.5], [86.0, 28.4], [100.0, 24.5], [125.0, 20.4], [180.0, 19.2]], turn)
+    mdl_ease(-0.3, 0.5, p.y - line + ragged)
+}
+
+fn mdl_complexion(p: V3, n: V3) -> u32 {
+    let turn: f32 = mdl_turn_of(p)
+    let s: f32 = p.z.abs()
+    let y: f32 = p.y
+    let a: f32 = p.z.atan2(p.x)
+    let front: f32 = 1.0 - mdl_ease(60.0, 85.0, turn)
+    // Blood near the surface: cheeks, nose and ears, and blotches everywhere.
+    let blotch: f32 = noise(p.mul(0.55)) * 0.6 + noise(p.mul(1.7)) * 0.4
+    let flush: f32 = mdl_lump(s, y, 4.5, 24.8, 2.8, 2.0, 0.42) + mdl_lump(s, y, 0.0, 24.8, 1.7, 1.5, 0.42) + mdl_lump(s, y, 0.0, 32.0, 5.0, 1.8, 0.12)
+    let c: u32 = blend(B_SKIN, B_FLUSH, flush * front + (blotch - 0.42) * 0.5)
+    c = shade(c, 0.95 + 0.10 * noise(p.mul(3.1)))
+    // Crow's feet, and lines across the forehead.
+    if front > 0.5 {
+        let dim: f32 = 0.0
+        for i in 0..3u32 { dim += mdl_lump(s, y - (i.to_f32() - 1.0) * (0.30 + 0.42 * (s - 4.6)), 5.1, 27.8, 0.6, 0.08, 0.16) }
+        for i in 0..2u32 { dim += mdl_lump(s, y - 0.04 * s, 0.0, 31.9 + i.to_f32() * 1.1, 3.6, 0.09, 0.10) }
+        c = shade(c, 1.0 - dim)
+        // Lips, and the dark behind them.
+        let up: f32 = y - mdl_smile(s)
+        let full: f32 = std.f32.max(1.0 - (s / 3.1) * (s / 3.1), 0.0).sqrt()
+        let lip: f32 = mdl_ease(0.0, 0.14, 0.50 * full - up) * mdl_ease(0.0, 0.18, up + 0.84 * full) * mdl_ease(0.0, 0.25, full)
+        c = blend(c, B_LIP, 0.7 * lip)
+        if full > 0.0 { c = blend(c, 0xff181438, mdl_ease(0.35, 0.7, mdl_lip_x(s) - p.x) * lip) }
+        // Nostrils, and the wet edge of the lids.
+        c = blend(c, 0xff182038, 0.8 * mdl_ease(1.1, 0.6, v3((p.x - 8.75) / 0.62, (y - 23.65) / 0.34, (s - 0.62) / 0.36).length()))
+        c = blend(c, B_LASH, 0.75 * mdl_ease(0.10, 0.02, mdl_eye_gap(s, y)) * if y > B_EYE.y { 1.0 } else { 0.45 })
+    }
+    let sweep: f32 = mdl_strands(a) + 1.6 * noise(v3(mdl_strands(a) * 0.3, y * 0.5, 30.0))
+    let strand: f32 = 0.6 * noise(v3(sweep, y * 0.4, 2.0)) + 0.4 * noise(v3(sweep * 0.5, y * 0.9, 12.0))
+    c = blend(c, shade(B_BEARD, 0.7 + 0.4 * strand), 0.85 * mdl_beard(p))
+    // His brows are pale and close to the lids.
+    c = blend(c, shade(B_BEARD, 1.2), 0.45 * front * mdl_eyebrow(s, y))
+    blend(c, shade(B_HAIR, 0.7 + 0.4 * strand), 0.92 * mdl_hair(p))
+}
+
+/// 0..1: inside an eyebrow.
+fn mdl_eyebrow(s: f32, y: f32) -> f32 {
+    let mid: f32 = mdl_trace([[1.0, 29.1], [2.6, 29.45], [4.0, 29.6], [5.4, 29.05]], s)
+    let thick: f32 = mdl_trace([[0.9, 0.0], [1.5, 0.34], [3.6, 0.30], [5.4, 0.0]], s)
+    if thick <= 0.0 { return 0.0 }
+    mdl_ease(0.14, -0.14, (y - mid).abs() - thick)
+}
+
+/// A smooth tube along `path`, `radii` thick. `side` is any direction the path never runs in.
+fn mdl_tube(mut m: Mesh, path: [V3], radii: [f32], n: u32, side: V3, pen: Pen) {
+    let base: u32 = m.verts.len().to_u32()
+    let last: u64 = path.len() - 1
+    for k in 0..path.len() {
+        let from: u64 = if k > 0 { k - 1 } else { 0 }
+        let to: u64 = if k < last { k + 1 } else { last }
+        let along: V3 = path[to].sub(path[from])
+        let d: V3 = along.unit()
+        let slope: f32 = (radii[from] - radii[to]) / along.length()
+        let u: V3 = side.sub(d.mul(side.dot(d))).unit()
+        let v: V3 = d.cross(u)
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let out: V3 = u.mul(t.cos()).add(v.mul(t.sin()))
+            let _ = m.vert(path[k].add(out.mul(radii[k])), out.add(d.mul(slope)).unit(), pen)
+        }
+    }
+    for k in 0..last.to_u32() {
+        for i in 0..n {
+            let p: u32 = base + k * n + i
+            let q: u32 = base + k * n + (i + 1) % n
+            m.quad_at(p, q, q + n, p + n)
+        }
+    }
+}
+
+fn mdl_bust(color: u32) -> Pen { Pen { color, mat: BUST, part: BALLOON_HEAD } }
+
+/// A triangle of skin. Round the lips and lids the normals bend too sharply for `tri` to tell which way it faces, so
+/// there it gets corners of its own.
+fn mdl_skin_tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    let va: Vertex = m.verts[a.to_u64()]
+    let vb: Vertex = m.verts[b.to_u64()]
+    let vc: Vertex = m.verts[c.to_u64()]
+    let face: V3 = vpos(vb).sub(vpos(va)).cross(vpos(vc).sub(vpos(va)))
+    if face.dot(vnrm(va).add(vnrm(vb)).add(vnrm(vc))) >= 0.0 {
+        m.tri(a, b, c)
+        return
+    }
+    let n: V3 = face.unit()
+    let base: u32 = m.verts.len().to_u32()
+    for v in [va, vb, vc] { m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..v }) }
+    m.tri(base, base + 1, base + 2)
+}
+
+/// The skin: a net drawn tight over the sculpture, finest over the eyes, nose and mouth.
+fn mdl_head_skin(mut m: Mesh) {
+    let around: Vec<f32> = []
+    let a: f32 = -180.0
+    while a < 179.9 {
+        around.push(a / 57.29578)
+        a += if a >= -43.0 && a < 43.0 { 0.75 } else if a >= -91.0 && a < 91.0 { 2.0 } else { 4.0 }
+    }
+    let n: u32 = around.len().to_u32()
+    // Each row looks in from a height at an angle: level for the face, from below for the chin and from above for the crown.
+    let rows: Vec<[f32; 2]> = []
+    for i in 0..12u32 { rows.push([BALLOON_MOUTH_Y + B_DROP + i.to_f32() * 0.42, 0.0 - 0.62 * mdl_ease(0.0, 11.0, i.to_f32())]) }
+    for i in 0..14u32 { rows.push([17.5, -0.62 + 0.62 * (i.to_f32() / 14.0)]) }
+    let y: f32 = 17.5
+    while y < 31.2 {
+        rows.push([y, 0.0])
+        y += if y > 20.0 && y < 22.3 { 0.075 } else if y > 26.9 && y < 28.8 { 0.09 } else if y > 23.2 && y < 25.6 { 0.13 } else { 0.26 }
+    }
+    for i in 0..=22u32 { rows.push([31.2, i.to_f32() / 22.0 * std.f32.PI * 0.5]) }
+    let base: u32 = m.verts.len().to_u32()
+    for row in rows {
+        for turn in around {
+            let p: V3 = mdl_touch(turn, row[0], row[1])
+            let normal: V3 = mdl_flesh_normal(p)
+            let color: u32 = mdl_shadowed(mdl_complexion(p, normal), mdl_open_air(p, normal))
+            let _ = m.vert(p.add(normal.mul(0.22 * mdl_beard(p) + 0.28 * mdl_hair(p))), normal, mdl_bust(color))
+        }
+    }
+    for j in 0..rows.len().to_u32() - 1 {
+        for i in 0..n {
+            let p: u32 = base + j * n + i
+            let q: u32 = base + j * n + (i + 1) % n
+            mdl_skin_tri(mut m, p, p + n, q + n)
+            mdl_skin_tri(mut m, p, q + n, q)
+        }
+    }
+}
+
+/// Eyeballs, a little turned in, and the upper teeth.
+fn mdl_eyes_and_teeth(mut m: Mesh) {
+    for k in [-1.0f32, 1.0] {
+        let c: V3 = v3(B_EYE.x, B_EYE.y, k * B_EYE.z)
+        let gaze: V3 = v3(1.0, 0.015, k * -0.035).unit()
+        let r: f32 = B_EYE_R
+        // Rings of (radius, colour), white to pupil; the shadow of the lid falls on them in the shader.
+        let rings: [[f32; 2]; 6] = [[1.42, 0.0], [0.60, 0.0], [0.57, 1.0], [0.48, 2.0], [0.21, 2.0], [0.0, 3.0]]
+        let tints: [u32; 4] = [shade(B_WHITE, 0.86), shade(B_IRIS, 0.45), B_IRIS, 0xff0c0808]
+        for i in 0..5u64 {
+            let r0: f32 = rings[i][0]
+            let r1: f32 = rings[i + 1][0]
+            let pen: Pen = mdl_bust(tints[(if i == 4 { 3u32 } else { rings[i][1].to_u32() }).to_u64()])
+            let mid: f32 = (r0 + r1) * 0.5
+            m.lathe(c, gaze, [[r0, (r * r - r0 * r0).sqrt()], [mid, (r * r - mid * mid).sqrt()], [r1, (r * r - r1 * r1).sqrt()]], 28, pen)
+        }
+        m.ball(c.add(gaze.mul(r - 0.01)).add(v3(0.0, 0.17, 0.20)), v3(0.05, 0.10, 0.10), 8, 6, false, mdl_bust(0xffffffff))
+    }
+    for i in 0..8u32 {
+        let z: f32 = (i.to_f32() - 3.5) * 0.56
+        let s: f32 = z.abs()
+        let x: f32 = mdl_lip_x(s) - 0.42 - 0.03 * s * s
+        let mark: u64 = m.mark()
+        let long: f32 = if i == 2 || i == 5 { 0.30 } else { 0.36 }
+        m.block(x - 0.5, mdl_smile(s) - long * 0.55, z - 0.28, x, mdl_smile(s) + 0.6, z + 0.28, 0.07, mdl_bust(shade(B_TOOTH, 1.0 - 0.11 * s)))
+        m.turn_since(mark, 1, 0.0 - z * 0.27, v3(x, 0.0, z))
+    }
+}
+
+/// A tuft of hair from `root`, `long` metres along `rise` and then bent by `bend`. It is lit mostly like the skin it
+/// grows from, facing `n`, so that thousands of them read as one head of hair.
+fn mdl_tuft(mut m: Mesh, root: V3, n: V3, rise: V3, bend: V3, long: f32, wide: f32, color: u32) {
+    let u: V3 = rise.cross(v3(0.31, 0.17, -0.94)).unit()
+    let v: V3 = rise.cross(u)
+    let mid: V3 = root.add(rise.mul(long * 0.55)).add(bend.mul(0.3))
+    let base: u32 = m.verts.len().to_u32()
+    for ring in 0..2u32 {
+        for i in 0..3u32 {
+            let t: f32 = i.to_f32() / 3.0 * std.f32.TAU
+            let out: V3 = u.mul(t.cos()).add(v.mul(t.sin()))
+            let normal: V3 = n.add(out.mul(0.45)).unit()
+            if ring == 0 { let _ = m.vert(root.add(out.mul(wide)), normal, mdl_bust(shade(color, 0.55))) }
+            else { let _ = m.vert(mid.add(out.mul(wide * 0.75)), normal, mdl_bust(color)) }
+        }
+    }
+    let tip: u32 = m.vert(root.add(rise.mul(long)).add(bend), n, mdl_bust(shade(color, 1.18)))
+    for i in 0..3u32 {
+        let k: u32 = (i + 1) % 3
+        m.quad_at(base + i, base + k, base + 3 + k, base + 3 + i)
+        m.tri(base + 3 + i, base + 3 + k, tip)
+    }
+}
+
+/// The hair on top, pushed up and to one side at the front and never quite the same way.
+fn mdl_mop(mut m: Mesh) {
+    for i in 0..3000u32 {
+        let k: f32 = i.to_f32()
+        let a: f32 = (std.f32.fract(k * 0.7549 + 0.21) * 2.0 - 1.0) * std.f32.PI
+        // Even over the dome.
+        let e: f32 = std.f32.asin(std.f32.lerp(0.22, 1.0, std.f32.fract(k * 0.5698)))
+        let p: V3 = mdl_touch(a, 30.0, e)
+        if mdl_hair(p.add(v3(0.0, -0.2, 0.0))) < 0.7 { continue }
+        let n: V3 = mdl_flesh_normal(p)
+        let r1: f32 = noise(v3(k * 1.7, 4.0, 1.0))
+        let r2: f32 = noise(v3(k * 2.3, 8.0, 5.0))
+        // Neighbours lean much the same way and are much the same length, which makes locks of them.
+        let swirl: f32 = noise(v3(p.x * 0.55, p.z * 0.55, 40.0)) - 0.5
+        let clump: f32 = noise(v3(p.x * 0.9, p.z * 0.9, 60.0))
+        let front: f32 = mdl_ease(-2.0, 4.5, p.x)
+        let high: f32 = mdl_ease(33.0, 36.5, p.y)
+        let long: f32 = (0.7 + 1.1 * clump + 0.4 * r1) * (0.7 + 0.75 * high + 0.35 * front * high)
+        let rise: V3 = n.mul(0.45).add(v3(0.35 * front - 0.35 + (r1 - 0.5) * 0.5, 0.45 + 0.35 * front, 0.35 + swirl * 2.6 + (r2 - 0.5) * 0.6)).unit()
+        let bend: V3 = v3(0.5 * front - 0.6 + swirl, -0.25, 0.7 + swirl * 1.5 + (r1 - 0.5)).mul(long * 0.3)
+        let color: u32 = shade(blend(B_HAIR, B_HAIR_LIGHT, clump * 0.7 + 0.4 * r2), 0.75 + 0.35 * r1 + 0.25 * clump)
+        mdl_tuft(mut m, p.sub(n.mul(0.1)), n, rise, bend, long * 1.4, 0.17 + 0.10 * r2, color)
+    }
+}
+
+/// Short hair, lying down and back on the sides of the head and down over the jaw.
+fn mdl_stubble(mut m: Mesh) {
+    for i in 0..15000u32 {
+        let k: f32 = i.to_f32()
+        let a: f32 = (std.f32.fract(k * 0.7549 + 0.37) * 2.0 - 1.0) * std.f32.PI
+        // More of them at the front, where they are finer.
+        if a.abs() > 1.7 && i % 3 != 0 { continue }
+        let y: f32 = 15.4 + 19.2 * std.f32.fract(k * 0.5698)
+        let p: V3 = if y < 18.2 { mdl_touch(a, 18.2, (y - 18.2) * 0.21) } else { mdl_touch(a, y, 0.0) }
+        let beard: f32 = mdl_beard(p)
+        let hair: f32 = mdl_hair(p)
+        if std.f32.max(beard, hair) < 0.3 + 0.45 * std.f32.fract(k * 0.311) { continue }
+        // None over the ears.
+        if v3((p.x + 1.0) / 1.5, (p.y - 26.2) / 3.1, 0.0).length() < 1.0 { continue }
+        let n: V3 = mdl_flesh_normal(p)
+        let r1: f32 = noise(v3(k * 1.3, 2.0, 7.0))
+        let r2: f32 = noise(v3(k * 2.1, 6.0, 3.0))
+        let side: f32 = if p.z > 0.0 { 1.0 } else { -1.0 }
+        let lip: bool = p.y > mdl_smile(p.z.abs()) && p.z.abs() < 3.6 && p.x > 5.0
+        let down: V3 = if hair > beard { v3(-0.55, -0.8, 0.0) } else if lip { v3(0.0, -0.6, side * 0.75) } else { v3(0.25, -1.0, side * -0.15) }
+        // Along the skin, and a little off it.
+        let lie: V3 = down.add(v3((r1 - 0.5) * 0.7, 0.0, (r2 - 0.5) * 0.7))
+        let rise: V3 = lie.sub(n.mul(lie.dot(n))).unit().add(n.mul(if lip { 0.25 } else { 0.4 })).unit()
+        let long: f32 = (if hair > beard { 0.80 } else if lip { 0.42 } else { 0.62 }) + 0.35 * r1
+        let ginger: f32 = mdl_ease(0.3, 0.8, noise(p.mul(0.5).add(v3(40.0, 0.0, 0.0)))) * 0.6 + 0.4 * r2
+        let color: u32 = if hair > beard { blend(B_HAIR, B_HAIR_LIGHT, 0.45 * r2) } else { blend(B_BEARD, B_GINGER, ginger) }
+        mdl_tuft(mut m, p.add(n.mul(0.2 * beard + 0.26 * hair)), n, rise, n.mul(-0.14), long, 0.075 + 0.04 * r2, shade(color, (0.8 + 0.4 * r1) * (0.5 + 0.5 * mdl_open_air(p, n))))
+    }
+    // Eyebrows, swept outwards.
+    for i in 0..900u32 {
+        let k: f32 = i.to_f32()
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let z: f32 = 1.0 + 4.4 * std.f32.fract(k * 0.7549)
+        let y: f32 = 28.5 + 1.6 * std.f32.fract(k * 0.5698)
+        if mdl_eyebrow(z, y) < 0.4 { continue }
+        let p: V3 = mdl_touch(side * z.atan2(7.4 - 0.05 * z * z), y, 0.0)
+        let n: V3 = mdl_flesh_normal(p)
+        let r: f32 = noise(v3(k * 1.9, 3.0, 11.0))
+        let rise: V3 = v3(-0.2, 0.45 - 0.16 * z + (r - 0.5) * 0.4, side).add(n.mul(0.25)).unit()
+        mdl_tuft(mut m, p, n, rise, n.mul(-0.12), 0.5 + 0.3 * r, 0.05, shade(blend(B_GINGER, B_SKIN, 0.25), 0.85 + 0.4 * r))
+    }
+    // The edges of the eyelids, dark with lashes above and pink below.
+    for k in [-1.0f32, 1.0] {
+        for top in [true, false] {
+            let path: Vec<V3> = []
+            let thick: Vec<f32> = []
+            for i in 0..=16u32 {
+                let u: f32 = (i.to_f32() / 8.0 - 1.0) * 1.33
+                let across: f32 = std.f32.max(1.0 - (u / 1.34) * (u / 1.34), 0.0)
+                let v: f32 = if top { 0.28 * across.sqrt() - 0.09 * u + 0.03 } else { -0.25 * across + 0.04 - 0.06 * u - 0.02 }
+                let r: f32 = B_EYE_R + 0.10
+                path.push(v3(B_EYE.x + (r * r - u * u - v * v).sqrt(), B_EYE.y + v, k * (B_EYE.z + u)))
+                thick.push(if top { 0.05 + 0.05 * across } else { 0.05 + 0.03 * across })
+            }
+            mdl_tube(mut m, path, thick, 6, v3(1.0, 0.0, 0.0), mdl_bust(if top { B_LASH } else { shade(blend(B_SKIN, B_FLUSH, 0.6), 0.75) }))
+        }
+    }
+}
+
+/// An ear: one sheet, from the bowl in the middle over the inner fold and the rolled rim and round to the back.
+fn mdl_ear(mut m: Mesh, k: f32) {
+    let mark: u64 = m.mark()
+    let at: V3 = v3(-1.15, 26.0, k * 7.55)
+    // (out from the middle, height) for the upper ear and for the lobe.
+    let upper: [[f32; 2]; 12] = [[0.0, -0.05], [0.25, -0.05], [0.42, 0.10], [0.52, 0.42], [0.60, 0.55], [0.68, 0.50], [0.76, 0.40], [0.84, 0.62], [0.93, 0.80], [1.0, 0.70], [0.99, 0.45], [0.72, -0.5]]
+    let lobe: [[f32; 2]; 12] = [[0.0, -0.05], [0.25, 0.02], [0.42, 0.25], [0.52, 0.42], [0.60, 0.48], [0.68, 0.50], [0.76, 0.50], [0.84, 0.49], [0.93, 0.44], [1.0, 0.30], [0.98, 0.12], [0.72, -0.4]]
+    let n: u32 = 40
+    let spots: Vec<V3> = []
+    let tints: Vec<u32> = []
+    for i in 0..n {
+        let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+        let c: f32 = t.cos()
+        let h: f32 = t.sin()
+        // Full at the top and back, drawn in to the lobe, nearly straight down the front.
+        let low: f32 = mdl_ease(0.45, 0.95, 0.0 - h)
+        let wide: f32 = if c > 0.0 { 1.05 } else { 1.75 - 0.45 * mdl_ease(0.0, 1.0, 0.0 - h) }
+        let fore: f32 = mdl_ease(0.55, 0.95, c)
+        for j in 0..12u64 {
+            let r: f32 = std.f32.lerp(upper[j][0], lobe[j][0], low)
+            let z: f32 = std.f32.lerp(upper[j][1], lobe[j][1], low)
+            // In front there is no rim, only the flap over the hole.
+            z = std.f32.lerp(z, if j > 9 { -0.4 } else { 0.12 + 0.35 * mdl_lump(r, h, 0.55, -0.25, 0.2, 0.35, 1.0) }, fore)
+            let p: V3 = v3(c * wide * r + 0.25 * h * r, h * 2.55 * r, k * z)
+            let deep: f32 = mdl_ease(0.45, 0.0, z)
+            spots.push(at.add(p))
+            tints.push(shade(blend(B_SKIN, B_FLUSH, 0.4 + 0.4 * deep), 1.0 - 0.5 * deep))
+        }
+    }
+    let base: u32 = m.verts.len().to_u32()
+    for i in 0..n.to_u64() {
+        for j in 0..12u64 {
+            let p: u64 = i * 12 + j
+            let out: V3 = spots[if j == 11 { p } else { p + 1 }].sub(spots[if j == 0 { p } else { p - 1 }])
+            let round: V3 = spots[(i + 1) % 40 * 12 + j].sub(spots[(i + 39) % 40 * 12 + j])
+            let normal: V3 = if j == 0 { v3(0.0, 0.0, k) } else { out.cross(round).mul(k).unit() }
+            let _ = m.vert(spots[p], normal, mdl_bust(tints[p]))
+        }
+    }
+    for i in 0..n {
+        for j in 0..11u32 {
+            let p: u32 = base + i * 12 + j
+            let q: u32 = base + (i + 1) % n * 12 + j
+            m.quad_at(p, p + 1, q + 1, q)
+        }
+    }
+    m.turn_since(mark, 1, k * 0.30, at.add(v3(0.9, 0.0, 0.0)))
+}
+
+/// Mirrored sunglasses with thick rims, pushed up into the hair. Built looking along +x, then tipped back.
+fn mdl_sunnies(mut m: Mesh) {
+    let mark: u64 = m.mark()
+    let frame: Pen = mdl_bust(B_FRAME)
+    let bands: [u32; 5] = [0xffa848e0, 0xff6448f8, 0xff3890ff, 0xff40d0f8, 0xffa8d880]
+    // Wider at the top, with the outer corner swept up; (across from the middle of the lens, up).
+    let edge: [[f32; 2]; 12] = [
+        [-2.55, 0.55], [-2.30, 1.35], [-1.2, 1.62], [0.4, 1.68], [1.9, 1.72], [2.75, 1.45],
+        [2.72, 0.5], [2.35, -0.75], [1.5, -1.5], [0.0, -1.68], [-1.4, -1.45], [-2.25, -0.6],
+    ]
+    for k in [-1.0f32, 1.0] {
+        let rim: Vec<V3> = []
+        let base: u32 = m.verts.len().to_u32()
+        for ring in 0..5u32 {
+            let r: f32 = ring.to_f32() / 4.0
+            for i in 0..36u32 {
+                // Smoothly through the corners.
+                let j: u64 = (i / 3).to_u64()
+                let u: f32 = (i % 3).to_f32() / 3.0
+                let q: [f32; 2] = [0.0; 2]
+                for c in 0..2u64 {
+                    let e0: f32 = edge[(j + 11) % 12][c]
+                    let e1: f32 = edge[j][c]
+                    let e2: f32 = edge[(j + 1) % 12][c]
+                    let e3: f32 = edge[(j + 2) % 12][c]
+                    q[c] = e1 + 0.5 * u * (e2 - e0 + u * (2.0 * e0 - 5.0 * e1 + 4.0 * e2 - e3 + u * (3.0 * (e1 - e2) + e3 - e0)))
+                }
+                let z: f32 = 3.35 + q[0] * r
+                let p: V3 = v3(0.0 - 0.035 * z * z + 0.22 * (1.0 - r * r), q[1] * r, k * z)
+                let band: f32 = std.f32.clamp((q[1] * r + 1.7 + 0.25 * q[0] * r) * 1.1, 0.0, 3.99)
+                let color: u32 = blend(bands[band.to_u64()], bands[band.to_u64() + 1], std.f32.fract(band))
+                let _ = m.vert(p, v3(1.0, q[1] * r * 0.10, k * (0.07 * z + q[0] * r * 0.06)).unit(), Pen { color, mat: BUST, part: BALLOON_HEAD })
+                if ring == 4 { rim.push(p) }
+            }
+        }
+        for ring in 0..4u32 {
+            for i in 0..36u32 {
+                let p: u32 = base + ring * 36 + i
+                let q: u32 = base + ring * 36 + (i + 1) % 36
+                m.quad_at(p, q, q + 36, p + 36)
+            }
+        }
+        rim.push(rim[0])
+        mdl_tube(mut m, rim, [0.33f32; 37], 8, v3(1.0, 0.0, 0.0), frame)
+        // The arm, back to the top of the ear.
+        mdl_tube(mut m, [v3(-1.15, 1.25, k * 5.9), v3(-1.5, 1.2, k * 6.5), v3(-2.6, 1.1, k * 6.9), v3(-5.0, 0.95, k * 7.45), v3(-8.5, 0.7, k * 7.8), v3(-10.6, 0.3, k * 7.8), v3(-12.2, -0.9, k * 7.5)], [0.40f32, 0.44, 0.36, 0.32, 0.30, 0.30, 0.22], 7, v3(0.0, 1.0, 0.0), frame)
+    }
+    mdl_tube(mut m, [v3(-0.05, 0.95, -0.95), v3(0.12, 1.15, 0.0), v3(-0.05, 0.95, 0.95)], [0.34f32, 0.30, 0.34], 8, v3(1.0, 0.0, 0.0), frame)
+    m.turn_since(mark, 2, 0.60, v3(0.0, 0.0, 0.0))
+    m.move_since(mark, v3(7.9, 36.3, 0.0))
+}
+
+/// A rugby collar round the bottom of the neck, and the lit inside of it that you see from the basket.
+fn mdl_collar(mut m: Mesh) {
+    let c: V3 = v3(-1.85, 0.0, 0.0)
+    let up: V3 = v3(0.0, 1.0, 0.0)
+    m.lathe(c, up, [[6.05, 9.1], [6.75, 9.2], [6.95, 9.7], [6.8, 10.9], [6.45, 11.4], [6.0, 11.35]], 48, mdl_bust(B_BLUE))
+    m.lathe(c, up, [[6.3, 8.0], [6.62, 8.5], [6.62, 9.3]], 48, mdl_bust(B_WHITE))
+    m.lathe(c, up, [[6.05, 9.3], [6.25, 8.0]], 48, mdl_bust(shade(B_WHITE, 0.7)))
+    m.lathe(c, up, [[0.0, 15.0], [3.6, 13.0], [6.1, 9.2]], 48, mdl_bust(0xff58a0f0))
+}
+
+/// Woven sides with a padded rim, sandbags and a string of party lights.
+fn mdl_basket(mut m: Mesh) {
+    let h: f32 = BALLOON_HALF
+    let rim: f32 = 2.15
+    let leather: Pen = Pen { color: B_LEATHER, part: BALLOON_BASKET }
+    m.block(0.0 - h, 0.0, 0.0 - h, h, BALLOON_FLOOR_Y, h, 0.1, leather)
+    for side in 0..4u32 {
+        let mark: u64 = m.mark()
+        m.block(h - 0.2, 0.2, 0.0 - h + 0.1, h - 0.08, rim, h - 0.1, 0.0, Pen { color: shade(B_WICKER, 0.45), part: BALLOON_BASKET })
+        for r in 0..7u32 {
+            for i in 0..10u32 {
+                let z: f32 = 0.0 - h + 0.1 + i.to_f32() * 0.58
+                let y: f32 = 0.3 + r.to_f32() * 0.255
+                let over: f32 = if (r + i) % 2 == 0 { 0.09 } else { 0.0 }
+                let tone: f32 = 0.75 + 0.4 * noise(v3(i.to_f32() * 1.7, r.to_f32() * 2.3, side.to_f32() * 3.0)) + over * 1.5
+                m.block(h - 0.1, y, z, h + over, y + 0.225, z + 0.56, 0.0, Pen { color: shade(B_WICKER, tone), part: BALLOON_BASKET })
+            }
+        }
+        m.rod(v3(h, rim, 0.0 - h), v3(h, rim, h), 0.2, 8, leather)
+        m.rod(v3(h, 0.25, 0.0 - h), v3(h, 0.25, h), 0.16, 8, leather)
+        for i in 0..2u32 {
+            let z: f32 = -1.5 + i.to_f32() * 3.0
+            m.ball(v3(h + 0.35, 0.85, z), v3(0.32, 0.55, 0.42), 8, 6, false, Pen { color: 0xff6c8c9c, part: BALLOON_BASKET })
+            m.rod(v3(h + 0.3, 1.3, z), v3(h + 0.1, rim, z), 0.04, 4, leather)
+        }
+        for i in 0..7u32 {
+            let f: f32 = (i.to_f32() + 0.5) / 7.0
+            let bulbs: [u32; 4] = [0xffff40c0, 0xff30ff60, 0xff20b0ff, 0xffffc020]
+            m.ball(v3(h + 0.24, rim - 0.12 - 0.9 * f * (1.0 - f), (f * 2.0 - 1.0) * h), v3(0.1, 0.13, 0.1), 6, 4, false, Pen { color: bulbs[((i + side) % 4).to_u64()], mat: GLOW, part: BALLOON_BASKET })
+        }
+        // A corner post up to the burner, and the ropes from there to the skirt.
+        let steel: Pen = Pen { color: B_STEEL, mat: METAL, part: BALLOON_BASKET }
+        let foot: V3 = v3(h - 0.1, rim, h - 0.1)
+        let head: V3 = v3(1.3, BALLOON_BURNER_Y - 0.5, 1.3)
+        m.rod(foot, head, 0.09, 6, Pen { color: B_LEATHER, part: BALLOON_BASKET })
+        m.rod(head, v3(1.3, head.y, -1.3), 0.09, 6, steel)
+        m.rod(head, v3(0.0, head.y, 0.0), 0.07, 6, steel)
+        m.turn_since(mark, 1, side.to_f32() * std.f32.PI * 0.5, v3(0.0, 0.0, 0.0))
+    }
+    // Ropes from the corners up to the collar.
+    for i in 0..16u32 {
+        let t: f32 = (i.to_f32() + 0.5) / 16.0 * std.f32.TAU
+        let foot: V3 = v3(if t.cos() > 0.0 { h - 0.1 } else { 0.1 - h }, rim, if t.sin() > 0.0 { h - 0.1 } else { 0.1 - h })
+        m.rod(foot, v3(-1.85 + 6.35 * t.cos(), 8.15, 6.35 * t.sin()), 0.055, 4, Pen { color: B_STEEL, mat: METAL, part: BALLOON_BASKET })
+    }
+}
+
+fn mdl_burner(mut m: Mesh) {
+    for k in [-1.0f32, 1.0] {
+        let at: V3 = v3(0.0, BALLOON_BURNER_Y, k * 0.55)
+        m.cyl(at.add(v3(0.0, -0.8, 0.0)), at, 0.32, 0.42, 10, true, Pen { color: B_STEEL, mat: METAL, part: BALLOON_BASKET })
+        m.cyl(at.add(v3(0.0, -0.1, 0.0)), at.add(v3(0.0, 0.5, 0.0)), 0.3, 0.42, 9, false, Pen { color: 0xffff7020, mat: GLOW, part: BALLOON_FLAME })
+        m.cyl(at.add(v3(0.0, 0.5, 0.0)), at.add(v3(0.0, 4.2, 0.0)), 0.42, 0.0, 9, false, Pen { color: 0xff1c80ff, mat: GLOW, part: BALLOON_FLAME })
+        m.cyl(at, at.add(v3(0.0, 2.4, 0.0)), 0.26, 0.0, 7, false, Pen { color: 0xff70d8ff, mat: GLOW, part: BALLOON_FLAME })
+    }
+}
+
+pub fn balloon() -> Mesh {
+    let m: Mesh = Mesh.new()
+    mdl_head_skin(mut m)
+    mdl_eyes_and_teeth(mut m)
+    mdl_mop(mut m)
+    mdl_stubble(mut m)
+    for k in [-1.0f32, 1.0] { mdl_ear(mut m, k) }
+    mdl_sunnies(mut m)
+    m.move_since(0, v3(0.0, 0.0 - B_DROP, 0.0))
+    mdl_collar(mut m)
+    mdl_basket(mut m)
+    mdl_burner(mut m)
+    m
+}

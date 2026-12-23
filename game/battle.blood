@@ -3,6 +3,8 @@ namespace game
 
 pub const BANGERS: u32 = 9000
 pub const TRUCKS: u32 = 18
+/// The whole crowd and everyone in the balloon.
+const WALKERS: u64 = sim.MAX_ZOMBIES + RIDERS
 const NEAR_LIMIT: u32 = 2200
 const NEAR: f32 = 48.0
 const PROPS: u64 = 192
@@ -22,8 +24,10 @@ const MESH_HUT: u64 = 7
 const MESH_GULL: u64 = 8
 const MESH_PLANT: u64 = 9
 const MESH_DOOM: u64 = 10
-const GROUPS: u64 = 7
-const GULLS: u64 = 6
+const MESH_BALLOON: u64 = 11
+const GROUPS: u64 = 8
+const GULLS: u64 = 7
+const BALLOON: u64 = 6
 const DOOM: u64 = 5
 
 /// Where one mesh lives in the shared buffers.
@@ -65,6 +69,8 @@ pub struct Show {
     yard: f32
 }
 
+fn Show.pad(s: Show) -> Pad { Pad { stage: s.stage, ahead: s.facing, across: s.facing.cross(math.Vec3.Y) } }
+
 /// Light left by an explosion.
 @repr(C) @derive(Copy)
 pub struct Flare {
@@ -96,8 +102,8 @@ pub struct Battle {
     cast_truck: u32
     cast_zombie: u32
     cast_prop: u32
-    ranges: [Range; 11]
-    groups: [Group; 7]
+    ranges: [Range; 12]
+    groups: [Group; 8]
     prop_count: u32
     /// How many gulls are within earshot, roughly.
     gull_noise: f32
@@ -108,8 +114,11 @@ pub struct Battle {
     flares: [Flare; 8]
     next_flare: u32
     truck_list: [sim.Truck; 24]
-    walkers: [sim.Zombie; 16384]
+    walkers: [sim.Zombie; 16396]
     prop_list: [sim.Zombie; 192]
+    /// Everyone in the balloon.
+    riders: [sim.Zombie; 12]
+    aboard: u32
 }
 
 fn Battle.pack(mut b: Battle, at: u64, mesh: models.Mesh, mut vertices: Vec<models.Vertex>, mut indices: Vec<u32>) {
@@ -178,12 +187,13 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32, post_layout: u32) needs { 
     b.pack(MESH_GULL, models.gull(), mut vertices, mut indices)
     b.pack(MESH_PLANT, plant_mesh(), mut vertices, mut indices)
     b.pack(MESH_DOOM, doom_mesh(), mut vertices, mut indices)
+    b.pack(MESH_BALLOON, models.balloon(), mut vertices, mut indices)
     b.vertices = buffer(vertices.len() * 32, USE_VERTEX)
     Host.write_vertices(b.vertices, 0, vertices)
     b.indices = buffer(indices.len() * 4, USE_INDEX)
     Host.write_u32(b.indices, 0, indices)
     b.trucks = buffer(sim.MAX_TRUCKS * 64, USE_VERTEX)
-    b.crowd = buffer(sim.MAX_ZOMBIES * 32, USE_VERTEX)
+    b.crowd = buffer(WALKERS * 32, USE_VERTEX)
     b.props = buffer(PROPS * 32, USE_VERTEX)
     b.motes = buffer(sim.MAX_PARTICLES * 32, USE_VERTEX)
 
@@ -253,6 +263,9 @@ pub fn Battle.dress(mut b: Battle, ground: [f32], arena: sim.Arena, stage: math.
     }
     b.place(4, MESH_PLANT, plant_prop())
     b.place(DOOM, MESH_DOOM, still(0.0, -900.0, 0.0, doom_heading(), 1.0, 3.0, 0.4))
+    b.place(BALLOON, MESH_BALLOON, still(0.0, -900.0, 0.0, 0.0, 1.0, 5.0, 0.6))
+    b.aboard = 0
+    for i in 0..FLARES { b.flares[i].power = 0.0 }
     for i in 0..130u32 { b.place(GULLS, MESH_GULL, still(0.0, -900.0, 0.0, 0.0, 1.0, 2.0, i.to_f32())) }
 }
 
@@ -325,24 +338,26 @@ pub fn Battle.prepare(mut b: Battle, world: sim.World, view: View, gulls: bool, 
     let tall = view.ups.length()
     let side = view.sides.scale(1.0 / wide)
     let up = view.ups.scale(1.0 / tall)
-    for i in 0..world.zombie_count.to_u64() {
-        let p = world.zombies[i].pos
+    let crowd = world.zombie_count.to_u64()
+    for i in 0..crowd + b.aboard.to_u64() {
+        let who = if i < crowd { world.zombies[i] } else { b.riders[i - crowd] }
+        let p = who.pos
         let rel = math.Vec3.new(p[0] - eye.x, p[1] + 1.0 - eye.y, p[2] - eye.z)
         let depth = rel.dot(forward)
         if depth < -6.0 || rel.dot(side).abs() > depth * wide + 9.0 || rel.dot(up).abs() > depth * tall + 9.0 { continue }
         if depth < NEAR && b.near < NEAR_LIMIT {
-            b.walkers[b.near.to_u64()] = world.zombies[i]
+            b.walkers[b.near.to_u64()] = who
             b.near += 1
         } else {
             b.far += 1
-            b.walkers[sim.MAX_ZOMBIES - b.far.to_u64()] = world.zombies[i]
+            b.walkers[WALKERS - b.far.to_u64()] = who
         }
     }
     Host.write_trucks(b.trucks, 0, b.truck_list)
     if b.near > 0 { Host.write_zombies(b.crowd, 0, b.walkers[0..b.near.to_u64()]) }
     if b.far > 0 {
-        let from = sim.MAX_ZOMBIES - b.far.to_u64()
-        Host.write_zombies(b.crowd, from.to_u32() * 32, b.walkers[from..sim.MAX_ZOMBIES])
+        let from = WALKERS - b.far.to_u64()
+        Host.write_zombies(b.crowd, from.to_u32() * 32, b.walkers[from..WALKERS])
     }
     if gulls { b.fly_gulls(view, time) } else { b.gull_noise = 0.0 }
     Host.write_zombies(b.props, 0, b.prop_list)
@@ -355,7 +370,7 @@ fn draw(range: Range, count: u32, first: u32) needs { Host } {
 }
 
 /// Trucks, zombies and props with the given pipelines, for the scene or the shadow map.
-fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, doom: bool, detailed: bool) needs { Host } {
+fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, act: u32, detailed: bool) needs { Host } {
     Host.vertices(0, b.vertices)
     Host.indices(b.indices)
     Host.pipeline(truck)
@@ -365,22 +380,32 @@ fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, doom: bool, deta
     Host.pipeline(zombie)
     Host.vertices(1, b.crowd)
     draw(b.ranges[if detailed { MESH_ZOMBIE } else { MESH_FAR }], b.near, 0)
-    draw(b.ranges[MESH_FAR], b.far, sim.MAX_ZOMBIES.to_u32() - b.far)
+    draw(b.ranges[MESH_FAR], b.far, WALKERS.to_u32() - b.far)
     Host.pipeline(prop)
     Host.vertices(1, b.props)
     for i in 0..GULLS {
-        if i == DOOM && !doom { continue }
+        if i == DOOM && act < FALL || i == BALLOON && act < RAVE { continue }
         let g = b.groups[i]
         draw(b.ranges[g.mesh.to_u64()], g.count, g.first)
     }
 }
 
-pub fn Battle.cast(b: Battle, doom: bool) needs { Host } { b.solids(b.cast_truck, b.cast_zombie, b.cast_prop, doom, false) }
+pub fn Battle.cast(b: Battle, act: u32) needs { Host } { b.solids(b.cast_truck, b.cast_zombie, b.cast_prop, act, false) }
 
-pub fn Battle.draw_solids(b: Battle, doom: bool) needs { Host } { b.solids(b.draw_truck, b.draw_zombie, b.draw_prop, doom, true) }
+pub fn Battle.draw_solids(b: Battle, act: u32) needs { Host } { b.solids(b.draw_truck, b.draw_zombie, b.draw_prop, act, true) }
 
 /// Puts the second stage where it is on its way down.
 pub fn Battle.move_doom(mut b: Battle, at: math.Vec3) { b.prop_list[b.groups[DOOM].first.to_u64()].pos = [at.x, at.y, at.z] }
+
+/// Puts the balloon and everyone aboard where they are at this beat.
+pub fn Battle.fly_balloon(mut b: Battle, show: Show, beat: f32) {
+    let balloon = balloon_at(beat, show.pad())
+    let slot = b.groups[BALLOON].first.to_u64()
+    b.prop_list[slot].pos = [balloon.at.x, balloon.at.y, balloon.at.z]
+    b.prop_list[slot].heading = balloon.heading
+    for i in 0..RIDERS { b.riders[i] = rider(balloon, i, beat) }
+    b.aboard = RIDERS.to_u32()
+}
 
 pub fn Battle.draw_gulls(b: Battle) needs { Host } {
     let g = b.groups[GULLS]
@@ -417,7 +442,7 @@ pub fn Battle.draw_effects(b: Battle, motes: u32, flash: f32, show: Show, cloud:
         if b.far > 0 {
             Host.pipeline(b.draw_stick)
             Host.vertices(0, b.crowd)
-            Host.draw(6, b.far, sim.MAX_ZOMBIES.to_u32() - b.far)
+            Host.draw(6, b.far, WALKERS.to_u32() - b.far)
         }
     }
     if show.nova > 3.0 && show.nova < 15.0 {
@@ -491,7 +516,10 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
         let fire = unit(1.0 - (beat - std.f32.floor(beat / 16.0) * 16.0) / 2.2) * show.energy
         let foot = show.wash.scale(6.0 * show.power * (0.8 + 0.9 * show.pulse)).add(math.Vec3.new(5.0, 2.0, 0.45).scale(fire))
         l.add(mut out, stage.add(to_crowd.scale(42.0)).add(math.Vec3.new(0.0, 5.0, 0.0)), 170.0, foot, to_crowd.scale(-1.0).add(math.Vec3.new(0.0, 0.7, 0.0)).normalize_or_zero(), 0.1)
-        l.fixed = 9
+        // The balloon's burner, over the heads of everyone in the basket.
+        let burner = lift(balloon_at(beat, show.pad()).at, models.BALLOON_BURNER_Y + 1.0)
+        l.add(mut out, burner, 46.0, math.Vec3.new(5.2, 3.1, 1.6).scale(0.55 + 0.8 * burn(beat)), all, -2.0)
+        l.fixed = 10
     } else {
         for i in 0..6u32 {
             let k = i.to_f32() - 2.5

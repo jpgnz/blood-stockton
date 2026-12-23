@@ -428,6 +428,14 @@ fn gull_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32) -> Posed {
     return q;
 }
 
+// The balloon: `nod` tips the head forward, `sway` leans it to one side (radians) and `burn` 0..1 is the flame.
+fn balloon_pose(part: u32, pos: vec3f, nrm: vec3f, nod: f32, sway: f32, burn: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    if part == ${BALLOON_HEAD}u { q = mdl_turn(q, vec3f(0.0, ${BALLOON_MOUTH_Y}, 0.0), vec3f(sway, 0.0, -nod)); }
+    if part == ${BALLOON_FLAME}u { q = mdl_stretch(q, vec3f(0.0, ${BALLOON_BURNER_Y}, 0.0), vec3f(1.0, 0.25 + 0.95 * burn, 1.0)); }
+    return q;
+}
+
 struct Surface { nrm: vec3f, tint: vec3f, rough: f32 }
 
 fn mdl_hash3(c: vec3f) -> f32 {

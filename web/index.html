@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en-NZ">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="data:,">
 <title>Stockton</title>
 <style>
@@ -15,24 +15,35 @@
   button:disabled { opacity: .5; cursor: progress }
   button:focus-visible { outline: 3px solid #f42; outline-offset: 3px }
   .riding #title { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
-  /* Place names, and the way home under them. */
-  #words { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: clamp(3.6rem, 9vh, 6rem); display: flex; flex-direction: column; align-items: start; pointer-events: none }
-  #caption, #home, #reset { margin: 0; font-size: clamp(1.4rem, 4vw, 3rem); font-weight: 800; line-height: 1.5; letter-spacing: -.02em; text-shadow: 0 2px 24px #000a }
+  /* The DJ's name, the way back to the film and the way home, as far from the left as from the bottom. */
+  #words { --inset: max(clamp(3rem, 4vw, 4rem), env(safe-area-inset-left) + .5rem, env(safe-area-inset-bottom) + 2.5rem); position: fixed; left: var(--inset); bottom: var(--inset); display: flex; flex-direction: column; align-items: start; gap: 1.25rem; pointer-events: none }
+  #caption, #home, #reset { margin: 0 -.06em; font-size: clamp(1.4rem, 4vw, 3rem); font-weight: 800; line-height: 1; text-box: trim-both cap alphabetic; letter-spacing: -.02em; text-shadow: 0 2px 24px #000a }
   #caption { opacity: 0; transition: opacity .6s }
   #caption.shown { opacity: 1 }
-  #home, #reset { display: none; padding: 0; background: none; color: inherit; text-align: left; pointer-events: auto; animation: appear .6s }
-  #reset { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: 1.2rem; font-size: 1.1rem }
+  /* The padding is only there to be clicked, so the margin takes it back. */
+  #home, #reset { display: none; padding: .6rem 0; margin-block: -.6rem; background: none; color: inherit; text-align: left; pointer-events: auto; animation: appear .6s }
+  #reset { font-size: 1.1rem }
+  @supports not (text-box: trim-both cap alphabetic) {
+    #home, #reset { margin-bottom: calc(-.6rem - .2em) }
+  }
   :is(#home, #reset):hover { text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .15em }
   .taken #reset, .knock-off #home { display: block }
   @keyframes appear { from { opacity: 0 } }
+  /* A dash for each scene. They touch, and are taller than they look, so that they are easy to click. */
+  #scenes { position: fixed; left: 50%; bottom: calc(.5rem + env(safe-area-inset-bottom)); translate: -50%; display: flex; width: clamp(10rem, 100vw - 48rem, 18rem); opacity: 0; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
+  .riding #scenes { opacity: 1; visibility: visible; transition: opacity .8s }
+  #scenes button { flex: 1; height: 1.75rem; padding: 0 .2rem .9rem; border-radius: 0; background: none }
+  #scenes button::before { content: ''; display: block; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #fff calc(var(--done, 0) * 100%), #fff5 0); box-shadow: 0 0 4px #0008; opacity: .65; transition: opacity .2s }
+  #scenes button:is(:hover, :focus-visible)::before { opacity: 1 }
   #blackout { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .8s }
   .dark #blackout { opacity: 1 }
-  footer { position: fixed; right: .6rem; bottom: .4rem; font-size: .7rem; opacity: .7; text-shadow: 0 0 4px #000; pointer-events: none }
+  footer { position: fixed; right: calc(.6rem + env(safe-area-inset-right)); bottom: calc(.4rem + env(safe-area-inset-bottom)); font-size: .7rem; opacity: .7; text-shadow: 0 0 4px #000; pointer-events: none }
   #error { display: none; position: fixed; inset: 0; place-content: center; padding: 2rem; background: #000; text-align: center }
   .failed #error { display: grid }
   @media (max-width: 48rem) {
-    #reset { bottom: 3rem }
-    #words { bottom: 5.4rem }
+    #words { left: 1rem; bottom: calc(5.4rem + env(safe-area-inset-bottom)) }
+    #scenes { bottom: calc(2.75rem + env(safe-area-inset-bottom)); width: min(18rem, 60vw) }
+    #scenes button { padding-bottom: 0 }
   }
 </style>
 <canvas id="view"></canvas>
@@ -43,9 +54,17 @@
 </div>
 <div id="words">
   <p id="caption" aria-live="polite"></p>
+  <button id="reset">Reset camera</button>
   <button id="home">Return to day shift...</button>
 </div>
-<button id="reset">Reset camera</button>
+<nav id="scenes" aria-label="Scenes" inert>
+  <button aria-label="Go to the flight"></button>
+  <button aria-label="Go to the battle"></button>
+  <button aria-label="Go to the march"></button>
+  <button aria-label="Go to the fall"></button>
+  <button aria-label="Go to the blast"></button>
+  <button aria-label="Go to the rave"></button>
+</nav>
 <div id="blackout"></div>
 <div id="error" role="alert"></div>
 <footer id="credit">Terrain and imagery: LINZ and West Coast Regional Council, CC BY 4.0</footer>

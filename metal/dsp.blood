@@ -46,16 +46,6 @@ pub fn tiny(x: f32) -> f32 {
     if x.abs() < 0.000000000000001 { 0.0 } else { x }
 }
 
-/// One-pole low-pass coefficient for a cutoff in Hz.
-pub fn pole(hz: f32) -> f32 {
-    1.0 - std.f32.exp(-TAU * hz / SR)
-}
-
-/// Per-sample decay factor that falls by 60 dB in `seconds`.
-pub fn decay60(seconds: f32) -> f32 {
-    std.f32.exp(-6.9078 / (seconds * SR))
-}
-
 /// Envelope value `exp(-t / tau)`.
 pub fn fall(t: f32, tau: f32) -> f32 {
     std.f32.exp(-t / tau)

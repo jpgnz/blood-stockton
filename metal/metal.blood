@@ -43,8 +43,9 @@ pub fn met_hit(mut g: State, kind: u32, intensity: f32, pan: f32) {
     g.hit(kind, intensity, p)
 }
 
+/// `song` is the recording: 16-bit stereo frames at 48 kHz. Empty is silent, but the beats still count.
 @export("met_render")
-pub fn met_render(mut g: State, mut left: [f32], mut right: [f32]) { g.render(mut left, mut right) }
+pub fn met_render(mut g: State, song: [i16], mut left: [f32], mut right: [f32]) { g.render(song, mut left, mut right) }
 
 @export("met_beat")
 pub fn met_beat(g: State) -> f32 { g.beat() }
@@ -52,12 +53,15 @@ pub fn met_beat(g: State) -> f32 { g.beat() }
 @export("met_level")
 pub fn met_level(g: State) -> f32 { g.level() }
 
-/// For tools: jump to a bar counted from the drop.
+/// Jumps to a bar counted from the drop, from anywhere.
 @export("met_seek")
 pub fn met_seek(mut g: State, bar: u32) { g.seek(bar) }
 
-/// For tools: a bit mask of buses to hear (guitar 1, bass 2, drums 4, lead 8,
-/// vocal 16, ambience 32, effects 64, beds 128, detonation 256).
+/// Jumps to a time in the ride, before the drop, from anywhere.
+@export("met_cue")
+pub fn met_cue(mut g: State, seconds: f32) { g.cue(seconds) }
+
+/// For tools: a bit mask of buses to hear (song 1, ambience 2, effects 4, beds 8).
 @export("met_solo")
 pub fn met_solo(mut g: State, mask: u32) { g.mask = mask }
 

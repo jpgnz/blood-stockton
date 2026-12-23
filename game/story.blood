@@ -3,6 +3,8 @@ namespace game
 
 /// Seconds of silence between crossing the ridge and all hell breaking loose.
 pub const SILENCE: f32 = 0.5
+/// Seconds from the button to the ridge, which is what `ROUTE` comes to.
+const FLIGHT: f32 = 101.8
 const POINTS: u64 = 19
 
 pub const WAITING: u32 = 0
@@ -206,6 +208,14 @@ fn Story.aim_bolt(mut s: Story) {
     s.strike = [s.eye.x + std.f32.cos(a) * far, s.eye.z + std.f32.sin(a) * far, s.random() * 90.0]
 }
 
+/// Lightning on a big hit of the song, whenever the storm would have been next.
+pub fn Story.thunder(mut s: Story) {
+    s.flash = 1.1
+    s.aim_bolt()
+    s.shake = std.num.min(s.shake + 0.6, 1.6)
+    s.next_flash = 2.5 + s.random() * 4.0
+}
+
 fn Story.storm(mut s: Story, dt: f32) {
     s.flash *= std.f32.exp(-dt * 7.0)
     s.next_flash -= dt
@@ -216,15 +226,3 @@ fn Story.storm(mut s: Story, dt: f32) {
         s.next_flash = if s.random() < 0.35 && s.raving == 0 { 0.45 + s.random() * 0.3 } else { 2.5 + s.random() * 6.0 }
     }
 }
-
-/// The place name to show, as an index into `CAPTIONS`; 0 shows nothing.
-pub fn Story.place(s: Story) -> u32 {
-    if s.phase != RIDING { return 0 }
-    if s.since > 1.0 && s.since < 5.5 { return 1 }
-    if s.along > WESTPORT - 0.35 && s.along < WESTPORT + 0.5 { return 2 }
-    if s.along > CLIMB - 2.5 && s.along < CLIMB - 1.7 { return 3 }
-    if s.along > CLIMB + 0.4 && s.along < CLIMB + 2.4 { return 4 }
-    0
-}
-
-pub const CAPTIONS: [str; 6] = ["", "Buller Gorge", "Westport", "Birchfield", "Papahaua Range", "DJ GecKo"]

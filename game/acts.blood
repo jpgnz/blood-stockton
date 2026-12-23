@@ -7,18 +7,25 @@ pub const FALL: u32 = 2
 pub const BLAST: u32 = 3
 pub const RAVE: u32 = 4
 
-/// The beat each act starts on.
-pub const STARTS: [f32; 5] = [0.0, 192.0, 288.0, 320.0, 336.0]
+/// The beat each act starts on. Each is one of the song's big moments: see metal/song.blood.
+pub const STARTS: [f32; 5] = [0.0, 192.0, 368.0, 392.0, 416.0]
+/// Close enough to the song's tempo between the sound engine's messages.
 pub const BEATS_PER_SECOND: f32 = 3.2
+/// The rave plays the song again from the top: once through is this many beats, starting this many before the drop.
+const SONG: f32 = 832.0
+const INTRO: f32 = 304.0
+/// The last chord, when the way home appears.
+pub const LAST_HIT: f32 = 516.0
+/// Beats between the big hits of the half-time parts.
+pub const HIT: f32 = 3.0
+/// Hits in the battle and the march hard enough to bring lightning down.
+const STRIKES: [f32; 4] = [128.0, 192.0, 320.0, 335.0]
 
 /// Centre of the second arena, and the thing that lands beside it.
 const YARD_X: f32 = 733.0
 const YARD_Z: f32 = 458.0
 const DOOM_X: f32 = 813.0
 const DOOM_Z: f32 = 509.0
-
-/// Seconds of raving before the way home appears.
-const SHIFT: f32 = 40.0
 
 pub fn act_at(beat: f32) -> u32 {
     let act: u32 = 0
@@ -38,30 +45,59 @@ pub fn fall_at(beat: f32, landing: math.Vec3) -> math.Vec3 {
     landing.add(FROM_SPACE.normalize_or_zero().scale(15000.0 * std.f32.pow(left, 1.12)))
 }
 
-/// How far the stage has unfolded. It cracks open while the band winds up, then a piece slams out on every kick.
+/// How far the stage has unfolded. It cracks open before the rave, then a piece slams out on every big hit.
 pub fn unfolded(beat: f32) -> f32 {
-    let open = 0.14 * ease(STARTS[4] - 4.0, STARTS[4] - 1.0, beat)
+    let open = 0.14 * ease(STARTS[4] - 2.0 * HIT, STARTS[4] - 1.0, beat)
     for i in 0..5u32 {
-        let slam = STARTS[4] + i.to_f32()
+        let slam = STARTS[4] + i.to_f32() * HIT
         open += 0.172 * ease(slam, slam + 0.55, beat)
     }
     open
 }
 
-/// How hard the rave is going, following the 64 bars of its music: drop, acid, breakdown, drop, slam, build.
+/// The slam of the unfolding stage that has just happened, from 1, or 0 when there is none.
+pub fn slams(beat: f32) -> f32 {
+    let n = std.f32.floor((beat - STARTS[4]) / HIT) + 1.0
+    if n > 5.0 { 0.0 } else { std.num.max(n, 0.0) }
+}
+
+/// Whether one of `STRIKES` lies between two beats.
+fn strikes(before: f32, now: f32) -> bool {
+    for at in STRIKES { if before < at && now >= at { return true } }
+    false
+}
+
+/// Beat of the song's recording, where 0 is the drop however often it has been round.
+pub fn song_beat(beat: f32) -> f32 {
+    let into = beat + INTRO
+    into - std.f32.floor(into / SONG) * SONG - INTRO
+}
+
+/// How hard the rave is going through the song, as beats of the recording and levels with straight lines between.
+/// Every drop comes after one held breath of darkness.
+const ENERGY: [[f32; 2]; 34] = [
+    // The song again from the top: one searchlight, and more with every hit.
+    [-304.0, 0.12], [-288.0, 0.20], [-256.0, 0.28], [-224.0, 0.40], [-199.0, 0.62], [-193.0, 0.68], [-192.9, 0.0], [-192.0, 0.0],
+    [-191.9, 1.0], [-64.1, 0.8], [-64.0, 1.0], [-15.1, 1.0],
+    // The guitars alone.
+    [-15.0, 0.6], [-13.0, 0.2], [-8.0, 0.3], [-1.0, 0.65], [-0.9, 0.0], [-0.1, 0.0],
+    [0.0, 1.0], [320.0, 0.8], [367.9, 0.8],
+    // One guitar, before everything.
+    [370.0, 0.3], [390.0, 0.2], [391.0, 0.0], [391.9, 0.0],
+    // The finale has a rest of its own, then the last chord.
+    [392.0, 1.0], [464.0, 1.0], [467.0, 0.2], [477.0, 0.35], [478.0, 0.0], [479.9, 0.0],
+    [480.0, 1.0], [517.0, 1.0], [528.0, 0.12],
+]
+
 fn energy(beat: f32) -> f32 {
-    let into = beat - STARTS[4]
-    if into < 0.0 { return 0.0 }
-    let bar = (into - std.f32.floor(into / 256.0) * 256.0) * 0.25
-    if bar < 16.0 { return 1.0 }
-    if bar < 24.0 { return 0.7 }
-    if bar < 28.0 { return mix(0.7, 0.2, ease(24.0, 24.5, bar)) }
-    // One held breath of darkness before it all comes back.
-    if bar < 31.75 { return mix(0.2, 0.65, unit((bar - 28.0) / 3.75)) }
-    if bar < 32.0 { return 0.0 }
-    if bar < 48.0 { return 1.0 }
-    if bar < 56.0 { return 0.8 }
-    mix(0.35, 0.9, unit((bar - 56.0) / 8.0))
+    if beat < STARTS[4] { return 0.0 }
+    let at = song_beat(beat)
+    for i in 1..ENERGY.len() {
+        let a = ENERGY[i - 1]
+        let b = ENERGY[i]
+        if at < b[0] { return mix(a[1], b[1], unit((at - a[0]) / (b[0] - a[0]))) }
+    }
+    ENERGY[ENERGY.len() - 1][1]
 }
 
 /// The colours that can cover the whole picture, so no yellows or greens. They change every four bars.
@@ -145,6 +181,37 @@ fn Game.enter(mut g: Game, ground: [f32], act: u32) needs { Host } {
     g.camera.release()
 }
 
+/// Straight from the drop to the first beat of `act`, which the next `step` enters. Playing everything in between
+/// would take seconds.
+fn Game.open_on(mut g: Game, ground: [f32], act: u32) needs { Host } {
+    g.beat = STARTS[act.to_u64()]
+    // Just before, so that a strike on the first beat still falls.
+    g.struck = g.beat - 0.01
+    if act == FIGHT { return }
+    g.story.flash = 0.0
+    g.story.shake = 0.0
+    g.story.rattle = 0.0
+    if act == MARCH { return }
+    g.enter(ground, MARCH)
+    // The rave puts everyone somewhere new.
+    if act < RAVE { sim.march_on(mut g.world, ground, since_act(STARTS[2], MARCH)) }
+    if act == BLAST {
+        g.enter(ground, FALL)
+        sim.gaze_on(mut g.world, ground, since_act(STARTS[3], FALL))
+    }
+    g.act = act - 1
+}
+
+/// How much of this scene is over, 0..1. The rave never ends, but its show does.
+fn Game.progress(g: Game) -> f32 {
+    if g.story.phase == WAITING { return 0.0 }
+    if g.story.phase == RIDING { return unit(g.story.since / FLIGHT) }
+    if g.story.phase == SILENT { return 1.0 }
+    let from = STARTS[g.act.to_u64()]
+    let to = if g.act == RAVE { LAST_HIT } else { STARTS[g.act.to_u64() + 1] }
+    unit((g.beat - from) / (to - from))
+}
+
 pub const LASERS: u32 = 12
 
 /// The second stage, with a sign across the gable.
@@ -178,8 +245,8 @@ fn points(name: str, list: [[f32; 3]]) -> str {
     "const $name = array<vec3f, ${list.len()}>($all);\n"
 }
 
-/// The emitters of the second stage as WGSL.
-fn doom_wgsl() -> str { "${points("LASERS", models.DOOM_LASERS)}${points("FLAMES", models.DOOM_FLAMES)}${points("BEAMS", models.DOOM_BEAMS)}" }
+/// The emitters of the second stage and the beats it opens on, as WGSL.
+fn doom_wgsl() -> str { "const RAVE_AT = f32(${STARTS[4]});\nconst HIT = f32($HIT);\n${points("LASERS", models.DOOM_LASERS)}${points("FLAMES", models.DOOM_FLAMES)}${points("BEAMS", models.DOOM_BEAMS)}" }
 
 /// The same colours as `party` in the shaders.
 fn party(k: f32) -> math.Vec3 {

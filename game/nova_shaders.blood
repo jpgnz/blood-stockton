@@ -175,7 +175,7 @@ fn facing_us(rel: vec3f, uv: vec2f, half_size: f32) -> vec4f {
 // Flame cannons: all of them at the top of every phrase, then one after another in the wild parts.
 fn fires(cannon: u32, beat: f32) -> f32 {
   let into = beat - floor(beat / 16.0) * 16.0;
-  if (beat < 340.0) { return 0.0; }
+  if (beat < RAVE_AT + 4.0 * HIT) { return 0.0; }
   if (into < 1.5) { return step(0.3, f.arena.w); }
   let turn = floor(into) % 6.0;
   return step(0.9, f.arena.w) * step(8.0, into) * step(abs(f32(cannon % 6u) - turn), 0.5) * step(fract(into), 0.6);
@@ -205,7 +205,7 @@ const HINGES = array<vec3f, 12>(vec3f(13.0, 3.0, 0.0), vec3f(8.0, 3.0, -14.5), v
   let h = vec3f(hash2(vec2f(f32(id), 3.7)), hash2(vec2f(f32(id), 1.9)), hash2(vec2f(f32(id), 7.3)));
   // Everything here left on one of the slams, or hisses out just before them.
   let beat = f.weather.z;
-  let slam = select(floor(332.0 + h.z * 4.0), 336.0 + floor(h.z * 5.0), h.x > 0.35 || spark);
+  let slam = select(floor(RAVE_AT - 2.0 * HIT + h.z * 6.0), RAVE_AT + floor(h.z * 5.0) * HIT, h.x > 0.35 || spark);
   let age = (beat - slam) / 3.2 / select(1.6 + h.y * 2.2, 0.5 + h.y * 0.7, spark);
   if (age <= 0.0 || age >= 1.0) { return Puff(nothing(), uv, vec4f(0.0), 0.0, 1.0); }
   let foot = HINGES[hinge];

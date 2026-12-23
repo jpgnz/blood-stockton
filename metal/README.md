@@ -1,23 +1,23 @@
 # metal
 
-All the sound of the ride: original death metal and hardcore rave at 192 BPM (B standard), the local
-ambience, the distance and ridge treatment, the drop and the effects. Everything is synthesised here;
-`pkg/audio` is not used because its voices own heap storage, and this package keeps its whole state in
-one JS-allocated block (about 10 MB) so `met_render` never allocates.
+All the sound of the ride: the song, with the distance and ridge treatment that makes it far away until the drop, and
+the local ambience, the crowd and the effects. The song is a recording; everything else is synthesised here.
+`pkg/audio` is not used because its voices own heap storage, and this package keeps its whole state in one
+JS-allocated block (about 9 MB) so `met_render` never allocates.
 
 ```sh
 tools/build.sh metal                    # -> web/metal.wasm
 blood test metal
-node .scratch/metal/render.mjs all      # WAVs in .scratch/metal/out/ (renders .scratch/metal/new.wasm, or $WASM)
 ```
 
 ## Page protocol (`web/metal.js`)
 
 ```js
-const node = await startMetal(audioContext)   // AudioContext({ sampleRate: 48000 }), in a click
+const song = await loadSong('data/nuclear-riff.flac')   // any time; about 50 MB once decoded
+const node = await startMetal(audioContext, { song })  // AudioContext({ sampleRate: 48000 }), in a click
 ```
 
-`startMetal(audio, { seed, destination })` loads the worklet and `metal.wasm` (both next to
+`startMetal(audio, { song, seed, destination })` loads the worklet and `metal.wasm` (both next to
 `metal.js`), connects the node and resolves when the sample bank is built (about 1.5 s).
 
 To the node's port:
@@ -25,17 +25,20 @@ To the node's port:
 | Message | Meaning |
 |---|---|
 | `{type:'params', distance, occlusion, dark, engines, horde, master, river, surf, gulls, wind}` | all 0..1; missing fields keep their value; smoothed inside |
-| `{type:'drop'}` | 0.5 s of silence, then beat 0 with an impact |
+| `{type:'drop'}` | 0.5 s of silence, then the song from beat 0 with an impact |
 | `{type:'hit', kind, intensity, pan}` | 0 crash, 1 explosion, 2 air horn, 3 zombie splat |
-| `{type:'seek', bar}` | for testing: jump to a bar counted from the drop |
+| `{type:'seek', bar}` | jump to a bar counted from the drop, from anywhere; bar 0 is the drop without its silence |
+| `{type:'cue', seconds}` | jump to a time in the ride, before the drop, even from after it |
 
-From the port: `{type:'ready'}` once, then `{type:'beat', beat, level, time}` 62.5 times a second, and
+`drop`, `seek` and `cue` can carry a number, `jump`. Every beat sent from then on has it too, so the page can tell which
+beats are from before.
+
+From the port: `{type:'ready'}` once, then `{type:'beat', beat, level, time, jump}` 62.5 times a second, and
 `{type:'error', message}` if it cannot start.
 
-- `beat` counts from the drop, four to a bar, and never wraps. It is negative during the silence.
-  Before the drop it is the position in the far-off loop (0..192).
-- `level` follows the kick drum (the gabber kick too). At the blast it goes to 1 and falls away over
-  about 2 s.
+- `beat` counts from the drop, four to a bar, and never wraps. It is negative before it.
+- `level` jumps to 1 on every big hit and falls away, and does nothing while the drums rest. It comes from the beat
+  map, because the recording is too dense to pick the kick drum out of. At the blast it falls away over about 2 s.
 
 Starting values: distance 1, wind 0.3, master 1, everything else 0. `river`, `surf`, `gulls` and `wind`
 are independent layers the game sets from the camera position; gulls are only heard above 0. They are
@@ -47,37 +50,23 @@ not affected by the drop. `dark` is accepted but no longer does anything. After 
 `met_size() -> u32`, `met_init(state, seed)`, `met_prepare(state) -> f32` (call until 1; each call is
 about 1 ms at most), `met_params(state, distance, occlusion, dark, engines, horde, master, river, surf,
 gulls, wind)`, `met_drop(state)`, `met_hit(state, kind, intensity, pan)`,
-`met_render(state, leftPtr, leftLen, rightPtr, rightLen)`, `met_beat(state) -> f32`,
-`met_level(state) -> f32`. For tools: `met_seek(state, bar)`, `met_solo(state, mask)`.
+`met_render(state, songPtr, songLen, leftPtr, leftLen, rightPtr, rightLen)`, `met_beat(state) -> f32`,
+`met_level(state) -> f32`, `met_seek(state, bar)`, `met_cue(state, seconds)`. For tools: `met_solo(state, mask)`.
 
-## Song map
+## The song
 
-Bars are counted from the drop. A bar is 1.25 s.
+`web/data/nuclear-riff.flac` is a lossless copy of the master, which is not in the repository:
 
-| Bars | Beats | Time | Act |
-|---|---|---|---|
-| 0-15 | 0 | 0:00 | battle: the slam |
-| 16-23 | 64 | 0:20 | chug verse |
-| 24-31 | 96 | 0:30 | tremolo over blast beats |
-| 32-35 | 128 | 0:40 | harmonised tremolo |
-| 36-43 | 144 | 0:45 | solo, trills, dive bomb |
-| 44-47 | 176 | 0:55 | build |
-| 48-71 | 192 | 1:00 | march: stomp, marching toms, war horns; up a semitone every 8 bars |
-| 72-79 | 288 | 1:30 | fall: the band drops out; siren, falling roar, riser; beat 319 nearly silent |
-| 80-83 | 320 | 1:40 | blast: detonation, ringing ears, debris; bar 83 winds up again |
-| 84- | 336 | 1:45 | rave, a 64-bar loop |
+```sh
+flac --best -e -p --no-padding -o web/data/nuclear-riff.flac "Nuclear Riff.wav"   # 48 kHz, 16-bit
+```
 
-The rave loop, in bars from 84: 0-15 drop (guitars, gabber kick, stabs, acid from 8), 16-23 acid and
-chugs, 24-31 breakdown and build, 32-47 re-drop with a lead line (blast beats from 40), 48-55 metal
-slam, 56-63 build back to the top.
+`MARK` in `song.blood` ties seconds of the recording to beats of the ride. Everything else follows from it: change it, and
+`FRAMES`, if the song is ever edited or remastered. DESIGN.md lists which moment starts which act; those beats are in
+`STARTS` in `game/acts.blood` too.
 
-Before the drop, bars 0-47 loop, filtered by distance.
+Beats were tracked from the onsets, then checked: between marks they stay within 0.03 s of evenly spaced. The first 33
+seconds and the parts without drums are looser, and stretched a little so that what follows starts on a bar.
 
-## The guitar
-
-Four tracks (two pairs, hard and half left and right), each its own player: three waveguide strings
-with two polarisations, a sharp attack that settles, random pick position and strength, palm-mute
-damping and thud, slides, pick scrapes and finger squeaks. Each goes through a boost pedal, three
-preamp stages and a power stage at 4x oversampling with sag, and a cabinet made of parametric filters.
-The tone was tuned by measurement against published recordings; nothing from them is
-sampled or derived into impulse responses, and every riff is original.
+The song begins 6.7 s into the flight (`LEAD`), so that its first break ends as we cross the ridge. If the picture gets
+there early or late, the half second of silence hides the jump.

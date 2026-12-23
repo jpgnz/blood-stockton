@@ -32,10 +32,12 @@ const ROAD: u32 = 27
 const SHOULDER: u32 = 28
 const NAMED: u32 = 29
 const LOOKBACK: u32 = 30
+const ALONGSIDE: u32 = 31
+const BASKET: u32 = 32
 const KEEP: u32 = 99
 
 const CUTS: [u32; 12] = [SKIM, CHASE, CROWD, CHARGE, ORBIT, NOSE, STAGE, CHASE, CHARGE, SKIM, NOSE, CROWD]
-const RAVE_CUTS: [u32; 12] = [CROWD, BANK, GALLERY, SHOULDER, FLYBY, NAMED, ROAD, BOOTH, SWEEP, VISTA, CROWD, LOOKBACK]
+const RAVE_CUTS: [u32; 14] = [CROWD, BANK, BASKET, GALLERY, SHOULDER, FLYBY, NAMED, ROAD, ALONGSIDE, BOOTH, SWEEP, VISTA, CROWD, LOOKBACK]
 /// Seconds without input before the shots take over again.
 const PATIENCE: f32 = 9.0
 const DIVE_TIME: f32 = 6.5
@@ -142,27 +144,51 @@ fn Camera.plan(c: Camera, bar: u32) -> u32 {
     }
     if c.act == RAVE {
         // The music can fall behind the picture, if the sound is held up.
-        if bar < 84 { return KEEP }
-        let into = bar - 84
-        // See the stage open, and see it come back to life after every breakdown.
-        if into % 64 == 0 || into % 64 == 32 { return REVEAL }
-        if into == 8 { return VISTA }
-        // Quicker cuts in the second half of every 16 bars, long looks in the breakdown.
-        let every: u32 = if into % 16 >= 8 && into % 64 / 8 != 3 { 2 } else { 4 }
-        if into < 8 || into % every != 0 { return KEEP }
-        return RAVE_CUTS[((c.cut + 1) % 12).to_u64()]
+        if bar < 104 { return KEEP }
+        let at = (song_beat(bar.to_f32() * 4.0) * 0.25).to_i32()
+        if at >= 98 {
+            // The finale is in threes, so its big hits meet a bar line every third bar.
+            return match at {
+                98 => REVEAL
+                104 => REVEAL
+                110 => VISTA
+                // It is right in front of the stage by now.
+                113 => ALONGSIDE
+                116 => BASKET
+                120 => REVEAL
+                125 => LOOKBACK
+                129 => NAMED
+                _ => KEEP
+            }
+        }
+        // See the stage come back to life after every break.
+        if at == -48 || at == 0 { return REVEAL }
+        // Long looks while the band rests; quicker cuts in the second half of every 16 bars.
+        let into = at + 80
+        let every: u32 = if at >= -48 && into % 16 >= 8 { 2 } else { 4 }
+        if at < -40 && at > -48 || at > 0 && at < 8 || bar % every != 0 { return KEEP }
+        return RAVE_CUTS[((c.cut + 1) % 14).to_u64()]
     }
     match bar {
         48 => ROADSIDE
-        53 => OVERHEAD
-        60 => CHASE
-        65 => PLANT
-        69 => ARRIVAL
-        72 => GAZE
-        75 => WATCH
-        78 => UNDER
-        80 => WITNESS
-        83 => HATCH
+        52 => OVERHEAD
+        58 => CHASE
+        62 => PLANT
+        66 => NOSE
+        70 => FLYBY
+        74 => CHARGE
+        77 => ROADSIDE
+        // Half time: they arrive, and the big hits meet a bar line every third bar.
+        80 => ARRIVAL
+        83 => LOOKBACK
+        86 => CHASE
+        89 => SHOULDER
+        92 => GAZE
+        // One guitar left.
+        95 => WATCH
+        97 => UNDER
+        98 => WITNESS
+        101 => HATCH
         _ => KEEP
     }
 }
@@ -233,6 +259,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     let side = to_stage.cross(math.Vec3.Y)
     // The load-out pad: metres in front of the second stage, metres towards the gallery (which hangs at 35), and up.
     let pad = Pad { stage, ahead: to_stage.neg(), across: side.neg() }
+    let balloon = balloon_at(beat, pad)
     let t = world.trucks[c.truck.to_u64()]
     if cut {
         c.rig = truck_at(t)
@@ -374,6 +401,16 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         let u = time / 5.0
         eye = pad.at(390.0 - 190.0 * u, 62.0 - 40.0 * u, 82.0 - 44.0 * u)
         look = pad.at(40.0, 10.0, 18.0)
+    } else if c.shot == ALONGSIDE {
+        // Face to face with the balloon, the stage behind it.
+        eye = balloon.at.add(pad.ahead.scale(50.0 - time * 1.5)).add(pad.across.scale(17.0 - time * 3.0))
+        eye.y += 19.0
+        look = lift(balloon.at, 20.0)
+    } else if c.shot == BASKET {
+        // Level with everyone in the basket, him over them and the stage behind.
+        eye = balloon.at.add(pad.ahead.scale(27.0)).add(pad.across.scale(-9.0 + time * 2.5))
+        eye.y += 3.0
+        look = lift(balloon.at, 13.0)
     } else if c.shot == LAP {
         // Alongside a truck on its lap of honour, the crowd and the stage beyond it.
         let out = math.Vec3.new(rig.x - stage.x, 0.0, rig.z - stage.z).normalize_or_zero()
@@ -394,9 +431,11 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         story.eye = eye
     } else {
         eye = dodge(eye, world)
+        let flying = c.shot == ALONGSIDE || c.shot == BASKET
+        if raving && !flying { eye = clear_of_balloon(eye, balloon) }
         if cut {
             story.eye = eye
-            c.speed = if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else { math.Vec3.ZERO }
+            c.speed = if flying { balloon_speed(beat, pad) } else if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else { math.Vec3.ZERO }
         }
         spring(mut story.eye, mut c.speed, eye, 0.32, dt)
     }

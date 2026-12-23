@@ -49,7 +49,7 @@ Heights are little-endian `u16`, `metres = v * 0.02 - 50`, row-major, north row 
 `@repr(C)` vertex, 32 bytes: `pos: [f32; 3]`, `nrm: [f32; 3]`, `color: u32` (RGBA8, sRGB, R in the low
 byte), `part: u32` (low 8 bits: moving part, next 8 bits: material). Indices are `u32`, counter-clockwise
 front faces. Models face `+x`, stand on `y = 0`, and are in metres.
-Materials: 0 matte, 1 metal, 2 glowing, 3 skin, 4 rubber, 5 glass, 6 LED screen, 8 coal.
+Materials: 0 matte, 1 metal, 2 glowing, 3 skin, 4 rubber, 5 glass, 6 LED screen, 8 coal, 9 the balloon's head.
 
 ## Simulation instances
 
@@ -69,16 +69,24 @@ arrays).
 
 ## The acts
 
-The sound engine's beat clock runs everything. `beat` counts from the drop at 192 BPM (3.2 a second, 4 to a
-bar) and never wraps. Every part works out where it is from `beat` alone.
+The song is "Nuclear Riff" (`web/data/nuclear-riff.flac`), and its beat clock runs everything. `beat` counts from the
+drop, about 3.2 a second and 4 to a bar, and never wraps. The band's tempo drifts, so `MARK` in `metal/song.blood` says
+where the beats of the recording really are. Every part works out where it is from `beat` alone.
 
-| Bars | Beats | Act | What happens |
-|---|---|---|---|
-| 0-47 | 0-191 | battle | the fight in the north pit |
-| 48-71 | 192-287 | march | zombies and trucks stream up the haul road to the coal plant (CHPP) |
-| 72-79 | 288-319 | fall | everyone stops and stares: something is coming down from space |
-| 80-83 | 320-335 | blast | it lands on beat 320 like a nuclear bomb: white-out, shockwave, mushroom cloud |
-| 84- | 336- | rave | the thing was a stage, far bigger than the first. The biggest rave there has ever been, looping |
+| Bars | Beats | Song | Act | What happens |
+|---|---|---|---|---|
+| | | 0:00 | flight | the song plays from the top, far away; its first break ends as we reach the ridge |
+| 0-47 | 0-191 | 1:35.6 | battle | the fight in the north pit |
+| 48-79 | 192-319 | 2:34.8 | march | zombies and trucks stream up the haul road to the coal plant (CHPP) |
+| 80-91 | 320-367 | 3:14.0 | | half time: they arrive |
+| 92-97 | 368-391 | 3:29.3 | fall | the band rings out and one guitar is left: something is coming down from space |
+| 98-103 | 392-415 | 3:37.4 | blast | it lands on the song's hardest hit: white-out, shockwave, mushroom cloud |
+| 104- | 416- | 3:44.9 | rave | the thing was a stage, far bigger than the first. The biggest rave there has ever been |
+| 116-119 | 464-479 | 3:59.7 | | the last rest |
+| 120-131 | 480-527 | 4:04.8 | | everything at once, to the last chord at beat 516 (4:15.7) |
+| 132- | 528- | 0:00 | | the rave plays the song again from the top, for as long as anyone stays |
+
+From half time on the big hits come every third beat (`HIT`), so they meet a bar line every third bar. Cut there.
 
 Places, in world metres (`x`, `z`; ground heights come from the mine layer):
 
@@ -105,7 +113,7 @@ opens on a hard cut, because the simulation moves zombies at both moments.
 
 The ground behind it falls about 13 m at one corner, so it stands on a rubble platform. `heap` in the
 terrain shader draws it and `heap_height` in `game/acts.blood` is the same shape for the camera: change both together.
-It cracks open during bar 83 and one piece slams open on each beat from 336 to 340.
+It cracks open during bars 102 and 103, and one piece slams open on each big hit: beats 416, 419, 422, 425 and 428.
 Nothing may assume it lines up with the axes: use `show.facing`, `doom_heading` or, for cameras, `Pad.at(ahead, across,
 up)`, which counts metres in front of the stage and towards the gallery.
 
@@ -115,16 +123,9 @@ cones (`sim.truck_obstacles`, for trucks only).
 `heap_cones` raises the heights that the simulation and camera use, so zombies can climb the cones. The drawn ground
 stays as it was, because the cones are part of the plant's mesh.
 
-The rave's lights follow the song's 64-bar loop through `energy(beat)`, 0..1. Bars counted from 84:
-
-| Bars | Song | Lights |
-|---|---|---|
-| 0-15 | drop | everything |
-| 16-23 | acid | a little less |
-| 24-31 | breakdown | nearly dark, one searchlight and a few lasers, slowly building; black for the last beat |
-| 32-47 | re-drop | everything at once |
-| 48-55 | metal slam | a little less |
-| 56-63 | build | from dim to full |
+The rave's lights follow the song through `ENERGY` in `game/acts.blood`, 0..1 by the beat of the recording. The finale is
+full on. Whenever the band rests it is nearly dark, with one searchlight and a few lasers, and black for the last beat
+before everything comes back. Once the song starts again from the top, its first half minute is one long build.
 
 The DJ is DJ GecKo, spelt exactly like that. The name is on the desk, on a sign over the gable and, for the first four
 bars of every sixteen, on the wing screens. `NAME` in `game/battle_shaders.blood` holds its letters. `plant_show` paints
@@ -134,10 +135,38 @@ Colours that can cover the whole picture come from `WASHES`, which has no yellow
 colour, so it is only for lasers, lamps and glowsticks. Large lights follow `pulse`, which lands on every second kick:
 nothing may flash over a large part of the picture more than three times a second.
 
+### The balloon
+
+A hot air balloon that is a man's head flies laps of the load-out pad during the rave, with twelve ravers in
+the basket. `models/balloon.blood` sculpts it to match photographs. `mdl_flesh` is the skull, jaw, nose, lids and lips
+as distances to solid shapes melted together; `mdl_head_skin` draws a net tight over it, `mdl_complexion` colours it, and
+the hair, beard and brows are thousands of separate tufts. The photographs are not published, and neither is his name.
+
+`balloon_at` in `game/balloon.blood` works out where it is from the beat alone. A lap takes 32 bars, starting
+behind the crowd and coming in on the right of the stage. It stays clear of the stage, the gallery and the light poles,
+and `clear_of_balloon` keeps the other cameras out of his head.
+
+A follow spot lights him from beside the camera so that his face always reads, and the burner warms him from inside with
+a blast every two bars. `burn` is in both `game/balloon.blood` and the shaders: change both together. The ravers aboard
+are drawn with the crowd, so its buffer has room for `RIDERS` more.
+
 ### Going home
 
-After 40 seconds of raving "Return to day shift..." appears at the bottom left. It fades to black, closes the
+On the song's last chord, half a minute into the rave, "Return to day shift..." appears at the bottom left. It fades to black, closes the
 audio and calls `gm_reset`, which puts everything back to the start.
+
+### The scene selector
+
+Six dashes at the bottom, the flight and then the acts. `Host.progress` says which one is filling and how full it is: by
+time over `FLIGHT` before the drop, by beat after it, and up to the last chord in the rave.
+
+Clicking one calls `gm_go`, which resets everything and flies the whole flight in a few milliseconds, because nothing else
+moves until the ridge. Playing out the acts would take seconds, so `Game.open_on` goes straight to the act's first beat
+instead. Only the fall and the blast depend on what came before: `sim.march_on` and `sim.gaze_on` put everyone about where
+they would have been. If an act starts to depend on an earlier one, `open_on` has to know.
+
+The music follows with a `seek` or a `cue`. Each jump has a number that comes back with the beats, so late ones from
+before it are ignored.
 
 ## Camera
 
@@ -168,9 +197,12 @@ are low on purpose, so that the far-off music can be heard under them from the s
 | 0 | the gorge |
 | 102 | the drop |
 | 162 | march |
-| 192 | fall |
-| 202 | blast |
-| 207 | rave |
-| 237 | breakdown |
-| 247 | re-drop |
-| 247 | "Return to day shift" appears |
+| 202 | half time |
+| 217 | fall |
+| 225 | blast |
+| 232 | rave |
+| 247 | rest |
+| 252 | everything at once |
+| 263 | the last chord, and "Return to day shift" appears |
+| 267 | the song again |
+| 302 | the build ends |

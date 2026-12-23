@@ -9,7 +9,7 @@ priv fn check_mesh(m: Mesh, max_part: u32) -> bool {
     }
     for v in m.verts {
         if (vnrm(v).length() - 1.0).abs() > 0.001 { return false }
-        if (v.part & 255) > max_part || (v.part >> 8) > COAL_HEAP { return false }
+        if (v.part & 255) > max_part || (v.part >> 8) > BUST { return false }
     }
     for t in 0..m.triangles() {
         let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
@@ -153,6 +153,15 @@ test "the doom stage is sound, within budget and the right size" {
     assert check_inside(DOOM_LASERS, lo, hi) && check_inside(DOOM_FLAMES, lo, hi)
     assert check_inside(DOOM_BEAMS, lo, hi) && check_inside(DOOM_LAMPS, lo, hi)
     assert WGSL.contains("fn doom_pose(part: u32")
+}
+
+test "the balloon is sound, within budget and his head is over the basket" {
+    let m: Mesh = balloon()
+    assert check_mesh(m, BALLOON_FLAME)
+    assert m.triangles() > 60000 && m.triangles() < 160000
+    assert check_bounds(m, v3(-13.0, 0.0, -13.0), v3(13.0, 43.0, 13.0))
+    for v in m.verts { assert (v.part & 255) != BALLOON_HEAD || v.pos[1] > BALLOON_MOUTH_Y - 2.5 }
+    assert WGSL.contains("fn balloon_pose(part: u32")
 }
 
 test "shader constants come from the mesh constants" {

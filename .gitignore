@@ -6,6 +6,9 @@ __pycache__/
 *.mkv
 *.part
 
+# The song's master: web/data has a lossless copy
+/*.wav
+
 # Local deployment settings
 .env
 

@@ -1,0 +1,86 @@
+namespace metal
+
+// The sounds of the thing falling out of orbit.
+
+/// Zero-delay state-variable low-pass.
+@repr(C) @derive(Copy)
+pub struct Svf {
+    g: f32
+    k: f32
+    a: f32
+    b: f32
+}
+
+pub fn Svf.tune(mut f: Svf, hz: f32, q: f32) {
+    // tan(x), close enough up to a fifth of the sample rate.
+    let x = 3.14159265 * clampf(hz, 20.0, 9500.0) / SR
+    f.g = x * (1.0 + x * x * 0.3333 + x * x * x * x * 0.1333)
+    f.k = 1.0 / q
+}
+
+pub fn Svf.run(mut f: Svf, x: f32) -> f32 {
+    let h = 1.0 / (1.0 + f.g * (f.g + f.k))
+    let v1 = h * (f.a + f.g * (x - f.b))
+    let v2 = f.b + f.g * v1
+    f.a = tiny(2.0 * v1 - f.a)
+    f.b = tiny(2.0 * v2 - f.b)
+    v2
+}
+
+fn turn(mut p: f32, dp: f32) -> f32 {
+    let v = p + dp
+    p = v - std.f32.floor(v)
+    p
+}
+
+/// Phases and filters for everything that is computed from the time since the
+/// fall began: the siren and the falling roar.
+@repr(C)
+pub struct Sky {
+    seed: u32
+    phase: [f32; 5]
+    roar: [Svf; 2]
+    clock: u32
+}
+
+/// The air-raid siren and the roar coming down. `t` is seconds since the fall began, `long` how many it takes.
+pub fn Sky.falling(mut s: Sky, t: f32, long: f32) -> Stereo {
+    // The last beat is almost silent.
+    let hush = clampf((long - 0.31 - t) * 25.0, 0.0, 1.0)
+    let y = Stereo { l: 0.0, r: 0.0 }
+    if hush <= 0.0 { return y }
+    // Siren: winds up and down twice every nine seconds.
+    let wail = 0.5 - 0.5 * sin1(t / 4.4 + 0.25)
+    let hz = 330.0 + 520.0 * wail
+    let a = turn(mut s.phase[0], hz / SR)
+    let b = turn(mut s.phase[1], hz * 1.26 / SR)
+    let horn = sat((sin1(a) + 0.5 * sin1(a * 2.0) + 0.3 * sin1(a * 3.0) + 0.6 * sin1(b) + 0.2 * sin1(b * 3.0)) * 1.4)
+    let siren = horn * clampf(t / 0.8, 0.0, 1.0) * (0.10 + 0.05 * clampf(t / 6.0, 0.0, 1.0))
+    y.l += siren * (0.8 + 0.2 * sin1(t * 0.31))
+    y.r += siren * (0.8 - 0.2 * sin1(t * 0.31))
+    // The thing itself: a roar whose pitch drops as it rushes closer.
+    let near = clampf((t - 1.0) / (long - 1.8), 0.0, 1.0)
+    if near > 0.0 {
+        if s.clock % 32 == 0 {
+            let f = 3600.0 * std.f32.exp2(-3.8 * near)
+            s.roar[0].tune(f, 2.2)
+            s.roar[1].tune(f * 0.51, 3.0)
+        }
+        let flutter = 1.0 + 0.35 * near * sin1(t * (13.0 + 14.0 * near))
+        let n = noise(mut s.seed)
+        let rush = s.roar[0].run(n) * 1.1 + s.roar[1].run(n) * 1.3
+        let tone_hz = 780.0 * std.f32.exp2(-3.2 * near)
+        let c = turn(mut s.phase[2], tone_hz / SR)
+        let d = turn(mut s.phase[3], tone_hz * 1.059 / SR)
+        let e = turn(mut s.phase[4], tone_hz * 0.497 / SR)
+        let scream = sat((2.0 * c - 1.0 + 2.0 * d - 1.0 + 2.0 * e - 1.0) * (0.6 + 1.6 * near))
+        let body = (rush * 0.8 + scream * 0.34) * flutter * near * near * 0.62
+        let pan = -0.7 + 1.4 * near + 0.2 * sin1(t * 0.9)
+        y.l += body * (1.0 - 0.5 * pan)
+        y.r += body * (1.0 + 0.5 * pan)
+    }
+    s.clock += 1
+    y.l *= hush
+    y.r *= hush
+    y
+}

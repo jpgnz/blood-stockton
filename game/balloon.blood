@@ -1,0 +1,62 @@
+/// The balloon over the rave: where it is, who is in the basket and how it moves to the music.
+namespace game
+
+pub const RIDERS: u64 = 12
+/// The basket was built for people this much larger than the crowd, so that they can be seen from the ground.
+const RIDER_SCALE: f32 = 1.7
+/// Beats to go once round the load-out pad.
+const LAP_BEATS: f32 = 128.0
+
+/// The middle of the bottom of the basket, and the way the face looks.
+@derive(Copy)
+pub struct Balloon {
+    at: math.Vec3
+    heading: f32
+}
+
+/// It comes over the crowd's heads from behind as the stage opens, crosses in front of the skull and goes home by the
+/// conveyor. That keeps it clear of the stage, the gallery and the light poles.
+pub fn balloon_at(beat: f32, pad: Pad) -> Balloon {
+    let into = beat - STARTS[RAVE.to_u64()]
+    let a = -0.785 - 6.2831853 * into / LAP_BEATS
+    let up = 28.0 + 5.0 * std.f32.sin(into * 0.0736) + 0.7 * std.f32.sin(into * 0.3927)
+    let at = pad.at(114.0 + 50.0 * std.f32.cos(a), -6.0 + 48.0 * std.f32.sin(a), up)
+    // He looks up the pad to the coal plant, and about him.
+    Balloon { at, heading: sim.heading_of(pad.ahead.x, pad.ahead.z) + 0.65 * std.f32.sin(into * 0.0982 + 0.4) }
+}
+
+/// Metres a second.
+pub fn balloon_speed(beat: f32, pad: Pad) -> math.Vec3 { balloon_at(beat + 0.05, pad).at.sub(balloon_at(beat - 0.05, pad).at).scale(10.0 * BEATS_PER_SECOND) }
+
+/// The burner, 0..1: a long blast every two bars. `burn` in the shaders is the same.
+pub fn burn(beat: f32) -> f32 { std.f32.pow(0.5 + 0.5 * std.f32.cos(beat * 0.7853982), 3.0) }
+
+/// Raver `i`, at the side of the basket, looking out.
+pub fn rider(b: Balloon, i: u64, beat: f32) -> sim.Zombie {
+    let k = i.to_f32()
+    let a = (k + 0.5) / RIDERS.to_f32() * 6.2831853
+    let edge = models.BALLOON_HALF - 0.8
+    let x = std.num.clamp(std.f32.cos(a) * 1.3, -1.0, 1.0) * edge
+    let z = std.num.clamp(std.f32.sin(a) * 1.3, -1.0, 1.0) * edge
+    let c = std.f32.cos(b.heading)
+    let s = std.f32.sin(b.heading)
+    let seed = std.f32.fract(k * 0.618 + 0.11)
+    sim.Zombie {
+        pos: [b.at.x + x * c + z * s, b.at.y + models.BALLOON_FLOOR_Y, b.at.z + z * c - x * s]
+        heading: b.heading - a
+        phase: std.f32.fract(beat + (seed - 0.5) * 0.09)
+        state: 7.0
+        scale: RIDER_SCALE
+        seed
+    }
+}
+
+/// Keeps a camera position out of the balloon, by going round it.
+fn clear_of_balloon(eye: math.Vec3, b: Balloon) -> math.Vec3 {
+    let dx = eye.x - b.at.x
+    let dz = eye.z - b.at.z
+    let far = std.f32.sqrt(dx * dx + dz * dz) + 0.01
+    let up = eye.y - b.at.y
+    let push = (1.0 - ease(12.0, 34.0, far)) * ease(-14.0, -3.0, up) * (1.0 - ease(43.0, 54.0, up)) * 16.0
+    math.Vec3.new(eye.x + dx / far * push, eye.y, eye.z + dz / far * push)
+}

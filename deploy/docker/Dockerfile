@@ -37,7 +37,7 @@ LABEL org.opencontainers.image.title="Stockton" \
       org.opencontainers.image.source="https://github.com/jpgnz/blood-stockton"
 
 COPY deploy/docker/nginx.conf /etc/nginx/conf.d/default.conf
-# The terrain gets its own layer, so releases that don't change it are small to pull.
+# The terrain and the song get their own layer, so releases that don't change them are small to pull.
 COPY web/data /usr/share/nginx/html/data
 COPY web/*.* /usr/share/nginx/html/
 COPY --from=build --chmod=644 /app/web/game.wasm /app/web/metal.wasm /usr/share/nginx/html/

@@ -1,78 +1,35 @@
 namespace metal
 
-priv fn silent_wire() -> Wire {
-    Wire { a: [0.0; 1024], b: [0.0; 1024], write: 0, delay_a: 0.0, delay_b: 0.0, gain_a: 0.0, gain_b: 0.0, cut: 0.0, low_a: 0.0, low_b: 0.0, ap_a: 0.0, ap_b: 0.0, bend: 0.0, slide: 0.0, live: 0 }
-}
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
 
-/// Period in samples from the autocorrelation peak near `expected`.
-priv fn period(x: [f32], expected: f32) -> f32 {
-    let lo = (expected * 0.9).to_u64()
-    let hi = (expected * 1.1).to_u64() + 2
-    let best: f32 = -1.0e30
-    let at: u64 = lo
-    for lag in lo..hi {
-        let c = autocorr(x, lag)
-        if c > best {
-            best = c
-            at = lag
-        }
+test "beats and marks go up together, and the acts start on bars" {
+    for i in 1..MARKS {
+        assert MARK[i][0] > MARK[i - 1][0] && MARK[i][1] > MARK[i - 1][1]
+        // Nowhere does the beat run off with the picture.
+        let pace = (MARK[i][1] - MARK[i - 1][1]) / (MARK[i][0] - MARK[i - 1][0])
+        assert pace > 2.4 && pace < 3.7
     }
-    let a = autocorr(x, at - 1)
-    let c = autocorr(x, at + 1)
-    at.to_f32() + 0.5 * (a - c) / (a - 2.0 * best + c)
+    let acts: [f32; 5] = [FALL_AT, BLAST_AT, RAVE_AT, LAST_HIT, LAP]
+    for beat in acts { assert near(std.f32.fract(beat * 0.25), 0.0) }
 }
 
-priv fn autocorr(x: [f32], lag: u64) -> f32 {
-    let sum: f32 = 0.0
-    for i in 0..(x.len() - 1200) { sum += x[i] * x[i + lag] }
-    sum
-}
-
-test "strings are in tune on the low riff notes" {
-    let notes: [f32; 3] = [61.735, 92.5, 174.61]
-    for k in 0..3u64 {
-        let s = silent_wire()
-        let seed: u32 = 7
-        s.pluck(notes[k], 1.0, false, 0.0, mut seed)
-        // Past the sharp attack.
-        for _ in 0..6000u64 { let _ = s.step() }
-        let out: [f32; 6000] = [0.0; 6000]
-        for i in 0..6000u64 { out[i] = s.step() }
-        let want = SR / notes[k]
-        let got = period(out, want)
-        // Within about six cents.
-        assert (got - want).abs() < want * 0.0035
+test "frames and beats convert both ways" {
+    assert near(beat_at(0), -304.0)
+    assert near(beat_at(frame_at(0.0)), 0.0)
+    for k in 0..200u32 {
+        let beat = k.to_f32() * 4.0 - 304.0
+        if beat < 528.0 { assert near(beat_at(frame_at(beat)), beat) }
     }
+    // The end of the recording is the start of the next lap.
+    assert near(beat_at(FRAMES), LAP + MARK[0][1])
 }
 
-test "every riff bar is sixteen well-formed tokens" {
-    for i in 0..36u64 {
-        assert RIFF[i].len() == 47
-        for k in 0..16u64 {
-            let art = RIFF[i].byte(k * 3)
-            assert art == 'p' || art == 'o' || art == 'd' || art == 'c' || art == 't' || art == 'q' || art == 's' || art == 'x' || art == '-' || art == '.'
-            if k > 0 { assert RIFF[i].byte(k * 3 - 1) == ' ' }
-        }
-    }
-}
-
-test "the battle fills its 48 bars and starts on the slam" {
-    assert BAR == STEP * 16
-    assert BEAT == STEP * 4
-    assert battle(0).kind == SLAM
-    assert battle(MARCH_AT - 1).bar == battle(MARCH_AT - 1).bars - 1
-    let total: u32 = 0
-    for b in 0..MARCH_AT {
-        if battle(b).bar == 0 { total += battle(b).bars }
-    }
-    assert total == MARCH_AT
-}
-
-test "the acts fall on the beats the ride expects" {
-    assert MARCH_AT * 4 == 192
-    assert FALL_AT * 4 == 288
-    assert BLAST_AT * 4 == 320
-    assert RAVE_AT * 4 == 336
+test "the lights go with the drums" {
+    assert hit_at(0.0) > 0.99 && hit_at(BLAST_AT) > 0.99 && hit_at(LAST_HIT) > 0.99
+    // Threes in the half-time parts, and nothing while the guitars are alone.
+    assert hit_at(RAVE_AT + 3.0) > 0.99 && hit_at(RAVE_AT + 1.0) < 0.5
+    assert hit_at(-12.0) == 0.0 && hit_at(BLAST_AT - 1.0) < 0.01
+    assert resting(-12.0) && resting(BLAST_AT - 1.0) && !resting(BLAST_AT) && !resting(0.0)
 }
 
 test "sample bank lengths add up" {
@@ -85,4 +42,17 @@ test "noise stays in range from a zeroed seed" {
         let x = noise(mut seed)
         assert x >= -1.0 && x < 1.0
     }
+}
+
+test "jumps go both ways over the drop" {
+    for bar in 0..300u32 {
+        let beat = bar.to_f32() * 4.0
+        let to = after_drop(beat)
+        assert to.dropped == 1 && to.wait == 0 && near(beat_at(to.pos) + LAP * to.lap.to_f32(), beat)
+    }
+    // The start of the flight, with the song still to come, however far the ride had got.
+    let start = before_drop(0.0)
+    assert start.dropped == 0 && start.lap == 0 && start.pos == 0 && start.wait == LEAD
+    let later = before_drop(60.0)
+    assert later.dropped == 0 && later.lap == 0 && later.pos == 60 * 48000 - LEAD && later.wait == 0
 }

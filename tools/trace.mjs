@@ -32,7 +32,7 @@ const sub = (a, b) => a.map((v, i) => v - b[i])
 const len = (a) => Math.hypot(...a)
 let last, speed, spin
 const events = []
-const LENGTH = 280
+const LENGTH = 310
 for (let frame = 0; frame < LENGTH * 60; frame++) {
   now = frame * dt
   wasm.gm_frame(game, ground, SIDE, dt)

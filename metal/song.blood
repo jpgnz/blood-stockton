@@ -1,127 +1,86 @@
 namespace metal
 
-// 192 BPM, so a sixteenth is exactly 3750 samples and a bar is 60000 (1.25 s).
+// "Nuclear Riff", and where its beats are. It was played by people, so the tempo drifts between 186 and 197 BPM.
+// The ride counts beats from the drop, which is where the whole band comes in after the first break.
 
-pub const STEP: u32 = 3750
-pub const BEAT: u32 = 15000
-pub const BAR: u32 = 60000
+/// Length of the recording in frames.
+pub const FRAMES: u32 = 12444168
 
-// The acts, in bars from the drop. Before the drop the battle loops, far away.
-pub const MARCH_AT: u32 = 48
-pub const FALL_AT: u32 = 72
-pub const BLAST_AT: u32 = 80
-pub const RAVE_AT: u32 = 84
-pub const RAVE_BARS: u32 = 64
+// The acts, in beats from the drop. The same as `STARTS` in game/acts.blood.
+pub const FALL_AT: f32 = 368.0
+pub const BLAST_AT: f32 = 392.0
+pub const RAVE_AT: f32 = 416.0
+/// The last chord.
+pub const LAST_HIT: f32 = 516.0
+/// Once through the recording. The rave plays it again from the top.
+pub const LAP: f32 = 832.0
 
-pub const SLAM: u32 = 0
-pub const TREM: u32 = 1
-pub const VERSE: u32 = 2
-pub const HARMONY: u32 = 3
-pub const BUILD: u32 = 4
-pub const SOLO: u32 = 5
-pub const BREAKDOWN: u32 = 6
-pub const MARCH: u32 = 7
-pub const HOOK: u32 = 8
+const MARKS: u64 = 20
 
-/// Sixteen tokens a bar: an articulation and a base-36 note in semitones above B.
-/// `p` palm mute, `o` power chord, `d` tritone, `c` minor second, `t` tremolo,
-/// `q` squeal, `--` hold, `..` choke. Four bars for each section kind.
-const RIFF: [str; 36] = [
-    "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
-    "o0 -- -- .. p0 p0 .. p0 .. p0 d0 -- -- -- -- --",
-    "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
-    "o6 -- -- .. o5 -- .. p0 p0 .. o1 -- -- -- o0 --",
-    "t0 t0 t0 t0 t1 t1 t1 t1 t0 t0 t0 t0 t6 t6 t5 t5",
-    "t0 t0 t0 t0 t1 t1 t1 t1 t4 t4 t3 t3 t1 t1 t0 t0",
-    "t7 t7 t7 t7 t8 t8 t8 t8 t7 t7 t7 t7 td td tc tc",
-    "t6 t6 t6 t6 t5 t5 t5 t5 t4 t4 t3 t3 t2 t2 t1 t1",
-    "p0 p0 p0 o1 -- p0 p0 p0 o0 -- p0 p0 p0 p0 o6 --",
-    "p0 p0 p0 o1 -- p0 p0 p0 o3 -- o2 -- p0 p0 p0 p0",
-    "p0 p0 p0 o1 -- p0 p0 p0 o0 -- p0 p0 p0 p0 o6 --",
-    "p0 p0 d0 -- p0 p0 c0 -- p0 p0 o8 -- o7 -- o6 --",
-    "tc tc tf tf td td ti ti th th tf tf td td tc tc",
-    "tc tc tf tf ti ti tj tj ti ti th th tf tf td td",
-    "tc tc tf tf td td ti ti th th tf tf td td tc tc",
-    "to to tn tn tj tj ti ti th th tf tf td td tc tc",
-    "o0 -- -- -- -- -- -- -- o1 -- -- -- -- -- -- --",
-    "o0 -- -- -- -- -- -- -- o6 -- -- -- -- -- -- --",
-    "c0 -- -- -- -- -- -- -- c5 -- -- -- -- -- -- --",
-    "p0 p0 p0 p0 p1 p1 p1 p1 p5 p5 p5 p5 p6 p6 p6 p6",
-    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o0 -- p0 p0 o5 --",
-    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o8 -- -- -- o7 --",
-    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o0 -- p0 p0 o5 --",
-    "o6 -- p0 p0 o5 -- p0 p0 o4 -- p0 p0 o1 -- -- --",
-    "o0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. o1 --",
-    "q0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. d0 --",
-    "o0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. o1 --",
-    "o0 .. .. o0 .. .. o0 .. o6 -- -- -- o5 -- -- --",
-    "o0 -- -- .. o0 -- .. .. o0 -- -- .. p0 p0 o1 --",
-    "o0 -- -- .. o0 -- .. .. s3 -- -- -- o1 -- .. ..",
-    "o0 -- -- .. o0 -- .. .. o0 -- -- .. p0 p0 o6 --",
-    "o5 -- -- .. o4 -- .. .. s1 -- -- -- -- -- x0 --",
-    "o0 -- p0 p0 o0 -- p0 p0 s3 -- p0 p0 o1 -- p0 p0",
-    "o0 -- p0 p0 o0 -- p0 p0 s8 -- -- -- o7 -- o6 --",
-    "o0 -- p0 p0 o0 -- p0 p0 s3 -- p0 p0 o1 -- p0 p0",
-    "o5 -- p0 p0 o5 -- p0 p0 s6 -- p0 p0 o1 -- o1 --",
+/// Seconds into the recording, the beat there, and how many beats apart the big hits are from then on (0 for no drums).
+/// Beats are evenly spaced between marks. Where there are no drums to give it away, they stretch a little so that
+/// every big moment starts a bar.
+const MARK: [[f32; 3]; 20] = [
+    [0.0, -304.0, 16.0],
+    [5.05, -288.0, 16.0],
+    [15.0, -256.0, 16.0],
+    [20.33, -240.0, 16.0],
+    [25.4, -224.0, 16.0],
+    [33.14, -199.0, 1.0],
+    [35.48, -192.0, 1.0],
+    [75.45, -64.0, 1.0],
+    // The guitars alone, then the drums rolling back in.
+    [90.65, -15.0, 0.0],
+    [93.12, -8.0, 1.0],
+    [95.603, 0.0, 1.0],
+    [135.16, 128.0, 1.0],
+    [154.825, 192.0, 1.0],
+    // Half time, in threes.
+    [194.025, 320.0, 3.0],
+    // The band rings out and leaves one guitar.
+    [209.3, 368.0, 24.0],
+    [217.437, 392.0, 3.0],
+    [239.705, 464.0, 16.0],
+    [244.76, 480.0, 4.0],
+    [251.305, 500.0, 4.0],
+    [255.695, 516.0, 12.0],
 ]
 
-@derive(Copy)
-pub struct Section {
-    kind: u32
-    bar: u32
-    bars: u32
+fn mark(i: u64) -> [f32; 3] { if i < MARKS { MARK[i] } else { [FRAMES.to_f32() / SR, LAP + MARK[0][1], 0.0] } }
+
+/// The beat at `frame` of the recording: -304 at its start, 0 at the drop.
+pub fn beat_at(frame: u32) -> f32 {
+    let t = frame.to_f32() / SR
+    let i: u64 = 0
+    while i + 1 < MARKS && MARK[i + 1][0] <= t { i += 1 }
+    let a = mark(i)
+    let b = mark(i + 1)
+    a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])
 }
 
-/// The battle's arrangement: the slam, then a steady climb into the march.
-pub fn battle(bar: u32) -> Section {
-    let kinds: [u32; 6] = [SLAM, VERSE, TREM, HARMONY, SOLO, BUILD]
-    let lengths: [u32; 6] = [16, 8, 8, 4, 8, 4]
-    let at = bar % MARCH_AT
-    for i in 0..6u64 {
-        if at < lengths[i] { return Section { kind: kinds[i], bar: at, bars: lengths[i] } }
-        at -= lengths[i]
-    }
-    Section { kind: SLAM, bar: 0, bars: 16 }
+/// The first frame of the recording at or after `beat`.
+pub fn frame_at(beat: f32) -> u32 {
+    let i: u64 = 0
+    while i + 1 < MARKS && MARK[i + 1][1] <= beat { i += 1 }
+    let a = mark(i)
+    let b = mark(i + 1)
+    std.f32.ceil((a[0] + (b[0] - a[0]) * (beat - a[1]) / (b[1] - a[1])) * SR - 0.01).to_u32()
 }
 
-@derive(Copy)
-pub struct Token {
-    art: u8
-    note: u32
+/// How hard the drums are hitting at `beat` of the recording, 0..1.
+pub fn hit_at(beat: f32) -> f32 {
+    let i: u64 = 0
+    while i + 1 < MARKS && MARK[i + 1][1] <= beat { i += 1 }
+    let every = MARK[i][2]
+    if every == 0.0 { return 0.0 }
+    let into = beat - MARK[i][1]
+    let big = std.f32.exp(-3.0 * (into - std.f32.floor(into / every) * every))
+    // Softer on the beats between.
+    let small: f32 = if every < 8.0 { 0.4 * std.f32.exp(-3.0 * (into - std.f32.floor(into))) } else { 0.0 }
+    if big > small { big } else { small }
 }
 
-pub fn token(kind: u32, row: u32, step: u32) -> Token {
-    let line = (kind * 4 + row % 4).to_u64()
-    let at = step.to_u64() * 3
-    let d = RIFF[line].byte(at + 1)
-    let note: u32 = if d >= '0' && d <= '9' {
-        (d - '0').to_u32()
-    } else if d >= 'a' && d <= 'z' {
-        (d - 'a').to_u32() + 10
-    } else {
-        0
-    }
-    Token { art: RIFF[line].byte(at), note }
-}
-
-/// Lead notes in semitones above B3, from a diminished scale.
-pub fn solo_note(bar: u32, step: u32) -> u32 {
-    let scale: [u32; 8] = [0, 1, 3, 4, 6, 7, 9, 10]
-    let at = bar * 16 + step
-    let group = at / 4
-    let kind = (group * 7 + group / 3) % 5
-    let base = (group * 5) % 8 + 4
-    let k = step % 4
-    let degree = if kind == 0 {
-        base + k
-    } else if kind == 1 {
-        base + 3 - k
-    } else if kind == 2 {
-        base + k * 2
-    } else if kind == 3 {
-        base + (k % 2) * 3
-    } else {
-        base + (group % 3)
-    }
-    scale[(degree % 8).to_u64()] + 12 * (degree / 8)
+/// Whether the band is resting at `beat` of the recording: the breaks, the ending and the first half minute.
+pub fn resting(beat: f32) -> bool {
+    beat < -192.0 || beat >= -15.0 && beat < -8.0 || beat >= FALL_AT && beat < BLAST_AT || beat >= 464.0 && beat < 480.0 || beat >= LAST_HIT
 }
