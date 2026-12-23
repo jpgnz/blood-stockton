@@ -64,3 +64,30 @@ Heading is radians about `+y`; heading 0 faces `+x`, positive turns towards `-z`
 Blood has no globals. JS allocates one block with `blood_alloc(size, 16)`, zeroes it and passes the
 pointer to every export, which takes it as `mut g: Game` (a `@repr(C)` struct of scalars and fixed
 arrays).
+
+## The acts
+
+The sound engine's beat clock runs everything. `beat` counts from the drop at 192 BPM (3.2 a second, 4 to a
+bar) and never wraps. Every part works out where it is from `beat` alone.
+
+| Bars | Beats | Act | What happens |
+|---|---|---|---|
+| 0-47 | 0-191 | battle | the fight in the north pit |
+| 48-71 | 192-287 | march | zombies and trucks stream up the haul road to the coal plant (CHPP) |
+| 72-79 | 288-319 | fall | everyone stops and stares: something is coming down from space |
+| 80-83 | 320-335 | blast | it lands on beat 320 like a nuclear bomb: white-out, shockwave, mushroom cloud |
+| 84- | 336- | rave | the thing was a stage, far bigger than the first. The biggest rave there has ever been, looping |
+
+Places, in world metres (`x`, `z`; ground heights come from the mine layer):
+
+- Rave arena: centre (430, 120), radius 150, ground about 817 m. It is the coal stockpile yard.
+- Second stage: centre (600, 90), facing -x (heading pi) across the arena. About 110 m wide, 75 m tall.
+- CHPP: main building about (594, 301), conveyors running south-west to about (470, 510) and south-east to
+  about (795, 455), red load-out about (1045, 700). Mesh anchor (620, 400), `y` 795 m.
+- March route: (407,-1289) (286,-1246) (293,-1119) (306,-985) (278,-851) (332,-728) (447,-646) (563,-565)
+  (664,-464) (710,-337) (710,-195) (718,-50) (700,140) (690,270) (640,255) (610,150) (540,100) (430,120).
+
+Zombie states added: 6 gaze (standing, staring up at the sky, swaying), 7 rave (jumping with arms up; `phase`
+is the beat cycle, feet leave the ground just after fract 0.0 and land at the next beat).
+
+Ambience levels sent to the sound engine, each 0..1: `river`, `surf`, `gulls`, `wind`.
