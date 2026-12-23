@@ -1,0 +1,13 @@
+# Builds Stockton from source instead of pulling it.
+#
+# Usage (from deploy/docker/):
+#   APP_VERSION=$(git describe --tags --always --dirty) docker compose -f compose.yaml -f compose.local.yaml up -d --build
+
+services:
+    stockton:
+        build:
+            context: ../..
+            dockerfile: deploy/docker/Dockerfile
+            args:
+                APP_VERSION: ${APP_VERSION:-dev}
+        image: stockton:local

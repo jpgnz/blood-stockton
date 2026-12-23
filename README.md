@@ -18,8 +18,8 @@ Serve the `web` folder and open it in a recent desktop Chrome or Edge. It needs 
 python3 -m http.server 8666 --directory web
 ```
 
-The download is about 54 MB, nearly all of it terrain. To publish, upload `web` to any static host with
-HTTPS.
+The download is about 54 MB, nearly all of it terrain. To put it online, see [Deploy it](#deploy-it), or
+upload `web` to any static host with HTTPS.
 
 | Control | Does |
 |---|---|
@@ -61,6 +61,27 @@ tools/sheet.sh out.png 0 30 110   # screenshots at those seconds
 ```
 
 `tools/bake/README.md` explains how the terrain is made. You only need it to change the area covered.
+
+## Deploy it
+
+Every push to `main` is tested, built and published as a container for Intel and ARM servers. On a server
+with Docker, put `deploy/docker/compose.yaml` in a folder and run this there, and again to update:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+It serves plain HTTP on port 8080. Put a proxy with HTTPS in front, such as Caddy or a Cloudflare Tunnel:
+browsers turn WebGPU off without HTTPS, except on localhost. `.env.example` shows how to change the port or
+stay on one version.
+
+To release a version, push a tag such as `v1.0.0`. To try the container before publishing, run this in
+`deploy/docker`:
+
+```sh
+docker compose -f compose.yaml -f compose.local.yaml up -d --build
+```
 
 ## Credits
 

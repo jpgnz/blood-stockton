@@ -1,0 +1,25 @@
+# Stockton: Docker Compose deployment
+#
+# Quick start:
+#   docker compose up -d
+#
+# Serves plain HTTP on port 8080 and expects an upstream reverse proxy (Caddy,
+# Traefik, Nginx or Cloudflare Tunnel) to add HTTPS. HTTPS is required: browsers
+# turn WebGPU off on plain HTTP, except on localhost.
+
+name: stockton
+
+services:
+    stockton:
+        image: ghcr.io/jpgnz/blood-stockton:${STOCKTON_VERSION:-latest}
+        container_name: stockton
+        restart: unless-stopped
+        ports:
+            - '${STOCKTON_PORT:-8080}:8080'
+        read_only: true
+        tmpfs:
+            - /tmp
+        cap_drop:
+            - ALL
+        security_opt:
+            - no-new-privileges:true

@@ -1,0 +1,12 @@
+*
+!workspace.blood
+!package.lock
+!game
+!sim
+!models
+!metal
+!web
+!tools/build.sh
+!deploy/docker/nginx.conf
+**/.blood
+web/*.wasm

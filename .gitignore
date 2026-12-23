@@ -5,3 +5,6 @@ __pycache__/
 *.mp4
 *.mkv
 *.part
+
+# Local deployment settings
+.env
