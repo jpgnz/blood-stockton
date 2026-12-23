@@ -1,0 +1,115 @@
+namespace metal
+
+// 192 BPM, so a sixteenth is exactly 3750 samples and a bar is 60000 (1.25 s).
+
+pub const STEP: u32 = 3750
+pub const BEAT: u32 = 15000
+pub const BAR: u32 = 60000
+pub const BARS: u32 = 112
+pub const LOOP: u32 = 6720000
+
+pub const SLAM: u32 = 0
+pub const TREM: u32 = 1
+pub const VERSE: u32 = 2
+pub const HARMONY: u32 = 3
+pub const BUILD: u32 = 4
+pub const SOLO: u32 = 5
+pub const BREAKDOWN: u32 = 6
+
+/// Sixteen tokens a bar: an articulation and a base-36 note in semitones above B.
+/// `p` palm mute, `o` power chord, `d` tritone, `c` minor second, `t` tremolo,
+/// `q` squeal, `--` hold, `..` choke. Four bars for each section kind.
+const RIFF: [str; 28] = [
+    "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
+    "o0 -- -- .. p0 p0 .. p0 .. p0 d0 -- -- -- -- --",
+    "o0 -- -- .. p0 p0 .. p0 .. p0 o1 -- -- .. p0 p0",
+    "o6 -- -- .. o5 -- .. p0 p0 .. o1 -- -- -- o0 --",
+    "t0 t0 t0 t0 t1 t1 t1 t1 t0 t0 t0 t0 t6 t6 t5 t5",
+    "t0 t0 t0 t0 t1 t1 t1 t1 t4 t4 t3 t3 t1 t1 t0 t0",
+    "t7 t7 t7 t7 t8 t8 t8 t8 t7 t7 t7 t7 td td tc tc",
+    "t6 t6 t6 t6 t5 t5 t5 t5 t4 t4 t3 t3 t2 t2 t1 t1",
+    "p0 p0 p0 o1 -- p0 p0 p0 o0 -- p0 p0 p0 p0 o6 --",
+    "p0 p0 p0 o1 -- p0 p0 p0 o3 -- o2 -- p0 p0 p0 p0",
+    "p0 p0 p0 o1 -- p0 p0 p0 o0 -- p0 p0 p0 p0 o6 --",
+    "p0 p0 d0 -- p0 p0 c0 -- p0 p0 o8 -- o7 -- o6 --",
+    "tc tc tf tf td td ti ti th th tf tf td td tc tc",
+    "tc tc tf tf ti ti tj tj ti ti th th tf tf td td",
+    "tc tc tf tf td td ti ti th th tf tf td td tc tc",
+    "to to tn tn tj tj ti ti th th tf tf td td tc tc",
+    "o0 -- -- -- -- -- -- -- o1 -- -- -- -- -- -- --",
+    "o0 -- -- -- -- -- -- -- o6 -- -- -- -- -- -- --",
+    "c0 -- -- -- -- -- -- -- c5 -- -- -- -- -- -- --",
+    "p0 p0 p0 p0 p1 p1 p1 p1 p5 p5 p5 p5 p6 p6 p6 p6",
+    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o0 -- p0 p0 o5 --",
+    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o8 -- -- -- o7 --",
+    "p0 p0 o0 -- p0 p0 o1 -- p0 p0 o0 -- p0 p0 o5 --",
+    "o6 -- p0 p0 o5 -- p0 p0 o4 -- p0 p0 o1 -- -- --",
+    "o0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. o1 --",
+    "q0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. d0 --",
+    "o0 -- -- -- .. .. .. p0 o0 -- .. p0 p0 .. o1 --",
+    "o0 .. .. o0 .. .. o0 .. o6 -- -- -- o5 -- -- --",
+]
+
+@derive(Copy)
+pub struct Section {
+    kind: u32
+    bar: u32
+    bars: u32
+}
+
+/// The arrangement: slam, tremolo blast, verse, harmony blast, build, solo,
+/// breakdown, verse, tremolo blast.
+pub fn section(bar: u32) -> Section {
+    let kinds: [u32; 9] = [SLAM, TREM, VERSE, HARMONY, BUILD, SOLO, BREAKDOWN, VERSE, TREM]
+    let lengths: [u32; 9] = [16, 16, 16, 8, 8, 16, 16, 8, 8]
+    let at = bar
+    for i in 0..9u64 {
+        if at < lengths[i] { return Section { kind: kinds[i], bar: at, bars: lengths[i] } }
+        at -= lengths[i]
+    }
+    Section { kind: SLAM, bar: 0, bars: 16 }
+}
+
+@derive(Copy)
+pub struct Token {
+    art: u8
+    note: u32
+}
+
+pub fn token(s: Section, step: u32) -> Token {
+    // The build's last bar is its chromatic climb.
+    let row = if s.kind == BUILD && s.bar == s.bars - 1 { 3 } else { s.bar % 4 }
+    let line = (s.kind * 4 + row).to_u64()
+    let at = step.to_u64() * 3
+    let d = RIFF[line].byte(at + 1)
+    let note: u32 = if d >= '0' && d <= '9' {
+        (d - '0').to_u32()
+    } else if d >= 'a' && d <= 'z' {
+        (d - 'a').to_u32() + 10
+    } else {
+        0
+    }
+    Token { art: RIFF[line].byte(at), note }
+}
+
+/// Lead notes in semitones above B3, from a diminished scale.
+pub fn solo_note(bar: u32, step: u32) -> u32 {
+    let scale: [u32; 8] = [0, 1, 3, 4, 6, 7, 9, 10]
+    let at = bar * 16 + step
+    let group = at / 4
+    let kind = (group * 7 + group / 3) % 5
+    let base = (group * 5) % 8 + 4
+    let k = step % 4
+    let degree = if kind == 0 {
+        base + k
+    } else if kind == 1 {
+        base + 3 - k
+    } else if kind == 2 {
+        base + k * 2
+    } else if kind == 3 {
+        base + (k % 2) * 3
+    } else {
+        base + (group % 3)
+    }
+    scale[(degree % 8).to_u64()] + 12 * (degree / 8)
+}

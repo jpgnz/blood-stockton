@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-NZ">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Stockton</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff; font: 16px/1.5 system-ui, sans-serif }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+  #title { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; text-align: center; padding: 1rem;
+    background: radial-gradient(#0006, #000b); transition: opacity .8s }
+  h1 { margin: 0; font-size: clamp(3rem, 12vw, 9rem); line-height: .9; letter-spacing: -.04em; font-weight: 900; text-transform: uppercase }
+  #title p { margin: 0; max-width: 34rem; text-wrap: balance }
+  button { font: inherit; font-weight: 700; padding: .8rem 1.6rem; border: 0; border-radius: .3rem; background: #fff; color: #000; cursor: pointer }
+  button:disabled { opacity: .5; cursor: progress }
+  button:focus-visible { outline: 3px solid #f42; outline-offset: 3px }
+  .riding #title { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
+  #caption { position: fixed; left: clamp(1rem, 4vw, 4rem); bottom: clamp(3rem, 9vh, 6rem); margin: 0; font-size: clamp(1.4rem, 4vw, 3rem); font-weight: 800;
+    letter-spacing: -.02em; text-shadow: 0 2px 24px #000a; opacity: 0; transition: opacity .6s; pointer-events: none }
+  #caption.shown { opacity: 1 }
+  footer { position: fixed; right: .6rem; bottom: .4rem; font-size: .7rem; opacity: .7; text-shadow: 0 0 4px #000; pointer-events: none }
+  #error { display: none; position: fixed; inset: 0; place-content: center; padding: 2rem; background: #000; text-align: center }
+  .failed #error { display: grid }
+</style>
+<canvas id="view"></canvas>
+<p id="caption" aria-live="polite"></p>
+<div id="title">
+  <h1>Stockton</h1>
+  <p>It’s a lovely day on the West Coast. Can you hear that?</p>
+  <button id="go" disabled>Loading…</button>
+  <p><small>Loud. Flashing lights. Headphones recommended.</small></p>
+</div>
+<div id="error" role="alert"></div>
+<footer id="credit">Terrain and imagery: LINZ and West Coast Regional Council, CC BY 4.0</footer>
+<script type="module" src="host.js"></script>
+</html>

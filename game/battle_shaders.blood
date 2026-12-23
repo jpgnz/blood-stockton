@@ -1,0 +1,228 @@
+/// WGSL for everything that moves: trucks, zombies, the stage, particles, light beams and lightning.
+namespace game
+
+/// Goes after `COMMON` and `models.WGSL`.
+pub const MOVERS: str = r#"
+struct Vert {
+  @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) color: vec4f, @location(3) part: u32,
+}
+struct TruckI {
+  @location(4) at: vec4f,     // position, heading
+  @location(5) lean: vec4f,   // pitch, roll, steer, wheel
+  @location(6) state: vec4f,  // tray, health, flash, fire
+  @location(7) more: vec4f,   // seed, speed, wreck
+}
+struct Walker {
+  @location(4) at: vec4f,     // position, heading
+  @location(5) state: vec4f,  // phase, state, scale, seed
+}
+struct Out {
+  @builtin(position) pos: vec4f,
+  @location(0) world: vec3f, @location(1) nrm: vec3f, @location(2) color: vec3f, @location(3) local: vec3f,
+  @location(4) @interpolate(flat) mat: u32,
+  @location(5) @interpolate(flat) mood: vec4f,  // glow strength, char, blood, seed
+}
+
+const NOWHERE = Posed(vec3f(0.0, -1e6, 0.0), vec3f(0, 1, 0));
+
+fn out(q: Posed, v: Vert, mood: vec4f) -> Out {
+  let rel = q.pos - f.cam.xyz;
+  return Out(f.vp * vec4f(rel, 1.0), q.pos, q.nrm, pow(v.color.rgb, vec3f(2.2)), v.pos, (v.part >> 8u) & 255u, mood);
+}
+fn shade_at(q: Posed) -> vec4f { return f.shadow * vec4f(q.pos - f.shadow_at.xyz, 1.0); }
+
+// Bits 16 and up of `part` name a piece of war gear that only some trucks carry.
+fn truck(v: Vert, i: TruckI) -> Posed {
+  let gear = v.part >> 16u;
+  if (gear > 0u && fract(i.more.x * (3.7 + f32(gear) * 5.3)) > 0.62) { return NOWHERE; }
+  var q = Posed(v.pos, v.nrm);
+  if (i.more.z < 0.5) { q = truck_pose(v.part & 255u, v.pos, v.nrm, i.lean.z, i.lean.w, i.state.x); }
+  return mdl_instance(q, i.at.xyz, i.at.w, i.lean.x, i.lean.y, 1.0);
+}
+@vertex fn vs_truck(v: Vert, i: TruckI) -> Out {
+  var o = out(truck(v, i), v, vec4f(4.0 + i.state.z * 10.0, max(i.more.z, 0.75 * (1.0 - i.state.y)), 0.55, i.more.x));
+  // Every fleet has its own paint.
+  let yellow = smoothstep(0.10, 0.4, o.color.r - o.color.b);
+  let h = fract(i.more.x * 9.7);
+  var paint = vec3f(1.0);
+  if (h > 0.55) { paint = vec3f(1.1, 0.42, 0.35); }
+  if (h > 0.78) { paint = vec3f(0.75, 0.85, 3.2); }
+  o.color *= mix(vec3f(1.0), paint, yellow);
+  o.color += vec3f(1.4, 0.5, 0.12) * i.state.z * 0.5;
+  return o;
+}
+@vertex fn cast_truck(v: Vert, i: TruckI) -> @builtin(position) vec4f { return shade_at(truck(v, i)); }
+
+fn walker(v: Vert, i: Walker) -> Posed {
+  let q = zombie_pose(v.part & 255u, v.pos, v.nrm, i.state.x, i.state.y, i.state.w);
+  return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
+}
+@vertex fn vs_zombie(v: Vert, i: Walker) -> Out {
+  let s = i.state.w;
+  var o = out(walker(v, i), v, vec4f(5.0, 0.0, 0.3 + 0.7 * fract(s * 5.7), s));
+  let tint = vec3f(fract(s * 13.1), fract(s * 23.3), fract(s * 41.9));
+  o.color *= 0.55 + 0.75 * tint;
+  return o;
+}
+@vertex fn cast_zombie(v: Vert, i: Walker) -> @builtin(position) vec4f { return shade_at(walker(v, i)); }
+
+// Props reuse the zombie instance: `state` is 0 for still things, 1 for the stage and 2 for gulls.
+fn prop(v: Vert, i: Walker) -> Posed {
+  var q = Posed(v.pos, v.nrm);
+  let part = v.part & 255u;
+  if (i.state.y == 1.0) { q = speaker_pose(part, v.pos, v.nrm, f.weather.y); }
+  if (i.state.y == 2.0) { q = gull_pose(part, v.pos, v.nrm, i.state.x); }
+  return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
+}
+@vertex fn vs_prop(v: Vert, i: Walker) -> Out {
+  let part = v.part & 255u;
+  var glow = 7.0;
+  if (i.state.y == 1.0) {
+    glow = 2.0 + 8.0 * f.weather.y;
+    // Lights chase along the rig, swapping on every beat.
+    if (part == 3u || part == 4u) {
+      let on = fract(floor(v.pos.z * 0.6 + v.pos.y * 0.3) * 0.5 + floor(f.weather.z) * 0.5);
+      glow = select(0.3, 16.0, on > 0.25);
+    }
+  }
+  var o = out(prop(v, i), v, vec4f(glow, 0.0, 0.0, i.state.w));
+  if (i.state.y == 2.0) { o.color *= 2.4; }
+  return o;
+}
+@vertex fn cast_prop(v: Vert, i: Walker) -> @builtin(position) vec4f { return shade_at(prop(v, i)); }
+
+@fragment fn fs(o: Out) -> @location(0) vec4f {
+  let rel = o.world - f.cam.xyz;
+  let dist = length(rel);
+  let view = -rel / dist;
+  let n = normalize(o.nrm);
+  var c = o.color;
+  if (o.mat == 2u) { return vec4f(fog(c * o.mood.x * (1.0 - o.mood.y * 0.7), rel), 1.0); }
+  var gloss = 0.15;
+  var metal = 0.0;
+  if (o.mat == 1u) { gloss = 0.45; metal = 0.35; }
+  if (o.mat == 3u) { gloss = 0.30; }
+  if (o.mat == 4u) { gloss = 0.08; }
+  if (o.mat == 5u) { gloss = 0.95; metal = 0.6; }
+  if (dist < 160.0) {
+    let side = o.local.xy + o.local.zz * vec2f(0.7, 0.4);
+    let dirt = fbm(side * 1.7 + o.mood.w * 37.0, 4);
+    let mud = smoothstep(3.6, 0.2, o.local.y) * step(2.5, o.mood.x) * step(o.mood.x, 4.99);
+    c = mix(c, vec3f(0.055, 0.040, 0.028), smoothstep(0.40, 0.75, dirt + mud * 0.30) * 0.85);
+    let gore = smoothstep(0.62 - o.mood.z * 0.16, 0.70, fbm(side * 3.1 + 7.0 + o.mood.w * 91.0, 3));
+    c = mix(c, vec3f(0.10, 0.004, 0.003), gore * step(0.01, o.mood.z));
+    gloss = mix(gloss, 0.85, gore * step(0.01, o.mood.z));
+    gloss *= 1.2 - dirt;
+  }
+  c = mix(c, vec3f(0.012, 0.010, 0.010), o.mood.y * 0.92);
+  var lit = light(o.world, n, view, c, gloss, metal);
+  // A red rim from the burning sky keeps silhouettes readable.
+  let rim = pow(max(1.0 - max(dot(n, view), 0.0), 0.0), 3.0) * f.shadow_at.w;
+  lit += vec3f(0.30, 0.030, 0.010) * rim * (0.35 + 0.9 * f.weather.y) * max(n.y + 0.5, 0.0);
+  // Embers in the wrecks.
+  let ember = smoothstep(0.62, 0.85, noise(o.local.xz * 2.1 + o.local.y) * (0.8 + 0.25 * sin(f.cam.w * 6.0 + o.local.x)));
+  lit += vec3f(2.2, 0.42, 0.05) * ember * step(0.9, o.mood.y);
+  return vec4f(fog(lit, rel), 1.0);
+}
+
+struct Puff {
+  @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) color: vec4f, @location(2) seed: f32, @location(3) hot: f32,
+}
+fn nothing() -> vec4f { return vec4f(0.0, 0.0, 2.0, 1.0); }
+fn corner(i: u32) -> vec2f {
+  let c = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
+  return c[i];
+}
+@vertex fn vs_puff(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32, @location(0) at: vec4f, @location(1) color: vec4f) -> Puff {
+  let uv = corner(i);
+  let rel = at.xyz - f.cam.xyz;
+  let dist = length(rel);
+  let spin = f32(id) * 2.4 + f.cam.w * 0.15;
+  let turned = vec2f(uv.x * cos(spin) - uv.y * sin(spin), uv.x * sin(spin) + uv.y * cos(spin));
+  let half_size = max(at.w * 0.5, dist * 0.0012);
+  let p = rel + (normalize(f.right.xyz) * turned.x + normalize(f.up.xyz) * turned.y) * half_size;
+  let hot = step(1.0, max(color.r, max(color.g, color.b)));
+  var c = color.rgb;
+  if (hot < 0.5) {
+    var e = vec3f(0.045, 0.028, 0.030) + vec3f(0.12, 0.018, 0.008) * f.weather.y + vec3f(0.5, 0.6, 0.9) * f.weather.x * 0.5;
+    for (var k = 0u; k < u32(f.grade.z); k++) {
+      let l = f.lights[k];
+      let to = l.pos.xyz - at.xyz;
+      let d2 = dot(to, to);
+      let r2 = l.pos.w * l.pos.w;
+      if (d2 > r2) { continue; }
+      let cone = smoothstep(l.dir.w, mix(l.dir.w, 1.0, 0.35), dot(-to / sqrt(d2 + 0.01), l.dir.xyz));
+      e += l.col.rgb * pow(1.0 - d2 / r2, 2.0) / (1.0 + d2 * 0.004) * cone * 0.5;
+    }
+    c *= e;
+  }
+  // Fade puffs that would fill the lens.
+  let close = smoothstep(half_size * 0.4, half_size * 1.6 + 1.0, dist);
+  return Puff(f.vp * vec4f(p, 1.0), uv, vec4f(mix(c, fog(c, rel), 1.0 - hot), color.a * close), f32(id) * 0.71, hot);
+}
+@fragment fn fs_puff(p: Puff) -> @location(0) vec4f {
+  let r = length(p.uv);
+  let n = fbm(p.uv * 1.6 + p.seed * 7.0, 3);
+  let soft = smoothstep(1.0, 0.15, r + (n - 0.45) * 0.9);
+  let a = soft * p.color.a;
+  return vec4f(p.color.rgb * a * mix(1.0, 0.38, p.hot), a * mix(1.0, 0.6, p.hot));
+}
+
+// Edge samples can land just outside a triangle, so anything given to `pow` below is kept above zero.
+
+// Searchlights from the stage, sweeping in time with the music.
+@vertex fn vs_beam(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let uv = corner(i);
+  let k = f32(id);
+  let along = uv.y * 0.5 + 0.5;
+  let across = normalize(f.stage.xz - f.arena.xy - f.arena.zz * 0.5);
+  let side = vec3f(-across.y, 0.0, across.x);
+  let foot = f.stage.xyz + side * (k - 4.5) * 6.0 + vec3f(0, 34, 0);
+  let beat = f.weather.z;
+  let swing = sin(beat * 0.3927 + k * 1.9) * 0.75;
+  let nod = 0.35 + 0.35 * sin(beat * 0.19635 + k * 2.7);
+  let dir = normalize(vec3f(0, 1, 0) + side * swing - vec3f(across.x, 0.0, across.y) * nod);
+  let p = foot + dir * along * 1100.0 - f.cam.xyz;
+  let wide = normalize(cross(dir, normalize(p))) * max(mix(1.0, 26.0, along), length(p) * 0.0025);
+  let red = step(0.5, fract(k * 0.5 + floor(beat * 0.25) * 0.5));
+  let color = mix(vec3f(0.55, 0.62, 0.80), vec3f(1.1, 0.06, 0.03), red);
+  return Puff(f.vp * vec4f(p + wide * uv.x, 1.0), vec2f(uv.x, along), vec4f(color * (0.16 + 0.75 * f.weather.y), f.stage.w), k, 1.0);
+}
+@fragment fn fs_beam(p: Puff) -> @location(0) vec4f {
+  let edge = pow(max(1.0 - p.uv.x * p.uv.x, 0.0), 2.0);
+  let smoke = 0.55 + 0.9 * fbm(vec2f(p.uv.y * 24.0 - f.cam.w * 0.6, p.uv.x * 0.7 + p.seed * 3.0), 3);
+  let fall = pow(max(1.0 - p.uv.y, 0.0), 2.0) * smoothstep(0.0, 0.01, p.uv.y);
+  return vec4f(p.color.rgb * edge * smoke * fall * p.color.a, 0.0);
+}
+
+// A jagged bolt from cloud to ground at (right.w, up.w); forward.w is a different number for each strike.
+fn kink(step: f32) -> vec2f {
+  let s = f.forward.w * 17.0;
+  let a = vec2f(noise(vec2f(step * 0.9, s)), noise(vec2f(s + 40.0, step * 0.9))) - 0.5;
+  let b = vec2f(hash2(vec2f(step, s)), hash2(vec2f(s, step))) - 0.5;
+  return a * 260.0 + b * 38.0;
+}
+@vertex fn vs_bolt(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Puff {
+  let branch = f32(id);
+  let seg = f32(i / 6u);
+  let uv = corner(i % 6u);
+  let t = seg + uv.y * 0.5 + 0.5;
+  // Branches leave the main stroke part way down and head off sideways.
+  let start = branch * 6.0 + 2.0;
+  if (branch > 0.0 && t < start) { return Puff(nothing(), uv, vec4f(0), 0.0, 1.0); }
+  let height = mix(1900.0, 500.0, t / 32.0);
+  var xz = vec2f(f.right.w, f.up.w) + kink(t) * (1.0 - t / 40.0);
+  if (branch > 0.0) {
+    let away = (vec2f(hash2(vec2f(branch, f.forward.w)), hash2(vec2f(f.forward.w, branch))) - 0.5) * 70.0;
+    xz += away * (t - start) + (kink(t + branch * 50.0) - kink(start + branch * 50.0)) * 0.6;
+  }
+  let rel = vec3f(xz.x, height, xz.y) - f.cam.xyz;
+  let dist = length(rel);
+  let w = max(dist * 0.0028, 1.2) * select(1.0, 0.45, branch > 0.0);
+  let p = rel + normalize(f.right.xyz) * uv.x * w;
+  return Puff(f.vp * vec4f(p, 1.0), uv, vec4f(vec3f(3.0, 3.8, 6.5) * min(f.weather.x, 1.0) * select(1.0, 0.4, branch > 0.0), 1.0), 0.0, 1.0);
+}
+@fragment fn fs_bolt(p: Puff) -> @location(0) vec4f {
+  return vec4f(p.color.rgb * pow(max(1.0 - abs(p.uv.x), 0.0), 1.5), 0.0);
+}
+"#

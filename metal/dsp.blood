@@ -1,0 +1,124 @@
+namespace metal
+
+pub const SR: f32 = 48000.0
+pub const TAU: f32 = 6.28318531
+
+/// xorshift32. A zeroed state is replaced, so zeroed memory is a valid generator.
+@overflow(wrap)
+pub fn rnd(mut s: u32) -> u32 {
+    let x = if s == 0 { 0x9E3779B9 } else { s }
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    s = x
+    x
+}
+
+/// Uniform in [-1, 1).
+pub fn noise(mut s: u32) -> f32 {
+    (rnd(mut s) >> 8).to_f32() * 0.00000011920929 - 1.0
+}
+
+/// Uniform in [0, 1).
+pub fn unit(mut s: u32) -> f32 {
+    (rnd(mut s) >> 8).to_f32() * 0.000000059604645
+}
+
+/// Sine of a phase in cycles, `u >= 0`. Parabolic approximation, error under 0.1%.
+pub fn sin1(u: f32) -> f32 {
+    let t = u - std.f32.floor(u)
+    let x = 2.0 * t - 1.0
+    let y = 4.0 * x * (1.0 - x.abs())
+    -(0.775 * y + 0.225 * y * y.abs())
+}
+
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+/// Smooth saturator `x / sqrt(1 + x^2)`.
+pub fn sat(x: f32) -> f32 {
+    x / std.f32.sqrt(1.0 + x * x)
+}
+
+/// Flushes values that would decay into subnormals.
+pub fn tiny(x: f32) -> f32 {
+    if x.abs() < 0.000000000000001 { 0.0 } else { x }
+}
+
+/// One-pole low-pass coefficient for a cutoff in Hz.
+pub fn pole(hz: f32) -> f32 {
+    1.0 - std.f32.exp(-TAU * hz / SR)
+}
+
+/// Per-sample decay factor that falls by 60 dB in `seconds`.
+pub fn decay60(seconds: f32) -> f32 {
+    std.f32.exp(-6.9078 / (seconds * SR))
+}
+
+/// Envelope value `exp(-t / tau)`.
+pub fn fall(t: f32, tau: f32) -> f32 {
+    std.f32.exp(-t / tau)
+}
+
+/// Transposed direct form II biquad.
+@repr(C) @derive(Copy)
+pub struct Biquad {
+    b0: f32
+    b1: f32
+    b2: f32
+    a1: f32
+    a2: f32
+    z1: f32
+    z2: f32
+}
+
+pub fn Biquad.run(mut f: Biquad, x: f32) -> f32 {
+    let y = f.b0 * x + f.z1
+    f.z1 = tiny(f.b1 * x - f.a1 * y + f.z2)
+    f.z2 = tiny(f.b2 * x - f.a2 * y)
+    y
+}
+
+pub fn Biquad.reset(mut f: Biquad) {
+    f.z1 = 0.0
+    f.z2 = 0.0
+}
+
+fn Biquad.coeffs(mut f: Biquad, b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) {
+    let k = 1.0 / a0
+    f.b0 = b0 * k
+    f.b1 = b1 * k
+    f.b2 = b2 * k
+    f.a1 = a1 * k
+    f.a2 = a2 * k
+}
+
+pub fn Biquad.lowpass(mut f: Biquad, hz: f32, q: f32) {
+    let w = TAU * hz / SR
+    let c = std.f32.cos(w)
+    let al = std.f32.sin(w) / (2.0 * q)
+    f.coeffs((1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+}
+
+pub fn Biquad.highpass(mut f: Biquad, hz: f32, q: f32) {
+    let w = TAU * hz / SR
+    let c = std.f32.cos(w)
+    let al = std.f32.sin(w) / (2.0 * q)
+    f.coeffs((1.0 + c) * 0.5, -(1.0 + c), (1.0 + c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+}
+
+pub fn Biquad.bandpass(mut f: Biquad, hz: f32, q: f32) {
+    let w = TAU * hz / SR
+    let c = std.f32.cos(w)
+    let al = std.f32.sin(w) / (2.0 * q)
+    f.coeffs(al, 0.0, -al, 1.0 + al, -2.0 * c, 1.0 - al)
+}
+
+pub fn Biquad.peak(mut f: Biquad, hz: f32, q: f32, db: f32) {
+    let w = TAU * hz / SR
+    let c = std.f32.cos(w)
+    let al = std.f32.sin(w) / (2.0 * q)
+    let a = std.f32.pow(10.0, db / 40.0)
+    f.coeffs(1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a)
+}

@@ -1,0 +1,159 @@
+{
+  "heightScale": {
+    "metres": "v * 0.02 - 50",
+    "type": "u16le",
+    "compression": "gzip"
+  },
+  "axes": "x east, z south, y up; x = E - 1505680, z = 5386464 - N (EPSG:2193)",
+  "layers": {
+    "corridor": {
+      "x0": -27728,
+      "z0": -6016,
+      "width": 32768,
+      "depth": 26624,
+      "heights": {
+        "file": "corridor.h16.gz",
+        "width": 4096,
+        "height": 3328,
+        "metresPerSample": 8
+      },
+      "imagery": {
+        "files": [
+          "corridor_0_0.webp",
+          "corridor_1_0.webp",
+          "corridor_2_0.webp",
+          "corridor_3_0.webp",
+          "corridor_0_1.webp",
+          "corridor_1_1.webp",
+          "corridor_2_1.webp",
+          "corridor_3_1.webp"
+        ],
+        "columns": 4,
+        "rows": 2,
+        "tileWidth": 2048,
+        "tileHeight": 3328,
+        "metresPerPixel": 4
+      }
+    },
+    "westport": {
+      "x0": -23936,
+      "z0": 6656,
+      "width": 4096,
+      "depth": 4096,
+      "heights": {
+        "file": "westport.h16.gz",
+        "width": 2048,
+        "height": 2048,
+        "metresPerSample": 2
+      },
+      "imagery": {
+        "files": [
+          "westport.webp"
+        ],
+        "columns": 1,
+        "rows": 1,
+        "tileWidth": 4096,
+        "tileHeight": 4096,
+        "metresPerPixel": 1
+      }
+    },
+    "gorge": {
+      "x0": -20352,
+      "z0": 15616,
+      "width": 4096,
+      "depth": 4096,
+      "heights": {
+        "file": "gorge.h16.gz",
+        "width": 2048,
+        "height": 2048,
+        "metresPerSample": 2
+      },
+      "imagery": {
+        "files": [
+          "gorge.webp"
+        ],
+        "columns": 1,
+        "rows": 1,
+        "tileWidth": 4096,
+        "tileHeight": 4096,
+        "metresPerPixel": 1
+      }
+    },
+    "mine": {
+      "x0": -2048,
+      "z0": -2048,
+      "width": 4096,
+      "depth": 4096,
+      "heights": {
+        "file": "mine.h16.gz",
+        "width": 2048,
+        "height": 2048,
+        "metresPerSample": 2
+      },
+      "imagery": {
+        "files": [
+          "mine.webp"
+        ],
+        "columns": 1,
+        "rows": 1,
+        "tileWidth": 4096,
+        "tileHeight": 4096,
+        "metresPerPixel": 1
+      }
+    },
+    "arena": {
+      "x0": -200,
+      "z0": -1808,
+      "width": 1024,
+      "depth": 1024,
+      "heights": {
+        "layer": "mine"
+      },
+      "imagery": {
+        "files": [
+          "arena.webp"
+        ],
+        "columns": 1,
+        "rows": 1,
+        "tileWidth": 4096,
+        "tileHeight": 4096,
+        "metresPerPixel": 0.25
+      },
+      "flatCircle": {
+        "x": 407,
+        "z": -1289,
+        "radius": 150,
+        "height": 640.6,
+        "heightMin": 623.7,
+        "heightMax": 650.1,
+        "heightStd": 5.8,
+        "medianSlopeDeg": 4.3,
+        "fractionUnder8Deg": 0.63
+      }
+    }
+  },
+  "sources": [
+    {
+      "title": "West Coast LiDAR 1m DEM (2020-2024)",
+      "url": "https://nz-elevation.s3.ap-southeast-2.amazonaws.com/west-coast/west-coast_2020-2022/dem_1m/2193/collection.json",
+      "licence": "CC BY 4.0",
+      "licensor": "West Coast Regional Council",
+      "host": "Toitū Te Whenua Land Information New Zealand"
+    },
+    {
+      "title": "West Coast LiDAR 1m DSM (2020-2024)",
+      "url": "https://nz-elevation.s3.ap-southeast-2.amazonaws.com/west-coast/west-coast_2020-2022/dsm_1m/2193/collection.json",
+      "licence": "CC BY 4.0",
+      "licensor": "West Coast Regional Council",
+      "host": "Toitū Te Whenua Land Information New Zealand"
+    },
+    {
+      "title": "West Coast 0.2m Rural Aerial Photos (2024-2026)",
+      "url": "https://nz-imagery.s3.ap-southeast-2.amazonaws.com/west-coast/west-coast_2024-2026_0.2m/rgb/2193/collection.json",
+      "licence": "CC BY 4.0",
+      "licensor": "West Coast Regional Council",
+      "host": "Toitū Te Whenua Land Information New Zealand"
+    }
+  ],
+  "attribution": "LiDAR elevation (2020-2024) and aerial photos (2024-2026) © West Coast Regional Council, hosted by Toitū Te Whenua LINZ, CC BY 4.0 (creativecommons.org/licenses/by/4.0). Resampled, recoloured and sea filled in."
+}

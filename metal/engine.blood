@@ -1,0 +1,802 @@
+namespace metal
+
+const PALM: u8 = 'p'
+const CHORD: u8 = 'o'
+const TRITONE: u8 = 'd'
+const CLUSTER: u8 = 'c'
+const TREMOLO: u8 = 't'
+const SQUEAL: u8 = 'q'
+const CHOKE: u8 = '.'
+const HOLD: u8 = '-'
+
+/// Low B of a seven-string.
+const LOW_B: f32 = 61.735
+const SILENCE: u32 = 23904
+const LOOKAHEAD: u64 = 96
+const CEILING: f32 = 0.77
+
+pub const BUS_GUITAR: u32 = 1
+pub const BUS_BASS: u32 = 2
+pub const BUS_DRUMS: u32 = 4
+pub const BUS_LEAD: u32 = 8
+pub const BUS_VOCAL: u32 = 16
+pub const BUS_AMBIENCE: u32 = 32
+pub const BUS_SFX: u32 = 64
+pub const BUS_BEDS: u32 = 128
+
+@repr(C) @derive(Copy)
+pub struct Stereo {
+    l: f32
+    r: f32
+}
+
+@repr(C)
+pub struct Take {
+    strings: [String6; 3]
+    wait: u32
+    art: u32
+    note: u32
+    // The picking hand after the amp: a level that falls from 1 to `floor`.
+    env: f32
+    floor: f32
+    fall: f32
+    level: f32
+}
+
+/// Smoothed controls: `set` is the target, `now` follows it.
+@repr(C) @derive(Copy)
+pub struct Knob {
+    set: f32
+    now: f32
+}
+
+@repr(C)
+pub struct State {
+    seed: u32
+    ready: u32
+    mask: u32
+    pos: u32
+    silence: u32
+    dropped: u32
+    clock: u32
+
+    distance: Knob
+    occlusion: Knob
+    dark: Knob
+    engines: Knob
+    horde: Knob
+    master: Knob
+
+    fir: Fir
+    amp: [Amp; 3]
+    take: [Take; 2]
+
+    bass_hz: f32
+    bass_phase: f32
+    bass_env: f32
+    bass_decay: f32
+    bass_lp: [Biquad; 2]
+    bass_eq: Biquad
+
+    lead_hz: f32
+    lead_to: f32
+    lead_phase: f32
+    lead_env: f32
+    lead_on: u32
+    lead_dive: u32
+    lead_glide: f32
+    lead_vib: f32
+    lead_cut: Biquad
+    lead_echo: [f32; 16384]
+    lead_at: u32
+
+    growl_left: u32
+    growl_len: u32
+    growl_phase: f32
+    growl_sub: f32
+    growl_env: f32
+    growl: [Biquad; 3]
+    growl_vowel: u32
+
+    voices: [Voice; 40]
+    next_voice: u32
+    kick_env: f32
+    kick_out: f32
+    duck: f32
+
+    lp: [Biquad; 4]
+    echo: [f32; 131072]
+    echo_at: u32
+    echo_lp: f32
+    far_gain: f32
+    far_gain_to: f32
+    far_width: f32
+    far_send: f32
+
+    gust: f32
+    gust_to: f32
+    gust_left: u32
+    wind: [Biquad; 2]
+    surf_phase: [f32; 2]
+    surf_lp: [f32; 4]
+    gull_left: u32
+
+    engine_phase: [f32; 4]
+    engine_lp: [f32; 3]
+
+    horde_phase: [f32; 6]
+    horde_hz: [f32; 6]
+    horde_to: [f32; 6]
+    horde_f: [Biquad; 6]
+
+    dc: [Biquad; 2]
+    hold_gain: f32
+    hold: u32
+    gain: f32
+    delay: [Stereo; 128]
+    delay_at: u32
+
+    gen: Gen
+    bank: [f32; 899200]
+}
+
+pub fn State.setup(mut g: State, seed: u32) {
+    g.seed = seed ^ 0x51F1C0DE
+    g.gen.seed = 0x0BADF00D
+    g.mask = 255
+    g.distance = Knob { set: 1.0, now: 1.0 }
+    g.master = Knob { set: 1.0, now: 1.0 }
+    g.fir.design()
+    // Slightly different amps and cabinets widen the two takes.
+    g.amp[0].voice(9.0, 1.0)
+    g.amp[1].voice(10.5, 1.07)
+    g.amp[2].voice(5.0, 1.15)
+    g.bass_lp[0].lowpass(1900.0, 0.7)
+    g.bass_lp[1].lowpass(2400.0, 0.8)
+    g.bass_eq.peak(750.0, 0.9, 4.0)
+    g.lead_cut.highpass(320.0, 0.7)
+    g.wind[0].bandpass(480.0, 1.1)
+    g.wind[1].bandpass(620.0, 1.3)
+    g.dc[0].highpass(28.0, 0.7)
+    g.dc[1].highpass(28.0, 0.7)
+    g.hold_gain = 1.0
+    g.gain = 1.0
+    g.gull_left = 48000
+    g.lead_hz = 500.0
+    g.lead_to = 500.0
+    for i in 0..6u64 {
+        g.horde_hz[i] = 70.0 + 18.0 * i.to_f32()
+        g.horde_to[i] = g.horde_hz[i]
+    }
+    let formants: [f32; 6] = [330.0, 800.0, 520.0, 1150.0, 420.0, 950.0]
+    for i in 0..6u64 { g.horde_f[i].bandpass(formants[i], 4.0) }
+    g.retune()
+}
+
+/// Plays bank sample `id`. `pan` is -1..1, `rate` is the playback speed.
+pub fn State.play(mut g: State, id: u32, bus: u32, gain: f32, pan: f32, rate: f32) {
+    let slot = g.next_voice.to_u64()
+    for i in 0..40u64 {
+        let k = (g.next_voice.to_u64() + i) % 40
+        if g.voices[k].live == 0 {
+            slot = k
+            break
+        }
+    }
+    g.next_voice = ((slot + 1) % 40).to_u32()
+    let p = clampf(pan, -1.0, 1.0)
+    g.voices[slot] = Voice {
+        live: 1,
+        id,
+        bus,
+        pos: 0.0,
+        rate,
+        left: gain * std.f32.sqrt(0.5 * (1.0 - p)),
+        right: gain * std.f32.sqrt(0.5 * (1.0 + p)),
+    }
+}
+
+fn State.drum(mut g: State, id: u32, gain: f32, pan: f32) {
+    let rate = 0.99 + 0.02 * unit(mut g.seed)
+    let vel = gain * (0.9 + 0.1 * unit(mut g.seed))
+    if id == KICK { g.kick_env = 1.0 }
+    g.play(id, BUS_DRUMS, vel, pan, rate)
+}
+
+fn semitones(n: f32) -> f32 {
+    std.f32.exp2(n / 12.0)
+}
+
+/// One guitarist plays a token.
+fn State.strum(mut g: State, k: u64) {
+    let art = g.take[k].art.to_u8()
+    let note = g.take[k].note
+    if art == CHOKE {
+        for i in 0..3u64 { g.take[k].strings[i].stop() }
+        g.shape(k, 0.0, 0.0, 0.008)
+        return
+    }
+    let detune: f32 = if k == 0 { 0.9978 } else { 1.0022 }
+    let hz = LOW_B * semitones(note.to_f32()) * detune
+    let vel = 0.85 + 0.15 * unit(mut g.seed)
+    let muted = art == PALM
+    if muted {
+        g.shape(k, 1.2, 0.10, 0.052)
+    } else if art == TREMOLO {
+        g.shape(k, 1.0, 0.55, 0.035)
+    } else {
+        g.shape(k, 1.05, 0.8, 0.4)
+    }
+    let second: f32 = if art == TRITONE { 6.0 } else if art == CLUSTER { 1.0 } else { 7.0 }
+    g.take[k].strings[0].pluck(hz, vel, muted, mut g.seed)
+    if art == TREMOLO {
+        // Single picked notes, with a quiet octave for body.
+        g.take[k].strings[1].pluck(hz * 2.0, vel * 0.22, false, mut g.seed)
+        g.take[k].strings[2].stop()
+    } else {
+        g.take[k].strings[1].pluck(hz * semitones(second), vel * 0.7, muted, mut g.seed)
+        let top: f32 = if art == CLUSTER { 13.0 } else { 12.0 }
+        g.take[k].strings[2].pluck(hz * semitones(top), vel * if muted { 0.3 } else { 0.5 }, muted, mut g.seed)
+    }
+}
+
+fn State.shape(mut g: State, k: u64, peak: f32, floor: f32, tau: f32) {
+    g.take[k].env = peak
+    g.take[k].floor = floor
+    g.take[k].fall = std.f32.exp(-1.0 / (tau * SR))
+}
+
+fn State.pick(mut g: State, k: u64) -> f32 {
+    let floor = g.take[k].floor
+    g.take[k].env = floor + tiny(g.take[k].env - floor) * g.take[k].fall
+    g.take[k].level = tiny(g.take[k].level + (g.take[k].env - g.take[k].level) * 0.02)
+    g.take[k].level
+}
+
+fn State.lead_play(mut g: State, semi: f32, glide: f32, fresh: bool) {
+    g.lead_to = LOW_B * 4.0 * semitones(semi)
+    g.lead_glide = glide
+    if fresh { g.lead_env = 1.0 }
+    g.lead_on = 1
+}
+
+fn State.growl_start(mut g: State, len: u32, vowel: u32) {
+    g.growl_left = len
+    g.growl_len = len
+    g.growl_vowel = vowel
+}
+
+/// Triggers everything that starts on the sixteenth at `g.pos`.
+fn State.step(mut g: State) {
+    let n = g.pos / STEP
+    let step = n % 16
+    let bar = n / 16
+    let s = section(bar)
+    let t = token(s, step)
+    let attack = t.art != HOLD && t.art != CHOKE
+
+    // Guitars: a squeal keeps the chord ringing underneath.
+    if t.art != HOLD {
+        let art = if t.art == SQUEAL { CHORD } else { t.art }
+        let second: u32 = if s.kind == HARMONY { 3 } else { 0 }
+        g.take[0].art = art.to_u32()
+        g.take[0].note = t.note
+        g.strum(0)
+        g.take[1].art = art.to_u32()
+        g.take[1].note = t.note + second
+        g.take[1].wait = 90 + rnd(mut g.seed) % 140
+    }
+
+    // Bass doubles the root an octave down.
+    if t.art == CHOKE {
+        g.bass_decay = decay60(0.04)
+    } else if attack {
+        g.bass_hz = LOW_B * 0.5 * semitones((t.note % 12).to_f32())
+        g.bass_env = 1.0
+        g.bass_decay = decay60(if t.art == PALM { 0.45 } else { 4.0 })
+    }
+
+    let fill = s.bar == s.bars - 1 && step >= 10
+    let phrase = step == 0 && s.bar % 4 == 0
+    if phrase { g.drum(CRASH, 0.48, if s.bar % 8 == 0 { -0.55 } else { 0.55 }) }
+    if fill && s.kind != BUILD {
+        let toms: [u32; 6] = [SNARE, SNARE, TOM_HI, TOM_HI, TOM_MID, TOM_LOW]
+        let pans: [f32; 6] = [0.0, 0.0, -0.35, -0.2, 0.15, 0.45]
+        let i = (step - 10).to_u64()
+        g.drum(toms[i], 0.55, pans[i])
+        g.drum(KICK, 0.8, 0.0)
+    } else if s.kind == SLAM || s.kind == BREAKDOWN {
+        if attack { g.drum(KICK, 0.95, 0.0) }
+        // Half time: one huge backbeat in the middle of the bar.
+        if step == 8 { g.drum(SNARE, 0.85, 0.0) }
+        if s.kind == SLAM && step % 4 == 0 && !phrase { g.drum(CHINA, 0.34, 0.5) }
+        if s.kind == BREAKDOWN && step % 8 == 0 && !phrase { g.drum(CHINA, 0.4, -0.45) }
+        // The second half of the slam adds double-kick bursts.
+        if s.bar >= 8 && s.bar % 2 == 1 && step >= 12 { g.drum(KICK, 0.7, 0.0) }
+    } else if s.kind == TREM || s.kind == HARMONY {
+        // Blast beat.
+        if step % 2 == 0 {
+            g.drum(KICK, 0.8, 0.0)
+            g.drum(HAT, 0.28, 0.4)
+        } else {
+            g.drum(SNARE, 0.55, 0.0)
+        }
+    } else if s.kind == VERSE {
+        g.drum(KICK, if t.art == PALM { 0.8 } else { 0.68 }, 0.0)
+        if step == 4 || step == 12 { g.drum(SNARE, 0.8, 0.0) }
+        if step % 2 == 0 { g.drum(HAT, 0.3, 0.4) }
+        if step == 0 && !phrase { g.drum(CHINA, 0.36, 0.5) }
+    } else if s.kind == BUILD {
+        if s.bar < 4 {
+            if step % 4 == 0 { g.drum(KICK, 0.9, 0.0) }
+            if step % 8 == 0 || step % 8 == 3 || step % 8 == 6 {
+                g.drum(if step < 8 { TOM_LOW } else { TOM_MID }, 0.65, if step < 8 { 0.4 } else { -0.3 })
+            }
+        } else {
+            let every: u32 = if s.bar < 6 { 4 } else if s.bar < 7 { 2 } else { 1 }
+            if step % (if s.bar < 6 { 2 } else { 1 }) == 0 { g.drum(KICK, 0.75, 0.0) }
+            if step % every == 0 { g.drum(SNARE, 0.35 + 0.03 * step.to_f32(), 0.0) }
+        }
+    } else {
+        g.drum(KICK, 0.7, 0.0)
+        if step == 4 || step == 12 { g.drum(SNARE, 0.8, 0.0) }
+        if step % 2 == 0 { g.drum(HAT, 0.3, 0.4) }
+        if step == 0 && s.bar % 2 == 0 && !phrase { g.drum(CHINA, 0.34, -0.5) }
+    }
+
+    // Lead.
+    if s.kind == SOLO {
+        if s.bar < 12 {
+            // Held, bent notes break up the runs.
+            let held = s.bar % 4 == 3 && step >= 8
+            if !held {
+                g.lead_play(solo_note(s.bar, step).to_f32(), 0.02, true)
+            } else if step == 8 {
+                g.lead_play(solo_note(s.bar, step).to_f32() + 12.0, 0.0007, true)
+            }
+        } else if s.bar < 14 {
+            let top = 18.0 + ((s.bar - 12) * 3).to_f32()
+            g.lead_play(top + (step % 2).to_f32(), 0.03, step % 4 == 0)
+        } else if s.bar == 14 && step == 0 {
+            g.lead_play(31.0, 0.004, true)
+        } else if s.bar == 14 && step == 8 {
+            g.lead_dive = 1
+        }
+    } else if t.art == SQUEAL {
+        g.lead_play(31.0, 0.0015, true)
+    } else if s.kind == BREAKDOWN && attack {
+        g.lead_on = 0
+    } else if s.kind != BREAKDOWN && step == 0 && s.bar == 0 {
+        g.lead_on = 0
+    }
+    if s.kind != SOLO { g.lead_dive = 0 }
+
+    // Growls, sparingly.
+    if step == 0 && (s.kind == SLAM || s.kind == BREAKDOWN) && s.bar % 4 == 2 {
+        g.growl_start(STEP * 14, (s.bar / 4) % 3)
+    }
+    if step == 0 && s.kind == VERSE && s.bar % 8 == 4 { g.growl_start(STEP * 7, 1) }
+}
+
+fn saw(p: f32, dp: f32) -> f32 {
+    let y = 2.0 * p - 1.0
+    // PolyBLEP correction at the wrap.
+    if p < dp {
+        let t = p / dp
+        y - (t + t - t * t - 1.0)
+    } else if p > 1.0 - dp {
+        let t = (p - 1.0) / dp
+        y - (t * t + t + t + 1.0)
+    } else {
+        y
+    }
+}
+
+fn State.bass(mut g: State) -> f32 {
+    g.bass_env = tiny(g.bass_env * g.bass_decay)
+    let dp = g.bass_hz / SR
+    let p = g.bass_phase + dp
+    g.bass_phase = p - std.f32.floor(p)
+    let raw = saw(g.bass_phase, dp) * 0.8 + sin1(g.bass_phase) * 0.9
+    let driven = sat(raw * g.bass_env * 2.6)
+    let e = g.bass_eq.run(driven)
+    let l = g.bass_lp[0].run(e)
+    let body = g.bass_lp[1].run(l)
+    body * 0.8 + sin1(g.bass_phase) * g.bass_env * 0.24
+}
+
+fn State.lead(mut g: State) -> f32 {
+    if g.lead_dive != 0 {
+        // Three octaves in about two seconds.
+        g.lead_to = tiny(g.lead_to * 0.999978)
+        g.lead_glide = 0.01
+    }
+    g.lead_hz += (g.lead_to - g.lead_hz) * g.lead_glide
+    g.lead_env = if g.lead_on != 0 { tiny(g.lead_env * 0.999992) } else { tiny(g.lead_env * 0.998) }
+    let v = g.lead_vib + 6.3 / SR
+    g.lead_vib = v - std.f32.floor(v)
+    let hz = g.lead_hz * (1.0 + 0.017 * sin1(g.lead_vib))
+    let dp = hz / SR
+    let p = g.lead_phase + dp
+    g.lead_phase = p - std.f32.floor(p)
+    let raw = saw(g.lead_phase, dp) + 0.4 * sin1(g.lead_phase * 2.0)
+    let amped = g.amp[2].step(g.fir, raw * g.lead_env * 0.35)
+    let dry = g.lead_cut.run(amped)
+    let at = g.lead_at.to_u64()
+    let wet = g.lead_echo[(at + 16384 - 11250) & 16383]
+    g.lead_echo[at] = tiny(dry + wet * 0.35)
+    g.lead_at = ((at + 1) & 16383).to_u32()
+    dry + wet * 0.3
+}
+
+/// A formant growl: a rough, subharmonic buzz and breath through moving resonances.
+fn State.growl_run(mut g: State) -> f32 {
+    if g.growl_left == 0 { return 0.0 }
+    let u = 1.0 - g.growl_left.to_f32() / g.growl_len.to_f32()
+    if g.growl_left % 64 == 0 {
+        let v = g.growl_vowel
+        let open = sin1(u * 0.5)
+        let f1: f32 = if v == 0 { 320.0 + 300.0 * open } else if v == 1 { 560.0 - 180.0 * u } else { 300.0 + 180.0 * open }
+        let f2: f32 = if v == 0 { 740.0 + 300.0 * open } else if v == 1 { 1100.0 - 350.0 * u } else { 900.0 - 200.0 * u }
+        g.growl[0].bandpass(f1, 5.0)
+        g.growl[1].bandpass(f2, 6.0)
+        g.growl[2].bandpass(2300.0, 4.0)
+    }
+    g.growl_left -= 1
+    let hz = 82.0 - 24.0 * u + 7.0 * noise(mut g.seed)
+    let p = g.growl_phase + hz / SR
+    g.growl_phase = p - std.f32.floor(p)
+    let q = g.growl_sub + hz * 0.5 / SR
+    g.growl_sub = q - std.f32.floor(q)
+    let buzz = (1.0 - 2.0 * g.growl_phase) * (0.65 + 0.35 * sin1(g.growl_sub))
+    let src = buzz + noise(mut g.seed) * 0.55
+    let env = clampf(u * 12.0, 0.0, 1.0) * clampf((1.0 - u) * 6.0, 0.0, 1.0)
+    let y = g.growl[0].run(src) * 1.4 + g.growl[1].run(src) * 1.0 + g.growl[2].run(src) * 0.35
+    sat(y * 3.0) * env
+}
+
+fn State.ambience(mut g: State) -> Stereo {
+    let calm = 1.0 - g.dark.now
+    let y = Stereo { l: 0.0, r: 0.0 }
+    if calm <= 0.001 || g.dropped != 0 { return y }
+    let periods: [f32; 2] = [8.3, 11.9]
+    for i in 0..2u64 {
+        let p = g.surf_phase[i] + 1.0 / (periods[i] * SR)
+        g.surf_phase[i] = p - std.f32.floor(p)
+        // A wave builds slowly, breaks, then hisses away.
+        let u = g.surf_phase[i]
+        let swell = if u < 0.55 { (u / 0.55) * (u / 0.55) } else { (1.0 - (u - 0.55) / 0.45) * (1.0 - (u - 0.55) / 0.45) }
+        let c = 0.02 + 0.16 * swell
+        g.surf_lp[i] += c * (noise(mut g.seed) - g.surf_lp[i])
+        g.surf_lp[i + 2] += 0.3 * (g.surf_lp[i] - g.surf_lp[i + 2])
+        let w = g.surf_lp[i + 2] * (0.06 + swell)
+        if i == 0 {
+            y.l += w * 0.20
+            y.r += w * 0.07
+        } else {
+            y.l += w * 0.07
+            y.r += w * 0.20
+        }
+    }
+    let gust = 0.25 + g.gust
+    y.l += g.wind[0].run(noise(mut g.seed)) * gust * 0.055
+    y.r += g.wind[1].run(noise(mut g.seed)) * gust * 0.055
+    y.l *= calm
+    y.r *= calm
+    y
+}
+
+fn State.beds(mut g: State) -> Stereo {
+    let y = Stereo { l: 0.0, r: 0.0 }
+    let e = g.engines.now
+    if e > 0.001 {
+        let rev = 1.0 + 0.35 * e
+        let hz: [f32; 4] = [31.0 * rev, 46.7 * rev, 7.75 * rev, 11.6 * rev]
+        for i in 0..4u64 {
+            let p = g.engine_phase[i] + hz[i] / SR
+            g.engine_phase[i] = p - std.f32.floor(p)
+        }
+        let a = (2.0 * g.engine_phase[0] - 1.0) * (0.6 + 0.4 * sin1(g.engine_phase[2]))
+        let b = (2.0 * g.engine_phase[1] - 1.0) * (0.6 + 0.4 * sin1(g.engine_phase[3]))
+        g.engine_lp[0] += 0.035 * (sat((a + b) * 2.2) - g.engine_lp[0])
+        g.engine_lp[1] += 0.012 * (noise(mut g.seed) - g.engine_lp[1])
+        g.engine_lp[2] += 0.06 * (g.engine_lp[0] - g.engine_lp[2])
+        let thump = g.engine_lp[2] * 0.55 + g.engine_lp[1] * (0.8 + 0.5 * sin1(g.engine_phase[2] * 4.0))
+        y.l += thump * e * 0.42 + g.engine_lp[0] * a * e * 0.05
+        y.r += thump * e * 0.42 + g.engine_lp[0] * b * e * 0.05
+    }
+    let h = g.horde.now
+    if h > 0.001 {
+        let group: [f32; 3] = [0.0, 0.0, 0.0]
+        for i in 0..6u64 {
+            g.horde_hz[i] += (g.horde_to[i] - g.horde_hz[i]) * 0.00005
+            if rnd(mut g.seed) % 48000 == 0 { g.horde_to[i] = 62.0 + 115.0 * unit(mut g.seed) }
+            let p = g.horde_phase[i] + g.horde_hz[i] / SR
+            g.horde_phase[i] = p - std.f32.floor(p)
+            // Each throat swells and fades at a rate set by its own pitch drift.
+            let swell = 0.55 + 0.45 * sin1(g.horde_phase[i] * 0.013 + (g.horde_to[i] - g.horde_hz[i]) * 0.02)
+            group[i % 3] += (2.0 * g.horde_phase[i] - 1.0) * swell + noise(mut g.seed) * 0.25
+        }
+        for k in 0..3u64 {
+            let v = g.horde_f[k * 2].run(group[k]) + 0.7 * g.horde_f[k * 2 + 1].run(group[k])
+            let side = k.to_f32() * 0.5 - 0.5
+            y.l += v * h * 0.16 * (1.0 - side)
+            y.r += v * h * 0.16 * (1.0 + side)
+        }
+    }
+    y
+}
+
+/// Retargets the distance filters and gains from the smoothed controls.
+pub fn State.retune(mut g: State) {
+    let d = if g.dropped != 0 { 0.0 } else { g.distance.now }
+    let o = if g.dropped != 0 { 0.0 } else { g.occlusion.now }
+    let near = 1.0 - d
+    let cut = 95.0 * std.f32.pow(190.0, std.f32.pow(near, 1.7))
+    if o > 0.0 { cut *= std.f32.pow(170.0 / (if cut > 170.0 { cut } else { 170.0 }), o * 0.92) }
+    g.lp[0].lowpass(cut, 0.54)
+    g.lp[1].lowpass(cut, 1.3)
+    g.lp[2].lowpass(cut, 0.54)
+    g.lp[3].lowpass(cut, 1.3)
+    let db = -30.0 * std.f32.pow(d, 0.7) - 6.0 * o - 4.0
+    let ride = 1.0 + d * (g.gust * 1.7 - 0.85)
+    g.far_gain_to = if g.dropped != 0 { 1.0 } else { std.f32.pow(10.0, db / 20.0) * ride }
+    g.far_width = near
+    g.far_send = if g.dropped != 0 { 0.0 } else { 0.55 * o + 0.12 * d }
+}
+
+/// Housekeeping every 64 samples.
+fn State.control(mut g: State) {
+    if g.gust_left == 0 {
+        g.gust_to = unit(mut g.seed)
+        g.gust_left = 500 + rnd(mut g.seed) % 1100
+    }
+    g.gust_left -= 1
+    g.gust += (g.gust_to - g.gust) * 0.0025
+    g.distance.now += (g.distance.set - g.distance.now) * 0.008
+    g.occlusion.now += (g.occlusion.set - g.occlusion.now) * 0.008
+    g.retune()
+    if g.dropped == 0 && g.dark.now < 0.9 {
+        if g.gull_left < 64 {
+            g.gull_left = 96000 + rnd(mut g.seed) % 300000
+            let pan = noise(mut g.seed) * 0.9
+            let far = unit(mut g.seed)
+            g.play(GULL, BUS_AMBIENCE, 0.035 + 0.075 * far, pan, 0.85 + 0.3 * unit(mut g.seed))
+        }
+        g.gull_left -= 64
+    }
+}
+
+fn State.on(g: State, bus: u32) -> f32 {
+    if g.mask & bus != 0 { 1.0 } else { 0.0 }
+}
+
+/// Mixes one frame before the limiter.
+fn State.frame(mut g: State) -> Stereo {
+    if g.clock % 64 == 0 { g.control() }
+    g.clock = (g.clock + 1) % 64
+    g.dark.now += (g.dark.set - g.dark.now) * 0.0002
+    g.engines.now += (g.engines.set - g.engines.now) * 0.0004
+    g.horde.now += (g.horde.set - g.horde.now) * 0.0002
+    g.master.now += (g.master.set - g.master.now) * 0.001
+
+    if g.pos % STEP == 0 { g.step() }
+    g.pos = if g.pos + 1 >= LOOP { 0 } else { g.pos + 1 }
+    if g.take[1].wait != 0 {
+        g.take[1].wait -= 1
+        if g.take[1].wait == 0 { g.strum(1) }
+    }
+
+    // Guitars, hard left and right.
+    let di: [f32; 2] = [0.0, 0.0]
+    for k in 0..2u64 {
+        for i in 0..3u64 { di[k] += g.take[k].strings[i].step() }
+    }
+    let vl = g.pick(0)
+    let vr = g.pick(1)
+    let gl = g.amp[0].step(g.fir, di[0] * 0.5) * vl * g.on(BUS_GUITAR)
+    let gr = g.amp[1].step(g.fir, di[1] * 0.5) * vr * g.on(BUS_GUITAR)
+    let bass = g.bass() * g.on(BUS_BASS)
+    let lead = g.lead() * g.on(BUS_LEAD)
+    let growl = g.growl_run() * g.on(BUS_VOCAL)
+
+    let drums = Stereo { l: 0.0, r: 0.0 }
+    let fx = Stereo { l: 0.0, r: 0.0 }
+    let birds = Stereo { l: 0.0, r: 0.0 }
+    for i in 0..40u64 {
+        if g.voices[i].live == 0 { continue }
+        let v = g.voices[i]
+        let at = v.pos.to_u32()
+        if at + 1 >= sample_len(v.id) {
+            g.voices[i].live = 0
+            continue
+        }
+        let k = (sample_start(v.id) + at).to_u64()
+        let frac = v.pos - at.to_f32()
+        let x = g.bank[k] + (g.bank[k + 1] - g.bank[k]) * frac
+        g.voices[i].pos = v.pos + v.rate
+        if v.bus == BUS_DRUMS {
+            drums.l += x * v.left
+            drums.r += x * v.right
+        } else if v.bus == BUS_AMBIENCE {
+            birds.l += x * v.left
+            birds.r += x * v.right
+        } else {
+            fx.l += x * v.left
+            fx.r += x * v.right
+        }
+    }
+
+    g.kick_env *= 0.99983
+    g.kick_env = tiny(g.kick_env)
+    g.kick_out += (g.kick_env - g.kick_out) * 0.01
+
+    let dm = g.on(BUS_DRUMS) * 0.66
+    let ml = gl * 0.35 + gr * 0.025 + bass * 0.20 + lead * 0.17 + growl * 0.085 + drums.l * dm
+    let mr = gr * 0.35 + gl * 0.025 + bass * 0.20 + lead * 0.15 + growl * 0.085 + drums.r * dm
+
+    // Distance: after the drop the music goes straight through.
+    if g.dropped == 0 {
+        let mid = 0.5 * (ml + mr)
+        let side = 0.5 * (ml - mr) * g.far_width
+        let a = g.lp[0].run(mid + side)
+        ml = g.lp[1].run(a)
+        let b = g.lp[2].run(mid - side)
+        mr = g.lp[3].run(b)
+    }
+    g.far_gain += (g.far_gain_to - g.far_gain) * 0.002
+    ml *= g.far_gain
+    mr *= g.far_gain
+
+    // The mountain echo.
+    let at = g.echo_at.to_u64()
+    let el = g.echo[(at + 131072 - 20600) & 131071] + 0.6 * g.echo[(at + 131072 - 63100) & 131071]
+    let er = g.echo[(at + 131072 - 34300) & 131071] + 0.55 * g.echo[(at + 131072 - 87900) & 131071]
+    g.echo_lp = tiny(g.echo_lp + 0.055 * (0.5 * (ml + mr) * g.far_send + 0.22 * (el + er) - g.echo_lp))
+    g.echo[at] = g.echo_lp
+    g.echo_at = ((at + 1) & 131071).to_u32()
+    ml += el
+    mr += er
+
+    g.duck = tiny(g.duck * 0.99996)
+    let under = 1.0 - 0.5 * g.duck
+    let amb = g.ambience()
+    let bed = g.beds()
+    let am = g.on(BUS_AMBIENCE)
+    let sm = g.on(BUS_SFX) * 0.75
+    let bm = g.on(BUS_BEDS)
+    Stereo {
+        l: ml * under + (amb.l + birds.l) * am + fx.l * sm + bed.l * bm * under,
+        r: mr * under + (amb.r + birds.r) * am + fx.r * sm + bed.r * bm * under,
+    }
+}
+
+/// Soft knee above 0.6, then a short look-ahead peak limiter.
+fn State.limit(mut g: State, x: Stereo) -> Stereo {
+    let pre = g.master.now * 0.66
+    let l = knee(g.dc[0].run(x.l) * pre)
+    let r = knee(g.dc[1].run(x.r) * pre)
+    let peak = if l.abs() > r.abs() { l.abs() } else { r.abs() }
+    let need = if peak > CEILING { CEILING / peak } else { 1.0 }
+    if need < g.hold_gain {
+        g.hold_gain = need
+        g.hold = LOOKAHEAD.to_u32()
+    } else if g.hold > 0 {
+        g.hold -= 1
+    } else {
+        g.hold_gain += (need - g.hold_gain) * 0.0006
+    }
+    g.gain += (g.hold_gain - g.gain) * 0.06
+    let at = g.delay_at.to_u64()
+    let old = g.delay[(at + 128 - LOOKAHEAD) & 127]
+    g.delay[at] = Stereo { l, r }
+    g.delay_at = ((at + 1) & 127).to_u32()
+    Stereo { l: clampf(old.l * g.gain, -CEILING, CEILING), r: clampf(old.r * g.gain, -CEILING, CEILING) }
+}
+
+fn knee(x: f32) -> f32 {
+    let a = x.abs()
+    if a <= 0.6 { return x }
+    let y = 0.6 + 0.55 * sat((a - 0.6) / 0.55)
+    if x < 0.0 { -y } else { y }
+}
+
+/// Silences every tail, so the drop starts from nothing.
+fn State.mute(mut g: State) {
+    for i in 0..40u64 { g.voices[i].live = 0 }
+    for k in 0..2u64 {
+        g.take[k].wait = 0
+        g.take[k].env = 0.0
+        g.take[k].floor = 0.0
+        g.take[k].level = 0.0
+        for i in 0..3u64 { g.take[k].strings[i].clear() }
+    }
+    for k in 0..3u64 { g.amp[k].clear() }
+    for i in 0..131072u64 { g.echo[i] = 0.0 }
+    for i in 0..16384u64 { g.lead_echo[i] = 0.0 }
+    for i in 0..128u64 { g.delay[i] = Stereo { l: 0.0, r: 0.0 } }
+    for i in 0..4u64 { g.lp[i].reset() }
+    for i in 0..2u64 {
+        g.bass_lp[i].reset()
+        g.dc[i].reset()
+    }
+    g.bass_eq.reset()
+    g.lead_cut.reset()
+    for i in 0..3u64 { g.growl[i].reset() }
+    for i in 0..6u64 { g.horde_f[i].reset() }
+    g.echo_lp = 0.0
+    g.bass_env = 0.0
+    g.lead_env = 0.0
+    g.lead_on = 0
+    g.lead_dive = 0
+    g.growl_left = 0
+    g.kick_env = 0.0
+    g.kick_out = 0.0
+    g.duck = 0.0
+    g.hold_gain = 1.0
+    g.hold = 0
+    g.gain = 1.0
+}
+
+pub fn State.render(mut g: State, mut left: [f32], mut right: [f32]) {
+    let n = if left.len() < right.len() { left.len() } else { right.len() }
+    for i in 0..n {
+        if g.ready == 0 || g.silence > 0 {
+            left[i] = 0.0
+            right[i] = 0.0
+            if g.silence > 0 {
+                g.silence -= 1
+                if g.silence == 0 { g.land() }
+            }
+            continue
+        }
+        let y = g.limit(g.frame())
+        left[i] = y.l
+        right[i] = y.r
+    }
+}
+
+/// The first sample after the silence: bar one of the slam, and an impact.
+fn State.land(mut g: State) {
+    g.dropped = 1
+    g.pos = 0
+    g.clock = 0
+    g.retune()
+    g.far_gain = 1.0
+    g.play(BOOM, BUS_SFX, 1.0, 0.0, 1.0)
+    g.play(CRASH, BUS_DRUMS, 0.6, 0.0, 0.9)
+}
+
+pub fn State.drop(mut g: State) {
+    g.mute()
+    g.silence = SILENCE
+}
+
+/// Kind 0 crash, 1 explosion, 2 air horn, 3 zombie splat.
+pub fn State.hit(mut g: State, kind: u32, intensity: f32, pan: f32) {
+    if g.ready == 0 || g.silence > 0 { return }
+    let k = clampf(intensity, 0.0, 1.0)
+    let vary = 0.88 + 0.24 * unit(mut g.seed)
+    let duck: f32 = if kind == 0 {
+        let id = if rnd(mut g.seed) % 2 == 0 { WRECK_A } else { WRECK_B }
+        g.play(id, BUS_SFX, 0.95 * k, pan, vary)
+        0.7
+    } else if kind == 1 {
+        g.play(BLAST, BUS_SFX, 1.05 * k, pan, vary)
+        1.0
+    } else if kind == 2 {
+        g.play(HORN, BUS_SFX, 0.55 * k, pan, 0.96 + 0.08 * unit(mut g.seed))
+        0.6
+    } else {
+        g.play(SPLAT, BUS_SFX, 0.6 * k, pan, vary)
+        0.2
+    }
+    if duck * k > g.duck { g.duck = duck * k }
+}
+
+/// The loop position in beats of what is leaving the limiter.
+pub fn State.beat(g: State) -> f32 {
+    if g.silence > 0 { return 0.0 }
+    let at = (g.pos + LOOP - LOOKAHEAD.to_u32()) % LOOP
+    at.to_f32() / BEAT.to_f32()
+}

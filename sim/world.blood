@@ -1,0 +1,68 @@
+namespace sim
+
+/// Resets `w`. `zombies` and `trucks` are clamped to the array sizes. The result depends only on
+/// the arguments and the ground.
+pub fn init(mut w: World, ground: [f32], arena: Arena, zombies: u32, trucks: u32, seed: u32) requires ground.len() == GROUND_SIDE * GROUND_SIDE {
+    w.zombie_total = std.num.min(zombies, MAX_ZOMBIES.to_u32())
+    w.truck_count = std.num.min(trucks, MAX_TRUCKS.to_u32())
+    w.zombie_count = 0
+    w.particle_count = 0
+    w.event_count = 0
+    w.rams = 0
+    w.explosions = 0
+    w.flings = 0
+    w.unsticks = 0
+    w.replacements = 0
+    w.evictions = 0
+    w.awake = 0
+    w.tick = 0
+    w.clock = 0.0
+    w.awake_time = 0.0
+    w.beat = 0.0
+    w.kick = 0.0
+    w.focus = [arena.x, ground_height(ground, arena.x, arena.z) + 30.0, arena.z]
+    w.arena = arena
+    w.rng = hash_u32(seed) | 1
+    w.cell = maxf(1.3, arena.radius * 2.0 / 256.0)
+    w.spark_rng = hash_u32(w.rng) | 1
+    init_trucks(mut w, ground)
+    init_zombies(mut w, ground)
+}
+
+/// The drop: zombies erupt in waves from the centre and the trucks set off.
+pub fn awaken(mut w: World) {
+    if w.awake != 0 { return }
+    w.awake = 1
+    w.awake_time = w.clock
+    w.zombie_count = w.zombie_total
+    wake_trucks(mut w)
+}
+
+/// Advances by `dt` seconds (clamped to 0..0.1) in equal substeps no longer than 1/60 s, and
+/// replaces `events`. `beat` is the fractional beat position, `kick` the 0..1 kick envelope and
+/// `focus` the camera position, which only decides where particles are spent.
+pub fn step(mut w: World, ground: [f32], dt: f32, beat: f32, kick: f32, focus: [f32; 3]) {
+    w.event_count = 0
+    if !(dt > 0.0) { return }
+    let span = minf(dt, 0.1)
+    let n = std.f32.ceil(span * 60.0 - 0.01).to_u32()
+    if n == 0 { n = 1 }
+    let h = span / n.to_f32()
+    w.beat = if std.f32.is_finite(beat) { beat } else { 0.0 }
+    w.kick = if kick >= 0.0 { minf(kick, 1.0) } else { 0.0 }
+    w.focus = focus
+    w.splat_budget = 6
+    for _ in 0..n {
+        w.tick += 1
+        w.clock += h
+        update_trucks(mut w, ground, h)
+        collide_trucks(mut w)
+        settle_trucks(mut w, ground, h)
+        if w.awake != 0 {
+            build_grid(mut w)
+            trample(mut w, h)
+            update_zombies(mut w, ground, h)
+        }
+        update_particles(mut w, ground, h)
+    }
+}

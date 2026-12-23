@@ -1,0 +1,287 @@
+/// The camera during the battle: shots cut to the music, or yours to fly.
+namespace game
+
+const DIVE: u32 = 0
+const CHASE: u32 = 1
+const CROWD: u32 = 2
+const ORBIT: u32 = 3
+const CHARGE: u32 = 4
+const STAGE: u32 = 5
+const NOSE: u32 = 6
+const SKIM: u32 = 7
+
+const CUTS: [u32; 12] = [SKIM, CHASE, CROWD, CHARGE, ORBIT, NOSE, STAGE, CHASE, CHARGE, SKIM, NOSE, CROWD]
+/// Seconds without input before the shots take over again.
+const PATIENCE: f32 = 9.0
+const DIVE_TIME: f32 = 6.5
+
+@repr(C)
+pub struct Camera {
+    shot: u32
+    cut: u32
+    bar: u32
+    truck: u32
+    time: f32
+    from: math.Vec3
+    push: math.Vec3
+    spot: math.Vec3
+    /// Speed of the camera, and where it looks and how fast that turns.
+    speed: math.Vec3
+    dir: math.Vec3
+    turn: math.Vec3
+    last: math.Vec3
+    /// The truck being filmed, with its bumps ironed out.
+    rig: math.Vec3
+    rig_speed: math.Vec3
+    ahead: math.Vec3
+    settle: f32
+    /// Set on the first frame of a shot.
+    fresh: u32
+    free: u32
+    idle: f32
+    yaw: f32
+    pitch: f32
+    zoom: f32
+}
+
+/// Moves `at` towards `goal` like a critically damped spring: no overshoot and no sudden starts.
+/// It takes about `lag` seconds.
+fn spring(mut at: math.Vec3, mut speed: math.Vec3, goal: math.Vec3, lag: f32, dt: f32) {
+    let w = 2.0 / lag
+    let fade = std.f32.exp(-w * dt)
+    let off = at.sub(goal)
+    let pull = speed.add(off.scale(w)).scale(dt)
+    speed = speed.sub(pull.scale(w)).scale(fade)
+    at = goal.add(off.add(pull).scale(fade))
+}
+
+fn lift(v: math.Vec3, y: f32) -> math.Vec3 { math.Vec3.new(v.x, v.y + y, v.z) }
+
+fn aim(yaw: f32, pitch: f32) -> math.Vec3 {
+    math.Vec3.new(std.f32.cos(yaw) * std.f32.cos(pitch), std.f32.sin(pitch), std.f32.sin(yaw) * std.f32.cos(pitch))
+}
+
+fn truck_ahead(t: sim.Truck) -> math.Vec3 { math.Vec3.new(std.f32.cos(t.heading), 0.0, -std.f32.sin(t.heading)) }
+
+fn truck_at(t: sim.Truck) -> math.Vec3 { math.Vec3.new(t.pos[0], t.pos[1], t.pos[2]) }
+
+/// The live truck nearest to `near` that is moving, starting the search at `skip` so that cuts vary.
+fn pick_truck(world: sim.World, skip: u32) -> u32 {
+    let best: u32 = 0
+    let score: f32 = -1.0
+    let n = world.truck_count
+    for i in 0..n {
+        let t = world.trucks[i.to_u64()]
+        if t.wreck > 0.5 { continue }
+        let s = t.speed.abs() + 7.0 * std.f32.fract((i + skip * 5).to_f32() * 0.618)
+        if s > score {
+            score = s
+            best = i
+        }
+    }
+    best
+}
+
+pub fn Camera.drop(mut c: Camera, eye: math.Vec3) {
+    c.shot = DIVE
+    c.time = 0.0
+    c.from = eye
+    c.push = c.speed
+    c.free = 0
+    c.cut = 0
+    c.bar = 0
+}
+
+/// Cuts on a bar line: every four bars, or every two once the blasting starts.
+fn Camera.follow_music(mut c: Camera, world: sim.World, beat: f32) {
+    let bar = (std.num.max(beat, 0.0) * 0.25).to_u32()
+    if bar == c.bar { return }
+    c.bar = bar
+    let every: u32 = if bar % 112 >= 16 && bar % 112 < 80 { 2 } else { 4 }
+    if bar % every != 0 || c.time < 2.0 || c.shot == DIVE && c.time < DIVE_TIME { return }
+    c.cut += 1
+    c.shot = CUTS[(c.cut % 12).to_u64()]
+    c.time = 0.0
+    c.fresh = 1
+    c.truck = pick_truck(world, c.cut)
+    let t = world.trucks[c.truck.to_u64()]
+    let side = if c.cut % 2 == 0 { 3.5f32 } else { -3.5 }
+    let ahead = truck_ahead(t)
+    c.spot = truck_at(t).add(ahead.scale(26.0 + t.speed.abs() * 1.6)).add(ahead.cross(math.Vec3.Y).scale(side))
+}
+
+/// Moves `eye` and `look` for this frame.
+pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f32], stage: math.Vec3, beat: f32, dt: f32) {
+    c.time += dt
+    c.follow_music(world, beat)
+    let cut = c.fresh != 0
+    c.fresh = 0
+    let arena = world.arena
+    let centre = math.Vec3.new(arena.x, sim.ground_height(ground, arena.x, arena.z), arena.z)
+    let to_stage = math.Vec3.new(stage.x - arena.x, 0.0, stage.z - arena.z).normalize_or_zero()
+    let side = to_stage.cross(math.Vec3.Y)
+    let t = world.trucks[c.truck.to_u64()]
+    if cut {
+        c.rig = truck_at(t)
+        c.rig_speed = truck_ahead(t).scale(t.speed)
+        c.ahead = truck_ahead(t)
+    }
+    spring(mut c.rig, mut c.rig_speed, truck_at(t), 0.35, dt)
+    c.ahead = c.ahead.lerp(truck_ahead(t), 1.0 - std.f32.exp(-dt * 2.5)).normalize_or_zero()
+    let rig = c.rig
+    let ahead = c.ahead
+    let time = c.time
+    let turn = c.cut.to_f32() * 2.4
+    let eye = story.eye
+    let look = lift(centre, 6.0)
+    if c.shot == DIVE {
+        let end = lift(centre.sub(to_stage.scale(62.0)).add(side.scale(18.0)), 15.0)
+        let drift = side.scale(-4.0)
+        let u = unit(time / DIVE_TIME)
+        // A Hermite curve that leaves the ridge at the speed we crossed it.
+        let v = 1.0 - u
+        eye = c.from.scale((1.0 + 2.0 * u) * v * v).add(c.push.scale(u * v * v * DIVE_TIME))
+            .add(end.scale(u * u * (3.0 - 2.0 * u))).sub(drift.scale(u * u * v * DIVE_TIME))
+            .add(drift.scale(std.num.max(time - DIVE_TIME, 0.0)))
+        look = lift(stage, 22.0)
+    } else if c.shot == CHASE {
+        eye = lift(rig.sub(ahead.scale(19.0)).add(ahead.cross(math.Vec3.Y).scale(7.0 * std.f32.sin(turn + time * 0.4))), 9.5)
+        look = lift(rig.add(ahead.scale(14.0)), 2.0)
+    } else if c.shot == CROWD {
+        eye = stage.sub(to_stage.scale(52.0 - time * 1.5)).add(side.scale(10.0 * std.f32.sin(turn) + time * 1.2))
+        eye.y = sim.ground_height(ground, eye.x, eye.z) + 2.7
+        look = lift(stage, 19.0)
+    } else if c.shot == ORBIT {
+        let a = turn + time * 0.16
+        eye = lift(centre.add(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(105.0)), 34.0)
+    } else if c.shot == CHARGE {
+        eye = c.spot
+        eye.y = sim.ground_height(ground, eye.x, eye.z) + 1.9
+        look = lift(rig, 3.4)
+    } else if c.shot == STAGE {
+        eye = lift(stage.add(side.scale(-16.0 + time * 3.0)).sub(to_stage.scale(9.0)), 38.0)
+        look = lift(centre, 0.0)
+    } else if c.shot == NOSE {
+        eye = lift(rig.add(ahead.scale(17.0)).add(ahead.cross(math.Vec3.Y).scale(5.5 * std.f32.cos(turn))), 3.4)
+        look = lift(rig, 4.2)
+    } else {
+        let a = turn - time * 0.30
+        eye = lift(centre.add(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(58.0)), 5.5)
+        look = lift(centre, 5.0)
+    }
+    let low = sim.ground_height(ground, eye.x, eye.z) + 1.9
+    if eye.y < low { eye.y = low }
+    if c.shot == DIVE {
+        c.speed = eye.sub(story.eye).scale(1.0 / std.num.max(dt, 0.001))
+        story.eye = eye
+    } else {
+        eye = dodge(eye, world)
+        if cut {
+            story.eye = eye
+            c.speed = if c.shot == CHASE || c.shot == NOSE { c.rig_speed } else { math.Vec3.ZERO }
+        }
+        // Ease back in after someone has been flying.
+        c.settle = std.num.max(c.settle - dt * 0.4, 0.0)
+        spring(mut story.eye, mut c.speed, eye, 0.32 + c.settle * 1.6, dt)
+    }
+    let floor = sim.ground_height(ground, story.eye.x, story.eye.z) + 1.0
+    if story.eye.y < floor { story.eye.y = floor }
+    // Something passing right by the lens must not whip the view around.
+    let gap = look.sub(story.eye)
+    let goal = if gap.length() < 13.0 { c.dir } else { gap.normalize_or_zero() }
+    if cut {
+        c.dir = goal
+        c.turn = math.Vec3.ZERO
+    }
+    c.face(mut story, goal, if c.shot == DIVE { 0.8 } else { 0.4 + c.settle }, dt)
+}
+
+/// Turns the view smoothly towards `goal`.
+fn Camera.face(mut c: Camera, mut story: Story, goal: math.Vec3, lag: f32, dt: f32) {
+    spring(mut c.dir, mut c.turn, goal, lag, dt)
+    c.dir = c.dir.normalize_or_zero()
+    story.look = story.eye.add(c.dir.scale(50.0))
+}
+
+/// Keeps a camera position clear of the trucks: over the top when close to the middle, otherwise round the side.
+fn dodge(from: math.Vec3, world: sim.World) -> math.Vec3 {
+    let eye = from
+    for i in 0..world.truck_count.to_u64() {
+        let at = truck_at(world.trucks[i])
+        let dx = eye.x - at.x
+        let dz = eye.z - at.z
+        let far = std.f32.sqrt(dx * dx + dz * dz) + 0.01
+        // Fades in with height as well as distance, so nothing pops.
+        let push = (1.0 - ease(5.0, 15.0, far)) * (1.0 - ease(9.0, 14.0, eye.y - at.y))
+        eye.x += dx / far * push * 8.0
+        eye.z += dz / far * push * 8.0
+        eye.y += push * 7.0
+    }
+    eye
+}
+
+/// Turns by dragging. The first drag of the battle takes the camera over.
+pub fn Camera.drag(mut c: Camera, story: Story, x: f32, y: f32) {
+    c.idle = 0.0
+    if story.phase == BATTLE && c.free == 0 { c.take(story) }
+    c.yaw += x * 1.6
+    c.pitch = std.num.clamp(c.pitch - y * 1.3, -1.4, 1.4)
+}
+
+fn Camera.take(mut c: Camera, story: Story) {
+    let dir = story.look.sub(story.eye).normalize_or_zero()
+    c.free = 1
+    if c.speed.length() > 40.0 { c.speed = c.speed.normalize_or_zero().scale(40.0) }
+    c.yaw = std.f32.atan2(dir.z, dir.x)
+    c.pitch = std.f32.asin(std.num.clamp(dir.y, -0.99, 0.99))
+}
+
+/// Flies the camera with the keys. Returns false when nobody has touched it for a while.
+pub fn Camera.fly(mut c: Camera, mut story: Story, ground: [f32], keys: [u32], dt: f32) -> bool {
+    let pressed = false
+    for k in keys { if k != 0 { pressed = true } }
+    c.idle = if pressed { 0.0 } else { c.idle + dt }
+    if pressed && c.free == 0 { c.take(story) }
+    if c.free == 0 { return false }
+    if c.idle > PATIENCE {
+        c.free = 0
+        c.shot = SKIM
+        c.time = 1.0
+        c.settle = 1.0
+        return false
+    }
+    let dir = aim(c.yaw, c.pitch)
+    let side = dir.cross(math.Vec3.Y).normalize_or_zero()
+    let speed = (if keys[6] != 0 { 90.0f32 } else { 28.0 })
+    let go = dir.scale(axis(keys[0], keys[1])).add(side.scale(axis(keys[3], keys[2]))).add(math.Vec3.Y.scale(axis(keys[4], keys[5])))
+    c.speed = c.speed.lerp(go.scale(speed), 1.0 - std.f32.exp(-dt * 7.0))
+    story.eye = story.eye.add(c.speed.scale(dt))
+    let floor = sim.ground_height(ground, story.eye.x, story.eye.z) + 1.7
+    story.eye.y = std.num.clamp(story.eye.y, floor, 1500.0)
+    story.eye.x = std.num.clamp(story.eye.x, -1900.0, 1900.0)
+    story.eye.z = std.num.clamp(story.eye.z, -1900.0, 1900.0)
+    c.dir = dir
+    c.turn = math.Vec3.ZERO
+    story.look = story.eye.add(dir.scale(50.0))
+    true
+}
+
+fn axis(more: u32, less: u32) -> f32 { more.to_f32() - less.to_f32() }
+
+/// On the way over you can glance around; the view drifts back when you let go.
+pub fn Camera.glance(mut c: Camera, mut story: Story, dt: f32) {
+    c.idle += dt
+    let ease_back = if c.idle > 1.5 { std.f32.exp(-dt * 1.6) } else { 1.0 }
+    c.yaw *= ease_back
+    c.pitch *= ease_back
+    let dir = story.look.sub(story.eye)
+    let level = std.f32.sqrt(dir.x * dir.x + dir.z * dir.z)
+    let yaw = std.f32.atan2(dir.z, dir.x) + c.yaw
+    // Never stare into the sky or at your feet on the way up the ridge.
+    let pitch = std.num.clamp(std.f32.atan2(dir.y, level), -0.6, 0.05) + c.pitch
+    let goal = aim(yaw, std.num.clamp(pitch, -1.4, 1.4))
+    if c.dir.length() < 0.5 { c.dir = goal }
+    if dt > 0.0 { c.speed = story.eye.sub(c.last).scale(1.0 / dt) }
+    c.last = story.eye
+    c.face(mut story, goal, 0.25, dt)
+}

@@ -1,0 +1,71 @@
+# Stockton
+
+It's a lovely day on the West Coast. Can you hear that?
+
+![Zombies headbanging in front of a skull-topped speaker stack](docs/stage.jpg)
+
+A ride for the browser, written in [Blood](https://github.com/anomalyco/blood). You fly out of the Buller
+Gorge, over Westport and up the coast, with death metal somewhere on the wind. Then you cross the
+Papahaua Range.
+
+**Loud, with flashing lights.**
+
+## Run it
+
+Serve the `web` folder and open it in a recent desktop Chrome or Edge. It needs WebGPU.
+
+```sh
+python3 -m http.server 8666 --directory web
+```
+
+The download is about 54 MB, nearly all of it terrain. To publish, upload `web` to any static host with
+HTTPS.
+
+| Control | Does |
+|---|---|
+| Drag | look around |
+| W A S D | fly, once you are over the ridge |
+| Q, E | down, up |
+| Shift | faster |
+| Scroll | zoom |
+
+Leave the controls alone for a few seconds and the camera goes back to cutting to the music.
+
+## How it works
+
+Blood compiles to WebAssembly and does nearly everything: the renderer and its shaders, the flight, the
+zombies and trucks, the 3D models and all of the music. There are no 3D or audio libraries, model files or
+recordings. `web/host.js` and `web/metal.js` only pass graphics, sound, files and input between Blood and
+the browser.
+
+| Folder | What |
+|---|---|
+| `game` | story, camera, renderer, shaders |
+| `sim` | zombies, trucks, particles |
+| `models` | trucks, zombies, stage and props, built in code |
+| `metal` | the music and sound effects |
+| `tools` | build, terrain bake, screenshots |
+| `web` | what gets published |
+
+`DESIGN.md` has the coordinates and data formats.
+
+## Build it
+
+Made with Blood 0.0.19, plus `lld`.
+
+```sh
+tools/build.sh                # game.wasm and metal.wasm into web/
+blood test sim                # also models and metal
+node tools/trace.mjs          # flies the ride and reports any camera jerks
+tools/sheet.sh out.png 0 30 110   # screenshots at those seconds
+```
+
+`tools/bake/README.md` explains how the terrain is made. You only need it to change the area covered.
+
+## Credits
+
+Terrain and imagery: LiDAR elevation (2020-2024) and aerial photos (2024-2026) © West Coast Regional
+Council, hosted by Toitū Te Whenua LINZ, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Resampled and recoloured, with the sea filled in.
+
+The battle is made up. The mine is real, and has nothing to do with this.

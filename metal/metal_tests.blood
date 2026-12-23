@@ -1,0 +1,80 @@
+namespace metal
+
+priv fn silent_string() -> String6 {
+    String6 { line: [0.0; 1024], write: 0, delay: 0.0, gain: 0.0, cut: 0.0, low: 0.0, amp: 0.0 }
+}
+
+/// Period in samples from the autocorrelation peak near `expected`.
+priv fn period(x: [f32], expected: f32) -> f32 {
+    let lo = (expected * 0.9).to_u64()
+    let hi = (expected * 1.1).to_u64() + 2
+    let best: f32 = -1.0e30
+    let at: u64 = lo
+    for lag in lo..hi {
+        let c = autocorr(x, lag)
+        if c > best {
+            best = c
+            at = lag
+        }
+    }
+    let a = autocorr(x, at - 1)
+    let c = autocorr(x, at + 1)
+    at.to_f32() + 0.5 * (a - c) / (a - 2.0 * best + c)
+}
+
+priv fn autocorr(x: [f32], lag: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..(x.len() - 1200) { sum += x[i] * x[i + lag] }
+    sum
+}
+
+test "strings are in tune on the low riff notes" {
+    let notes: [f32; 3] = [61.735, 92.5, 174.61]
+    for k in 0..3u64 {
+        let s = silent_string()
+        let seed: u32 = 7
+        s.pluck(notes[k], 1.0, false, mut seed)
+        let out: [f32; 6000] = [0.0; 6000]
+        for i in 0..6000u64 { out[i] = s.step() }
+        let want = SR / notes[k]
+        let got = period(out, want)
+        // Within about five cents.
+        assert (got - want).abs() < want * 0.003
+    }
+}
+
+test "every riff bar is sixteen well-formed tokens" {
+    for i in 0..28u64 {
+        assert RIFF[i].len() == 47
+        for k in 0..16u64 {
+            let art = RIFF[i].byte(k * 3)
+            assert art == 'p' || art == 'o' || art == 'd' || art == 'c' || art == 't' || art == 'q' || art == '-' || art == '.'
+            if k > 0 { assert RIFF[i].byte(k * 3 - 1) == ' ' }
+        }
+    }
+}
+
+test "the arrangement fills the loop and starts on the slam" {
+    assert LOOP == BARS * BAR
+    assert BAR == STEP * 16
+    assert section(0).kind == SLAM
+    assert section(BARS - 1).kind == TREM
+    assert section(BARS - 1).bar == section(BARS - 1).bars - 1
+    let total: u32 = 0
+    for b in 0..BARS {
+        if section(b).bar == 0 { total += section(b).bars }
+    }
+    assert total == BARS
+}
+
+test "sample bank lengths add up" {
+    assert sample_start(SAMPLES - 1) + sample_len(SAMPLES - 1) == BANK.to_u32()
+}
+
+test "noise stays in range from a zeroed seed" {
+    let seed: u32 = 0
+    for _ in 0..10000u64 {
+        let x = noise(mut seed)
+        assert x >= -1.0 && x < 1.0
+    }
+}

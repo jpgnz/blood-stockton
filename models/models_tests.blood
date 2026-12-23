@@ -1,0 +1,112 @@
+namespace models
+
+/// Indices in range, unit normals, faces that agree with their normals, and part ids
+/// and materials the shader knows.
+priv fn check_mesh(m: Mesh, max_part: u32) -> bool {
+    if m.indices.len() % 3 != 0 { return false }
+    for i in m.indices {
+        if i.to_u64() >= m.verts.len() { return false }
+    }
+    for v in m.verts {
+        if (vnrm(v).length() - 1.0).abs() > 0.001 { return false }
+        if (v.part & 255) > max_part || (v.part >> 8) > GLASS { return false }
+    }
+    for t in 0..m.triangles() {
+        let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
+        let b: Vertex = m.verts[m.indices[t * 3 + 1].to_u64()]
+        let c: Vertex = m.verts[m.indices[t * 3 + 2].to_u64()]
+        let face: V3 = vpos(b).sub(vpos(a)).cross(vpos(c).sub(vpos(a)))
+        if face.dot(vnrm(a).add(vnrm(b)).add(vnrm(c))) < 0.0 { return false }
+    }
+    true
+}
+
+priv fn check_bounds(m: Mesh, lo: V3, hi: V3) -> bool {
+    for v in m.verts {
+        let p: V3 = vpos(v)
+        if p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z { return false }
+    }
+    true
+}
+
+/// Six times the enclosed volume; positive when a closed surface faces outwards.
+priv fn check_volume(m: Mesh) -> f32 {
+    let sum: f32 = 0.0
+    for t in 0..m.triangles() {
+        let a: V3 = vpos(m.verts[m.indices[t * 3].to_u64()])
+        let b: V3 = vpos(m.verts[m.indices[t * 3 + 1].to_u64()])
+        let c: V3 = vpos(m.verts[m.indices[t * 3 + 2].to_u64()])
+        sum += a.dot(b.cross(c))
+    }
+    sum
+}
+
+test "closed primitives face outwards" {
+    let pen: Pen = Pen { color: 0xffffffff }
+    let box: Mesh = Mesh.new()
+    box.block(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.1, pen)
+    assert check_volume(box) > 5.0 && check_volume(box) < 6.0
+    let tube: Mesh = Mesh.new()
+    tube.cyl(v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 1.0, 1.0, 16, true, pen)
+    assert check_volume(tube) > 17.0
+    let ball: Mesh = Mesh.new()
+    ball.ball(v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 1.0), 12, 8, false, pen)
+    assert check_volume(ball) > 20.0
+    let loft: Mesh = Mesh.new()
+    loft.loft([[0.0, 0.0, 1.0, 1.0, 0.0], [0.0, 1.0, 1.0, 1.0, 0.0]], 12, 0, true, pen)
+    assert check_volume(loft) > 17.0
+    let turned: Mesh = Mesh.new()
+    turned.lathe(v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], 16, pen)
+    assert check_volume(turned) > 17.0
+    assert check_volume(rock(5)) > 5.0
+}
+
+test "mirroring keeps faces outward" {
+    let m: Mesh = Mesh.new()
+    m.block(0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 0.1, Pen { color: 0xffffffff })
+    m.mirror_since(0, 0)
+    assert check_volume(m) > 10.0 && check_mesh(m, 0)
+}
+
+test "truck is sound, within budget and the right size" {
+    let m: Mesh = truck()
+    assert check_mesh(m, TRUCK_HOIST2)
+    assert m.triangles() > 6000 && m.triangles() < 13000
+    assert check_bounds(m, v3(-6.0, -0.01, -3.7), v3(5.9, 6.9, 3.7))
+}
+
+test "war gear and wreck are sound" {
+    assert check_mesh(truck_ram(), TRUCK_HOIST2) && check_mesh(truck_chains(), TRUCK_HOIST2)
+    assert check_mesh(truck_skulls(), TRUCK_HOIST2) && check_mesh(truck_fire(), TRUCK_HOIST2)
+    let w: Mesh = wreck()
+    assert check_mesh(w, TRUCK_BODY)
+    assert check_bounds(w, v3(-6.5, 0.0, -4.0), v3(6.5, 8.0, 4.0))
+}
+
+test "zombies are sound, within budget and stand on the ground" {
+    let near: Mesh = zombie()
+    assert check_mesh(near, Z_VEST)
+    assert near.triangles() >= 300 && near.triangles() <= 600
+    assert check_bounds(near, v3(-0.3, 0.0, -0.4), v3(0.3, 1.82, 0.4))
+    let far: Mesh = zombie_far()
+    assert check_mesh(far, Z_VEST)
+    assert far.triangles() >= 60 && far.triangles() <= 100
+}
+
+test "stage and props are sound" {
+    let stage: Mesh = speaker_stack()
+    assert check_mesh(stage, STAGE_JAW)
+    assert stage.triangles() < 26000
+    assert check_bounds(stage, v3(-3.4, 0.0, -16.0), v3(2.5, 25.0, 16.0))
+    assert check_mesh(light_tower(), 0) && light_tower().triangles() < 1500
+    assert check_mesh(rock(1), 0) && check_mesh(rock(2), 0) && rock(1).triangles() < 200
+    assert check_mesh(site_hut(), 0) && site_hut().triangles() < 1200
+    assert check_mesh(gull(), GULL_WING_R) && gull().triangles() < 200
+}
+
+test "shader constants come from the mesh constants" {
+    assert WGSL.contains("vec3f(${TRAY_PIVOT_X}, ${TRAY_PIVOT_Y}, 0.0)")
+    assert WGSL.contains("vec3f(axle, ${TYRE_R}, pos.z)")
+    assert WGSL.contains("fn zombie_pose(part: u32")
+    assert !WGSL.contains("$")
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "metal"
+    src: "."
+    entry: "metal.root"
+    ffi: Ffi { symbols: ["met_*"] }
+}

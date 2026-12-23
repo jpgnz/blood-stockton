@@ -1,0 +1,506 @@
+namespace models
+
+@repr(C) @derive(Copy)
+pub struct Vertex {
+    pub pos: [f32; 3]
+    pub nrm: [f32; 3]
+    pub color: u32
+    pub part: u32
+}
+
+pub struct Mesh {
+    pub verts: Vec<Vertex>
+    pub indices: Vec<u32>
+}
+
+pub const MATTE: u32 = 0
+pub const METAL: u32 = 1
+pub const GLOW: u32 = 2
+pub const SKIN: u32 = 3
+pub const RUBBER: u32 = 4
+pub const GLASS: u32 = 5
+
+/// What the next primitive is made of.
+@derive(Copy)
+pub struct Pen {
+    pub color: u32
+    pub mat: u32 = 0
+    pub part: u32 = 0
+}
+
+@derive(Copy)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.mul(a: V3, s: f32) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn V3.length(a: V3) -> f32 { a.dot(a).sqrt() }
+pub fn V3.unit(a: V3) -> V3 {
+    let l: f32 = a.length()
+    if l < 0.000001 { v3(0.0, 1.0, 0.0) } else { a.mul(1.0 / l) }
+}
+pub fn V3.mix(a: V3, b: V3, t: f32) -> V3 { a.add(b.sub(a).mul(t)) }
+
+/// Rotation about the x, y or z axis (0, 1, 2), right-handed.
+pub fn V3.turned(p: V3, axis: u32, angle: f32) -> V3 {
+    let c: f32 = angle.cos()
+    let s: f32 = angle.sin()
+    if axis == 0 { return v3(p.x, p.y * c - p.z * s, p.y * s + p.z * c) }
+    if axis == 1 { return v3(p.x * c + p.z * s, p.y, p.z * c - p.x * s) }
+    v3(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+}
+
+pub fn vpos(v: Vertex) -> V3 { v3(v.pos[0], v.pos[1], v.pos[2]) }
+pub fn vnrm(v: Vertex) -> V3 { v3(v.nrm[0], v.nrm[1], v.nrm[2]) }
+
+pub fn rgb(r: u32, g: u32, b: u32) -> u32 {
+    r | (g << 8) | (b << 16) | 0xff000000
+}
+
+pub fn shade(color: u32, k: f32) -> u32 {
+    let r: f32 = std.f32.min((color & 255).to_f32() * k, 255.0)
+    let g: f32 = std.f32.min(((color >> 8) & 255).to_f32() * k, 255.0)
+    let b: f32 = std.f32.min(((color >> 16) & 255).to_f32() * k, 255.0)
+    rgb(r.to_u32(), g.to_u32(), b.to_u32())
+}
+
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let u: f32 = std.f32.clamp(t, 0.0, 1.0)
+    let r: f32 = std.f32.lerp((a & 255).to_f32(), (b & 255).to_f32(), u)
+    let g: f32 = std.f32.lerp(((a >> 8) & 255).to_f32(), ((b >> 8) & 255).to_f32(), u)
+    let bl: f32 = std.f32.lerp(((a >> 16) & 255).to_f32(), ((b >> 16) & 255).to_f32(), u)
+    rgb(r.to_u32(), g.to_u32(), bl.to_u32())
+}
+
+@overflow(wrap)
+fn mdl_hash(x: u32, y: u32, z: u32) -> f32 {
+    let h: u32 = x * 374761393 + y * 668265263 + z * 1442695041
+    h = (h ^ (h >> 13)) * 1274126177
+    h ^= h >> 16
+    (h & 0xffffff).to_f32() / 16777216.0
+}
+
+/// Value noise in 0..1.
+pub fn noise(p: V3) -> f32 {
+    let x: f32 = p.x + 100.0
+    let y: f32 = p.y + 100.0
+    let z: f32 = p.z + 100.0
+    let ix: u32 = x.to_u32()
+    let iy: u32 = y.to_u32()
+    let iz: u32 = z.to_u32()
+    let fx: f32 = x - ix.to_f32()
+    let fy: f32 = y - iy.to_f32()
+    let fz: f32 = z - iz.to_f32()
+    let sum: f32 = 0.0
+    for c in 0..8u32 {
+        let dx: u32 = c & 1
+        let dy: u32 = (c >> 1) & 1
+        let dz: u32 = c >> 2
+        let wx: f32 = if dx == 1 { fx } else { 1.0 - fx }
+        let wy: f32 = if dy == 1 { fy } else { 1.0 - fy }
+        let wz: f32 = if dz == 1 { fz } else { 1.0 - fz }
+        sum += wx * wy * wz * mdl_hash(ix + dx, iy + dy, iz + dz)
+    }
+    sum
+}
+
+pub fn Mesh.new() -> Mesh { Mesh { verts: [], indices: [] } }
+
+pub fn Mesh.triangles(m: Mesh) -> u64 { m.indices.len() / 3 }
+
+pub fn Mesh.vert(mut m: Mesh, p: V3, n: V3, pen: Pen) -> u32 {
+    let i: u32 = m.verts.len().to_u32()
+    m.verts.push(Vertex {
+        pos: [p.x, p.y, p.z]
+        nrm: [n.x, n.y, n.z]
+        color: pen.color
+        part: pen.part | (pen.mat << 8)
+    })
+    i
+}
+
+/// Adds a triangle, wound so its front face agrees with its vertex normals.
+pub fn Mesh.tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    let pa: V3 = vpos(m.verts[a.to_u64()])
+    let face: V3 = vpos(m.verts[b.to_u64()]).sub(pa).cross(vpos(m.verts[c.to_u64()]).sub(pa))
+    if face.dot(face) < 0.000000000001 { return }
+    let n: V3 = vnrm(m.verts[a.to_u64()]).add(vnrm(m.verts[b.to_u64()])).add(vnrm(m.verts[c.to_u64()]))
+    m.indices.push(a)
+    if face.dot(n) >= 0.0 {
+        m.indices.push(b)
+        m.indices.push(c)
+    } else {
+        m.indices.push(c)
+        m.indices.push(b)
+    }
+}
+
+pub fn Mesh.quad_at(mut m: Mesh, a: u32, b: u32, c: u32, d: u32) {
+    m.tri(a, b, c)
+    m.tri(a, c, d)
+}
+
+/// A flat quad, counter-clockwise seen from the front.
+pub fn Mesh.quad(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, pen: Pen) {
+    let n: V3 = c.sub(a).cross(d.sub(b)).unit()
+    let i: u32 = m.vert(a, n, pen)
+    let j: u32 = m.vert(b, n, pen)
+    let k: u32 = m.vert(c, n, pen)
+    let l: u32 = m.vert(d, n, pen)
+    m.quad_at(i, j, k, l)
+}
+
+/// A flat quad facing whichever side `out` points to.
+pub fn Mesh.quad_out(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, out: V3, pen: Pen) {
+    if c.sub(a).cross(d.sub(b)).dot(out) >= 0.0 { m.quad(a, b, c, d, pen) } else { m.quad(a, d, c, b, pen) }
+}
+
+/// A flat triangle, counter-clockwise seen from the front.
+pub fn Mesh.face(mut m: Mesh, a: V3, b: V3, c: V3, pen: Pen) {
+    let n: V3 = b.sub(a).cross(c.sub(a)).unit()
+    let i: u32 = m.vert(a, n, pen)
+    let j: u32 = m.vert(b, n, pen)
+    let k: u32 = m.vert(c, n, pen)
+    m.tri(i, j, k)
+}
+
+/// A solid with eight corners; bit 0 of the index is the +x side, bit 1 +y, bit 2 +z.
+/// A positive bevel chamfers every edge and shades it round.
+pub fn Mesh.hexa(mut m: Mesh, c: [V3; 8], round: f32, pen: Pen) {
+    // Chamfers thinner than this never show and would treble the triangles.
+    let bevel: f32 = if round < 0.035 { 0.0 } else { round }
+    let mid: V3 = v3(0.0, 0.0, 0.0)
+    for i in 0..8u64 { mid = mid.add(c[i].mul(0.125)) }
+    let nrm: [V3; 6] = [v3(0.0, 0.0, 0.0); 6]
+    for f in 0..6u64 {
+        let axis: u64 = f / 2
+        let bit: u64 = 1 << axis
+        let u: u64 = 1 << ((axis + 1) % 3)
+        let w: u64 = 1 << ((axis + 2) % 3)
+        let base: u64 = if f % 2 == 1 { bit } else { 0 }
+        let n: V3 = c[base + u + w].sub(c[base]).cross(c[base + w].sub(c[base + u])).unit()
+        let centre: V3 = c[base].add(c[base + u]).add(c[base + w]).add(c[base + u + w]).mul(0.25)
+        nrm[f] = if n.dot(centre.sub(mid)) < 0.0 { n.mul(-1.0) } else { n }
+    }
+    // at[corner * 3 + axis] is that corner's vertex on the face normal to that axis.
+    let at: [u32; 24] = [0; 24]
+    for i in 0..8u64 {
+        for axis in 0..3u64 {
+            let p: V3 = c[i]
+            for other in 0..3u64 {
+                if other == axis { continue }
+                let edge: V3 = c[i ^ (1 << other)].sub(c[i])
+                let len: f32 = edge.length()
+                if len > 0.0 { p = p.add(edge.mul(std.f32.min(bevel, len * 0.45) / len)) }
+            }
+            let side: u64 = (i >> axis) & 1
+            at[i * 3 + axis] = m.vert(p, nrm[axis * 2 + side], pen)
+        }
+    }
+    for f in 0..6u64 {
+        let axis: u64 = f / 2
+        let u: u64 = 1 << ((axis + 1) % 3)
+        let w: u64 = 1 << ((axis + 2) % 3)
+        let base: u64 = if f % 2 == 1 { 1 << axis } else { 0 }
+        m.quad_at(at[base * 3 + axis], at[(base + u) * 3 + axis], at[(base + u + w) * 3 + axis], at[(base + w) * 3 + axis])
+    }
+    if bevel <= 0.0 { return }
+    for i in 0..8u64 {
+        for axis in 0..3u64 {
+            if (i >> axis) & 1 == 1 { continue }
+            let j: u64 = i | (1 << axis)
+            let s: u64 = (axis + 1) % 3
+            let t: u64 = (axis + 2) % 3
+            m.quad_at(at[i * 3 + s], at[j * 3 + s], at[j * 3 + t], at[i * 3 + t])
+        }
+        m.tri(at[i * 3], at[i * 3 + 1], at[i * 3 + 2])
+    }
+}
+
+pub fn box_corners(lo: V3, hi: V3) -> [V3; 8] {
+    [
+        v3(lo.x, lo.y, lo.z), v3(hi.x, lo.y, lo.z), v3(lo.x, hi.y, lo.z), v3(hi.x, hi.y, lo.z),
+        v3(lo.x, lo.y, hi.z), v3(hi.x, lo.y, hi.z), v3(lo.x, hi.y, hi.z), v3(hi.x, hi.y, hi.z),
+    ]
+}
+
+/// An axis-aligned box from its lowest to its highest corner.
+pub fn Mesh.block(mut m: Mesh, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, bevel: f32, pen: Pen) {
+    m.hexa(box_corners(v3(x0, y0, z0), v3(x1, y1, z1)), bevel, pen)
+}
+
+/// Two unit vectors square to `d`.
+fn mdl_basis(d: V3) -> [V3; 2] {
+    let helper: V3 = if d.y.abs() > 0.99 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }
+    let u: V3 = helper.cross(d).unit()
+    [u, d.cross(u)]
+}
+
+/// A bar of rectangular section from `a` to `b`; `w` is measured level, `h` square to it.
+pub fn Mesh.beam(mut m: Mesh, a: V3, b: V3, w: f32, h: f32, bevel: f32, pen: Pen) {
+    let basis: [V3; 2] = mdl_basis(b.sub(a).unit())
+    let u: V3 = basis[0].mul(w * 0.5)
+    let v: V3 = basis[1].mul(h * 0.5)
+    let c: [V3; 8] = [a; 8]
+    for i in 0..8u64 {
+        let p: V3 = if i & 1 == 1 { b } else { a }
+        p = p.add(if i & 2 == 2 { v } else { v.mul(-1.0) })
+        c[i] = p.add(if i & 4 == 4 { u } else { u.mul(-1.0) })
+    }
+    m.hexa(c, bevel, pen)
+}
+
+/// A cylinder or cone from `a` to `b` with `n` sides, flat caps when `caps`.
+pub fn Mesh.cyl(mut m: Mesh, a: V3, b: V3, r0: f32, r1: f32, n: u32, caps: bool, pen: Pen) {
+    let d: V3 = b.sub(a).unit()
+    let basis: [V3; 2] = mdl_basis(d)
+    let slope: f32 = (r0 - r1) / b.sub(a).length()
+    let base: u32 = m.verts.len().to_u32()
+    for i in 0..n {
+        let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+        let out: V3 = basis[0].mul(t.cos()).add(basis[1].mul(t.sin()))
+        let normal: V3 = out.add(d.mul(slope)).unit()
+        let _ = m.vert(a.add(out.mul(r0)), normal, pen)
+        let _ = m.vert(b.add(out.mul(r1)), normal, pen)
+    }
+    for i in 0..n {
+        let p: u32 = base + i * 2
+        let q: u32 = base + ((i + 1) % n) * 2
+        m.quad_at(p, q, q + 1, p + 1)
+    }
+    if !caps { return }
+    for end in 0..2u32 {
+        let centre: V3 = if end == 0 { a } else { b }
+        let r: f32 = if end == 0 { r0 } else { r1 }
+        if r <= 0.0 { continue }
+        let normal: V3 = if end == 0 { d.mul(-1.0) } else { d }
+        let hub: u32 = m.vert(centre, normal, pen)
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let out: V3 = basis[0].mul(t.cos()).add(basis[1].mul(t.sin()))
+            let _ = m.vert(centre.add(out.mul(r)), normal, pen)
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+}
+
+/// Round pipe through two or three points.
+pub fn Mesh.rod(mut m: Mesh, a: V3, b: V3, r: f32, n: u32, pen: Pen) {
+    m.cyl(a, b, r, r, n, true, pen)
+}
+
+/// Surface of revolution about `axis`. `profile` is (radius, height along the axis); the
+/// outward side is to the right of travel, so go out, up, then back in.
+pub fn Mesh.lathe(mut m: Mesh, centre: V3, axis: V3, profile: [[f32; 2]], n: u32, pen: Pen) {
+    let d: V3 = axis.unit()
+    let basis: [V3; 2] = mdl_basis(d)
+    let segs: u64 = profile.len() - 1
+    for s in 0..segs {
+        let own: V3 = mdl_side(profile, s)
+        let n0: V3 = if s > 0 && mdl_side(profile, s - 1).dot(own) > 0.75 { mdl_side(profile, s - 1).add(own).unit() } else { own }
+        let n1: V3 = if s + 1 < segs && mdl_side(profile, s + 1).dot(own) > 0.75 { mdl_side(profile, s + 1).add(own).unit() } else { own }
+        let base: u32 = m.verts.len().to_u32()
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let out: V3 = basis[0].mul(t.cos()).add(basis[1].mul(t.sin()))
+            let p0: V3 = centre.add(out.mul(profile[s][0])).add(d.mul(profile[s][1]))
+            let p1: V3 = centre.add(out.mul(profile[s + 1][0])).add(d.mul(profile[s + 1][1]))
+            let _ = m.vert(p0, out.mul(n0.x).add(d.mul(n0.y)).unit(), pen)
+            let _ = m.vert(p1, out.mul(n1.x).add(d.mul(n1.y)).unit(), pen)
+        }
+        for i in 0..n {
+            let p: u32 = base + i * 2
+            let q: u32 = base + ((i + 1) % n) * 2
+            m.quad_at(p, q, q + 1, p + 1)
+        }
+    }
+}
+
+/// Outward normal of a profile segment as (radial, axial).
+fn mdl_side(profile: [[f32; 2]], s: u64) -> V3 {
+    v3(profile[s + 1][1] - profile[s][1], profile[s][0] - profile[s + 1][0], 0.0).unit()
+}
+
+/// Stacked elliptical rings, each (centre x, y, radius along x, radius along z, centre z),
+/// joined with `n` smooth sides. Bits of `skip` leave sides open; side 0 faces +x.
+pub fn Mesh.loft(mut m: Mesh, rings: [[f32; 5]], n: u32, skip: u32, caps: bool, pen: Pen) {
+    let base: u32 = m.verts.len().to_u32()
+    let count: u64 = rings.len()
+    for r in 0..count {
+        let ring: [f32; 5] = rings[r]
+        let lo: [f32; 5] = if r > 0 { rings[r - 1] } else { ring }
+        let hi: [f32; 5] = if r + 1 < count { rings[r + 1] } else { ring }
+        let dy: f32 = hi[1] - lo[1]
+        let slope: f32 = if dy.abs() > 0.0001 { ((hi[2] + hi[3]) - (lo[2] + lo[3])) * 0.5 / dy } else { 0.0 }
+        for i in 0..n {
+            let t: f32 = (i.to_f32() - 0.5) / n.to_f32() * std.f32.TAU
+            let p: V3 = v3(ring[0] + ring[2] * t.cos(), ring[1], ring[4] + ring[3] * t.sin())
+            let normal: V3 = v3(t.cos() * ring[3], 0.0, t.sin() * ring[2]).unit()
+            let _ = m.vert(p, v3(normal.x, 0.0 - slope, normal.z).unit(), pen)
+        }
+    }
+    for r in 0..(count - 1).to_u32() {
+        for i in 0..n {
+            if (skip >> i) & 1 == 1 { continue }
+            let p: u32 = base + r * n + i
+            let q: u32 = base + r * n + (i + 1) % n
+            m.quad_at(p, q, q + n, p + n)
+        }
+    }
+    if !caps { return }
+    for end in 0..2u32 {
+        let r: u64 = if end == 0 { 0 } else { count - 1 }
+        let ring: [f32; 5] = rings[r]
+        let normal: V3 = v3(0.0, if end == 0 { -1.0 } else { 1.0 }, 0.0)
+        let hub: u32 = m.vert(v3(ring[0], ring[1], ring[4]), normal, pen)
+        for i in 0..n {
+            let p: V3 = vpos(m.verts[(base + r.to_u32() * n + i).to_u64()])
+            let _ = m.vert(p, normal, pen)
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+}
+
+/// An ellipsoid with `lon` sides and `lat` bands, flat-shaded when `flat`.
+pub fn Mesh.ball(mut m: Mesh, c: V3, r: V3, lon: u32, lat: u32, flat: bool, pen: Pen) {
+    for j in 0..lat {
+        for i in 0..lon {
+            let p: [V3; 4] = [v3(0.0, 0.0, 0.0); 4]
+            let q: [V3; 4] = [v3(0.0, 0.0, 0.0); 4]
+            for k in 0..4u64 {
+                let a: f32 = (i + if k == 1 || k == 2 { 1 } else { 0 }).to_f32() / lon.to_f32() * std.f32.TAU
+                let b: f32 = ((j + if k >= 2 { 1 } else { 0 }).to_f32() / lat.to_f32() - 0.5) * std.f32.PI
+                let d: V3 = v3(b.cos() * a.cos(), b.sin(), b.cos() * a.sin())
+                p[k] = c.add(v3(d.x * r.x, d.y * r.y, d.z * r.z))
+                q[k] = v3(d.x / r.x, d.y / r.y, d.z / r.z).unit()
+            }
+            if flat {
+                let n: V3 = p[2].sub(p[0]).cross(p[3].sub(p[1])).unit()
+                let out: V3 = if n.dot(q[0].add(q[2])) < 0.0 { n.mul(-1.0) } else { n }
+                q = [out; 4]
+            }
+            let a: u32 = m.vert(p[0], q[0], pen)
+            let b: u32 = m.vert(p[1], q[1], pen)
+            let d: u32 = m.vert(p[2], q[2], pen)
+            let e: u32 = m.vert(p[3], q[3], pen)
+            m.quad_at(a, b, d, e)
+        }
+    }
+}
+
+/// Vertex count now, to move or mirror what is built after it.
+pub fn Mesh.mark(m: Mesh) -> u64 { m.verts.len() }
+
+pub fn Mesh.turn_since(mut m: Mesh, mark: u64, axis: u32, angle: f32, pivot: V3) {
+    for i in mark..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let p: V3 = vpos(v).sub(pivot).turned(axis, angle).add(pivot)
+        let n: V3 = vnrm(v).turned(axis, angle)
+        m.verts[i] = Vertex { pos: [p.x, p.y, p.z], nrm: [n.x, n.y, n.z], ..v }
+    }
+}
+
+pub fn Mesh.move_since(mut m: Mesh, mark: u64, by: V3) {
+    for i in mark..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let p: V3 = vpos(v).add(by)
+        m.verts[i] = Vertex { pos: [p.x, p.y, p.z], ..v }
+    }
+}
+
+/// Appends a copy of everything since `mark`, reflected across z = 0.
+pub fn Mesh.mirror_since(mut m: Mesh, mark: u64, index_mark: u64) {
+    let count: u64 = m.verts.len()
+    let index_count: u64 = m.indices.len()
+    let shift: u32 = (count - mark).to_u32()
+    for i in mark..count {
+        let v: Vertex = m.verts[i]
+        m.verts.push(Vertex { pos: [v.pos[0], v.pos[1], 0.0 - v.pos[2]], nrm: [v.nrm[0], v.nrm[1], 0.0 - v.nrm[2]], ..v })
+    }
+    let t: u64 = index_mark
+    while t < index_count {
+        let a: u32 = m.indices[t] + shift
+        let b: u32 = m.indices[t + 1] + shift
+        let c: u32 = m.indices[t + 2] + shift
+        m.indices.push(a)
+        m.indices.push(c)
+        m.indices.push(b)
+        t += 3
+    }
+}
+
+pub fn Mesh.append(mut m: Mesh, other: Mesh) {
+    let base: u32 = m.verts.len().to_u32()
+    for v in other.verts { m.verts.push(v) }
+    for i in other.indices { m.indices.push(base + i) }
+}
+
+/// Splits triangles until no edge is longer than `max`, so weathering has vertices to paint.
+/// Only triangles from `index_mark` on are split.
+pub fn Mesh.refine_since(mut m: Mesh, index_mark: u64, max: f32) {
+    let t: u64 = index_mark
+    while t < m.indices.len() {
+        let ix: [u32; 3] = [m.indices[t], m.indices[t + 1], m.indices[t + 2]]
+        let best: u64 = 0
+        let longest: f32 = 0.0
+        for k in 0..3u64 {
+            let l: f32 = vpos(m.verts[ix[(k + 1) % 3].to_u64()]).sub(vpos(m.verts[ix[k].to_u64()])).length()
+            if l > longest {
+                longest = l
+                best = k
+            }
+        }
+        let pa: V3 = vpos(m.verts[ix[0].to_u64()])
+        let area: f32 = vpos(m.verts[ix[1].to_u64()]).sub(pa).cross(vpos(m.verts[ix[2].to_u64()]).sub(pa)).length() * 0.5
+        // Slivers along chamfers have nothing to gain from splitting.
+        if longest <= max || area < 0.25 {
+            t += 3
+            continue
+        }
+        let a: u32 = ix[best]
+        let b: u32 = ix[(best + 1) % 3]
+        let c: u32 = ix[(best + 2) % 3]
+        let va: Vertex = m.verts[a.to_u64()]
+        let vb: Vertex = m.verts[b.to_u64()]
+        let p: V3 = vpos(va).add(vpos(vb)).mul(0.5)
+        let n: V3 = vnrm(va).add(vnrm(vb)).unit()
+        let mid: u32 = m.verts.len().to_u32()
+        m.verts.push(Vertex { pos: [p.x, p.y, p.z], nrm: [n.x, n.y, n.z], ..va })
+        m.indices[t] = a
+        m.indices[t + 1] = mid
+        m.indices[t + 2] = c
+        m.indices.push(mid)
+        m.indices.push(b)
+        m.indices.push(c)
+    }
+}
+
+/// Mottles paint and lays grime and rust over everything that is not a lamp or glass.
+pub fn Mesh.weather(mut m: Mesh, amount: f32, rust: u32, height: f32) {
+    for i in 0..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let mat: u32 = v.part >> 8
+        if mat == GLOW || mat == GLASS { continue }
+        let p: V3 = vpos(v)
+        let broad: f32 = noise(p.mul(0.9))
+        let fine: f32 = noise(p.mul(3.7).add(v3(17.0, 5.0, 9.0)))
+        let low: f32 = 1.0 - std.f32.clamp(p.y / height, 0.0, 1.0)
+        let color: u32 = shade(v.color, 1.0 + amount * ((fine - 0.5) * 0.5 - low * 0.35))
+        let patch: f32 = std.f32.clamp((broad * 0.7 + fine * 0.3 - 0.54) * 5.0, 0.0, 1.0)
+        color = blend(color, rust, if mat == RUBBER || (v.color & 255) < 60 { 0.0 } else { patch * amount })
+        // Coal dust settles low and collects in blotches.
+        let dust: f32 = std.f32.clamp(low * low * 0.9 + (noise(p.mul(1.9).add(v3(3.0, 31.0, 7.0))) - 0.55) * 2.0, 0.0, 0.75)
+        color = blend(color, rgb(34, 30, 28), dust * amount)
+        m.verts[i] = Vertex { color, ..v }
+    }
+}

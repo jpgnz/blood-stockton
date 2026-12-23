@@ -1,0 +1,304 @@
+/// Creates every GPU object and records each frame.
+namespace game
+
+pub const HEIGHT_CORRIDOR: u32 = 0
+pub const HEIGHT_MINE: u32 = 1
+pub const HEIGHT_WEST: u32 = 2
+pub const HEIGHT_GORGE: u32 = 3
+/// Image ids 0..7 are the corridor tiles.
+pub const IMAGE_MINE: u32 = 8
+pub const IMAGE_WEST: u32 = 9
+pub const IMAGE_GORGE: u32 = 10
+pub const IMAGE_ARENA: u32 = 11
+
+const HDR: str = "rgba16float"
+const DEPTH: str = "depth32float"
+const SHADOW_SIZE: u32 = 2048
+const BLOOM_LEVELS: u64 = 6
+
+/// Handles of host objects.
+@repr(C)
+pub struct Gpu {
+    frame_layout: u32
+    frame_buffer: u32
+    frame_group: u32
+    frame_group_unshadowed: u32
+    shadow_pass: u32
+    sky: u32
+    terrain: u32
+    terrain_group: u32
+    grid: u32
+    grid_full: u32
+    grid_ring: u32
+    normals: u32
+    normal_layout: u32
+    heights: [u32; 4]
+    normal_maps: [u32; 4]
+    images: [u32; 5]
+    post_layout: u32
+    bright: u32
+    down: u32
+    up: u32
+    finish: u32
+    targets: [u32; 24]
+    target_count: u32
+    scene_pass: u32
+    bloom_passes: [u32; 12]
+    bloom_groups: [u32; 12]
+    finish_pass: u32
+    finish_group: u32
+    corridor_tiles: u32
+    normals_step: u32
+}
+
+/// A fixed-function description for a render pipeline drawing into the scene.
+pub fn scene_pipeline(layout: u32, vertex: u32, fragment: u32, buffers: str, state: str, blend: str) -> u32 needs { Host } {
+    let mix = if blend.is_empty() { "" } else { ",\"blend\":$blend" }
+    Host.create(PIPELINE, """
+        {"layout":"#$layout",
+         "vertex":{"module":"#$vertex","entryPoint":"vs","buffers":$buffers},
+         "fragment":{"module":"#$fragment","entryPoint":"fs","targets":[{"format":"$HDR"$mix}]},
+         $state,
+         "multisample":{"count":4}}
+        """)
+}
+
+pub fn pipeline_layout(groups: str) -> u32 needs { Host } {
+    Host.create(PIPELINE_LAYOUT, "{\"bindGroupLayouts\":[$groups]}")
+}
+
+fn screen_pipeline(layout: u32, module: u32, entry: str, format: str, blend: str) -> u32 needs { Host } {
+    let mix = if blend.is_empty() { "" } else { ",\"blend\":$blend" }
+    Host.create(PIPELINE, """
+        {"layout":"#$layout",
+         "vertex":{"module":"#$module","entryPoint":"vs"},
+         "fragment":{"module":"#$module","entryPoint":"$entry","targets":[{"format":"$format"$mix}]}}
+        """)
+}
+
+/// A bind group layout of sampled textures. `kinds` has one sample type per texture.
+fn texture_layout(kinds: Vec<str>) -> u32 needs { Host } {
+    let entries: str = ""
+    for i in 0..kinds.len() {
+        if i > 0 { entries.push(",") }
+        let kind = kinds[i].clone()
+        entries.push("{\"binding\":$i,\"visibility\":3,\"texture\":{\"sampleType\":\"$kind\"}}")
+    }
+    Host.create(BIND_LAYOUT, "{\"entries\":[$entries]}")
+}
+
+fn texture_group(layout: u32, views: Vec<u32>) -> u32 needs { Host } {
+    let entries: str = ""
+    for i in 0..views.len() {
+        if i > 0 { entries.push(",") }
+        let view = views[i]
+        entries.push("{\"binding\":$i,\"resource\":\"#$view\"}")
+    }
+    Host.create(BIND_GROUP, "{\"layout\":\"#$layout\",\"entries\":[$entries]}")
+}
+
+fn frame_group(layout: u32, buffer: u32, sampler: u32, shadow: u32, compare: u32) -> u32 needs { Host } {
+    Host.create(BIND_GROUP, """
+        {"layout":"#$layout","entries":[
+          {"binding":0,"resource":{"buffer":"#$buffer"}},
+          {"binding":1,"resource":"#$sampler"},
+          {"binding":2,"resource":"#$shadow"},
+          {"binding":3,"resource":"#$compare"}]}
+        """)
+}
+
+pub fn Gpu.start(mut g: Gpu) needs { Host } {
+    g.frame_layout = Host.create(BIND_LAYOUT, """
+        {"entries":[
+          {"binding":0,"visibility":3,"buffer":{}},
+          {"binding":1,"visibility":2,"sampler":{}},
+          {"binding":2,"visibility":2,"texture":{"sampleType":"depth"}},
+          {"binding":3,"visibility":2,"sampler":{"type":"comparison"}}]}
+        """)
+    g.frame_buffer = buffer(FRAME_FLOATS * 4, USE_UNIFORM)
+    let sampler = Host.create(SAMPLER, "{\"minFilter\":\"linear\",\"magFilter\":\"linear\",\"mipmapFilter\":\"linear\",\"maxAnisotropy\":8}")
+    let compare = Host.create(SAMPLER, "{\"minFilter\":\"linear\",\"magFilter\":\"linear\",\"compare\":\"less-equal\"}")
+    let shadow = texture_view(target(SHADOW_SIZE, SHADOW_SIZE, 1, DEPTH))
+    let blank = texture_view(target(1, 1, 1, DEPTH))
+    g.frame_group = frame_group(g.frame_layout, g.frame_buffer, sampler, shadow, compare)
+    g.frame_group_unshadowed = frame_group(g.frame_layout, g.frame_buffer, sampler, blank, compare)
+    g.shadow_pass = Host.create(PASS, """
+        {"colorAttachments":[],
+         "depthStencilAttachment":{"view":"#$shadow","depthClearValue":1,"depthLoadOp":"clear","depthStoreOp":"store"}}
+        """)
+
+    let frame = "\"#${g.frame_layout}\""
+    let sky = Host.shader("$COMMON$SKY")
+    let backdrop = "\"primitive\":{},\"depthStencil\":{\"format\":\"$DEPTH\",\"depthCompare\":\"greater-equal\",\"depthWriteEnabled\":false}"
+    g.sky = scene_pipeline(pipeline_layout(frame), sky, sky, "[]", backdrop, "")
+
+    g.start_terrain()
+    g.start_post()
+}
+
+fn Gpu.start_terrain(mut g: Gpu) needs { Host } {
+    let sizes: [u32; 8] = [4096, 3328, 2048, 2048, 2048, 2048, 2048, 2048]
+    let views: Vec<u32> = []
+    for i in 0..4u64 {
+        g.heights[i] = texture(sizes[i * 2], sizes[i * 2 + 1], 1, "r16uint")
+        views.push(texture_view(g.heights[i]))
+    }
+    for i in 0..4u64 {
+        g.normal_maps[i] = texture(sizes[i * 2], sizes[i * 2 + 1], if i == 0 { 12 } else { 11 }, "rgba8unorm")
+        views.push(texture_view(g.normal_maps[i]))
+    }
+    for i in 0..5u64 {
+        g.images[i] = if i == 0 { texture(8192, 6656, 13, "rgba8unorm-srgb") } else { texture(4096, 4096, 12, "rgba8unorm-srgb") }
+        views.push(texture_view(g.images[i]))
+    }
+    let layout = texture_layout(["uint", "uint", "uint", "uint", "float", "float", "float", "float", "float", "float", "float", "float", "float"])
+    g.terrain_group = texture_group(layout, views)
+    let module = Host.shader("${COMMON}const GRID = ${GRID}u;\n$TERRAIN")
+    let solid = "\"primitive\":{\"cullMode\":\"back\"},\"depthStencil\":{\"format\":\"$DEPTH\",\"depthCompare\":\"greater\",\"depthWriteEnabled\":true}"
+    g.terrain = scene_pipeline(pipeline_layout("\"#${g.frame_layout}\",\"#$layout\""), module, module, "[]", solid, "")
+
+    let indices: Vec<u32> = []
+    g.grid_full = grid_indices(mut indices)
+    g.grid_ring = indices.len().to_u32() - g.grid_full
+    g.grid = buffer(indices.len() * 4, USE_INDEX)
+    Host.write_u32(g.grid, 0, indices)
+
+    let normals = Host.shader(NORMALS)
+    g.normal_layout = texture_layout(["uint"])
+    g.normals = screen_pipeline(pipeline_layout("\"#${g.normal_layout}\""), normals, "fs", "rgba8unorm", "")
+
+    Host.file(HEIGHT_CORRIDOR, "data/corridor.h16.gz")
+    Host.file(HEIGHT_MINE, "data/mine.h16.gz")
+    Host.file(HEIGHT_WEST, "data/westport.h16.gz")
+    Host.file(HEIGHT_GORGE, "data/gorge.h16.gz")
+    for i in 0..8u32 {
+        let column = i % 4
+        let row = i / 4
+        Host.image(i, g.images[0], column * 2048, row * 3328, "data/corridor_${column}_$row.webp")
+    }
+    Host.image(IMAGE_MINE, g.images[1], 0, 0, "data/mine.webp")
+    Host.image(IMAGE_WEST, g.images[2], 0, 0, "data/westport.webp")
+    Host.image(IMAGE_GORGE, g.images[3], 0, 0, "data/gorge.webp")
+    Host.image(IMAGE_ARENA, g.images[4], 0, 0, "data/arena.webp")
+}
+
+fn Gpu.start_post(mut g: Gpu) needs { Host } {
+    let post = Host.shader("$COMMON$POST")
+    g.post_layout = texture_layout(["float", "float"])
+    let layout = pipeline_layout("\"#${g.frame_layout}\",\"#${g.post_layout}\"")
+    let add = "{\"color\":{\"srcFactor\":\"one\",\"dstFactor\":\"one\"},\"alpha\":{}}"
+    g.bright = screen_pipeline(layout, post, "bright", HDR, "")
+    g.down = screen_pipeline(layout, post, "down", HDR, "")
+    g.up = screen_pipeline(layout, post, "up", HDR, add)
+    g.finish = screen_pipeline(layout, post, "finish", "@screen", "")
+}
+
+/// (Re)creates everything that depends on the size of the screen.
+pub fn Gpu.resize(mut g: Gpu, width: u32, height: u32) needs { Host } {
+    for i in 0..g.target_count.to_u64() { Host.destroy(g.targets[i]) }
+    g.target_count = 0
+    let colour = g.keep_target(target(width, height, 4, HDR))
+    let depth = g.keep_target(target(width, height, 4, DEPTH))
+    let scene = g.keep_target(target(width, height, 1, HDR))
+    g.scene_pass = Host.create(PASS, """
+        {"colorAttachments":[{"view":"#$colour","resolveTarget":"#$scene","loadOp":"clear","storeOp":"discard"}],
+         "depthStencilAttachment":{"view":"#$depth","depthClearValue":0,"depthLoadOp":"clear","depthStoreOp":"discard"}}
+        """)
+    let levels: [u32; 6] = [0; 6]
+    let w = width
+    let h = height
+    for i in 0..BLOOM_LEVELS {
+        w = if w > 2 { w / 2 } else { 1 }
+        h = if h > 2 { h / 2 } else { 1 }
+        levels[i] = g.keep_target(target(w, h, 1, HDR))
+        let level = levels[i]
+        let from = if i == 0 { scene } else { levels[i - 1] }
+        g.bloom_passes[i] = Host.create(PASS, "{\"colorAttachments\":[{\"view\":\"#$level\",\"loadOp\":\"clear\",\"storeOp\":\"store\"}]}")
+        g.bloom_groups[i] = texture_group(g.post_layout, [from, from])
+    }
+    // Passes 6 onwards add each level back into the next larger one.
+    for i in 0..BLOOM_LEVELS - 1 {
+        let to = levels[BLOOM_LEVELS - 2 - i]
+        let from = levels[BLOOM_LEVELS - 1 - i]
+        g.bloom_passes[BLOOM_LEVELS + i] = Host.create(PASS, "{\"colorAttachments\":[{\"view\":\"#$to\",\"loadOp\":\"load\",\"storeOp\":\"store\"}]}")
+        g.bloom_groups[BLOOM_LEVELS + i] = texture_group(g.post_layout, [from, from])
+    }
+    g.finish_pass = Host.create(PASS, "{\"colorAttachments\":[{\"view\":\"#0\",\"loadOp\":\"clear\",\"storeOp\":\"store\"}]}")
+    g.finish_group = texture_group(g.post_layout, [scene, levels[0]])
+}
+
+/// Remembers a texture so `resize` can free it, and returns its view.
+fn Gpu.keep_target(mut g: Gpu, id: u32) -> u32 needs { Host } {
+    g.targets[g.target_count.to_u64()] = id
+    g.target_count += 1
+    texture_view(id)
+}
+
+pub fn Gpu.image_loaded(mut g: Gpu, id: u32) needs { Host } {
+    if id >= IMAGE_MINE {
+        Host.mips(g.images[(id - IMAGE_MINE + 1).to_u64()])
+        return
+    }
+    g.corridor_tiles += 1
+    if g.corridor_tiles == 8 { Host.mips(g.images[0]) }
+}
+
+/// Bakes normal maps on the first frame and their smaller levels on the second.
+fn Gpu.bake_normals(mut g: Gpu) needs { Host } {
+    if g.normals_step == 0 {
+        for i in 0..4u64 {
+            let to = first_mip(g.normal_maps[i])
+            Host.pass(Host.create(PASS, "{\"colorAttachments\":[{\"view\":\"#$to\",\"loadOp\":\"clear\",\"storeOp\":\"store\"}]}"))
+            Host.pipeline(g.normals)
+            Host.bind(0, texture_group(g.normal_layout, [texture_view(g.heights[i])]))
+            Host.draw(3, 1, 0)
+            Host.end()
+        }
+    } else {
+        for i in 0..4u64 { Host.mips(g.normal_maps[i]) }
+    }
+    g.normals_step += 1
+}
+
+pub fn Gpu.begin(mut g: Gpu, frame: [f32]) needs { Host } {
+    if g.normals_step < 2 { g.bake_normals() }
+    Host.write_f32(g.frame_buffer, 0, frame)
+}
+
+pub fn Gpu.begin_shadow(g: Gpu) needs { Host } {
+    Host.pass(g.shadow_pass)
+    Host.bind(0, g.frame_group_unshadowed)
+}
+
+pub fn Gpu.begin_scene(g: Gpu) needs { Host } {
+    Host.pass(g.scene_pass)
+    Host.bind(0, g.frame_group)
+    Host.pipeline(g.terrain)
+    Host.bind(1, g.terrain_group)
+    Host.indices(g.grid)
+    Host.draw_indexed(g.grid_full, 1, 0, 0, 0)
+    Host.draw_indexed(g.grid_ring, LEVELS - 1, g.grid_full, 0, 1)
+}
+
+pub fn Gpu.draw_sky(g: Gpu) needs { Host } {
+    Host.pipeline(g.sky)
+    Host.draw(3, 1, 0)
+}
+
+pub fn Gpu.finish(g: Gpu) needs { Host } {
+    Host.end()
+    for i in 0..BLOOM_LEVELS * 2 - 1 {
+        Host.pass(g.bloom_passes[i])
+        Host.pipeline(if i == 0 { g.bright } else if i < BLOOM_LEVELS { g.down } else { g.up })
+        Host.bind(0, g.frame_group)
+        Host.bind(1, g.bloom_groups[i])
+        Host.draw(3, 1, 0)
+        Host.end()
+    }
+    Host.pass(g.finish_pass)
+    Host.pipeline(g.finish)
+    Host.bind(0, g.frame_group)
+    Host.bind(1, g.finish_group)
+    Host.draw(3, 1, 0)
+    Host.end()
+}

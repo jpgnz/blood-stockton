@@ -1,0 +1,67 @@
+/// What the browser does for us. `web/host.js` implements these.
+namespace game
+
+pub extern service Host {
+    /// Makes a WebGPU object from its JSON descriptor. `kind` is one of the constants below.
+    fn create(kind: u32, desc: [u8]) -> u32 = "host_create";
+    fn shader(code: [u8]) -> u32 = "host_shader";
+    fn destroy(id: u32) = "host_destroy";
+    fn write_f32(buffer: u32, offset: u32, data: [f32]) = "host_write_f32";
+    fn write_u32(buffer: u32, offset: u32, data: [u32]) = "host_write_u32";
+    fn write_vertices(buffer: u32, offset: u32, data: [models.Vertex]) = "host_write_vertices";
+    fn write_zombies(buffer: u32, offset: u32, data: [sim.Zombie]) = "host_write_zombies";
+    fn write_trucks(buffer: u32, offset: u32, data: [sim.Truck]) = "host_write_trucks";
+    fn write_particles(buffer: u32, offset: u32, data: [sim.Particle]) = "host_write_particles";
+    fn write_heights(texture: u32, width: u32, height: u32, data: [u16]) = "host_write_heights";
+    fn mips(texture: u32) = "host_mips";
+    fn image(id: u32, texture: u32, x: u32, y: u32, url: [u8]) = "host_image";
+    fn file(id: u32, url: [u8]) = "host_file";
+    fn pass(id: u32) = "host_pass";
+    fn end() = "host_end";
+    fn pipeline(id: u32) = "host_pipeline";
+    fn bind(group: u32, id: u32) = "host_bind";
+    fn vertices(slot: u32, id: u32) = "host_vertices";
+    fn indices(id: u32) = "host_indices";
+    fn draw(vertices: u32, instances: u32, first: u32) = "host_draw";
+    fn draw_indexed(count: u32, instances: u32, first_index: u32, base_vertex: u32, first_instance: u32) = "host_draw_indexed";
+    fn caption(line: [u8]) = "host_caption";
+    fn sound(distance: f32, occlusion: f32, dark: f32, engines: f32, horde: f32, master: f32) = "host_sound";
+    fn drop() = "host_drop";
+    fn hit(kind: u32, intensity: f32, pan: f32) = "host_hit";
+}
+
+pub const BUFFER: u32 = 1
+pub const TEXTURE: u32 = 2
+pub const VIEW: u32 = 3
+pub const SAMPLER: u32 = 4
+pub const BIND_LAYOUT: u32 = 5
+pub const PIPELINE_LAYOUT: u32 = 6
+pub const BIND_GROUP: u32 = 7
+pub const PIPELINE: u32 = 8
+pub const PASS: u32 = 9
+
+pub const USE_INDEX: u32 = 24
+pub const USE_VERTEX: u32 = 40
+pub const USE_UNIFORM: u32 = 72
+
+pub fn buffer(size: u64, usage: u32) -> u32 needs { Host } {
+    Host.create(BUFFER, "{\"size\":$size,\"usage\":$usage}")
+}
+
+/// Every texture can be sampled, copied to and rendered to.
+pub fn texture(width: u32, height: u32, mips: u32, format: str) -> u32 needs { Host } {
+    Host.create(TEXTURE, "{\"size\":[$width,$height],\"mipLevelCount\":$mips,\"format\":\"$format\",\"usage\":22}")
+}
+
+pub fn target(width: u32, height: u32, samples: u32, format: str) -> u32 needs { Host } {
+    let usage: u32 = if samples > 1 { 16 } else { 20 }
+    Host.create(TEXTURE, "{\"size\":[$width,$height],\"sampleCount\":$samples,\"format\":\"$format\",\"usage\":$usage}")
+}
+
+pub fn texture_view(texture: u32) -> u32 needs { Host } {
+    Host.create(VIEW, "{\"texture\":\"#$texture\",\"view\":{}}")
+}
+
+pub fn first_mip(texture: u32) -> u32 needs { Host } {
+    Host.create(VIEW, "{\"texture\":\"#$texture\",\"view\":{\"mipLevelCount\":1}}")
+}

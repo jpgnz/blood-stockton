@@ -1,0 +1,61 @@
+namespace metal
+
+@export("met_size")
+pub fn met_size() -> u32 { std.mem.size_of<State>().to_u32() }
+
+/// `state` must be zeroed, `met_size()` bytes, aligned to 16.
+@export("met_init")
+pub fn met_init(mut g: State, seed: u32) { g.setup(seed) }
+
+/// Builds part of the sample bank. Call until it returns 1; `met_render` is silent before then.
+@export("met_prepare")
+pub fn met_prepare(mut g: State) -> f32 {
+    let done = g.gen.advance(mut g.bank, 3000)
+    if done >= 1.0 { g.ready = 1 }
+    done
+}
+
+@export("met_params")
+pub fn met_params(mut g: State, distance: f32, occlusion: f32, dark: f32, engines: f32, horde: f32, master: f32) {
+    g.distance.set = unit_range(distance)
+    g.occlusion.set = unit_range(occlusion)
+    g.dark.set = unit_range(dark)
+    g.engines.set = unit_range(engines)
+    g.horde.set = unit_range(horde)
+    g.master.set = unit_range(master)
+}
+
+/// 0..=1, with NaN treated as 0.
+fn unit_range(x: f32) -> f32 {
+    if x > 0.0 { if x < 1.0 { x } else { 1.0 } } else { 0.0 }
+}
+
+@export("met_drop")
+pub fn met_drop(mut g: State) { g.drop() }
+
+@export("met_hit")
+pub fn met_hit(mut g: State, kind: u32, intensity: f32, pan: f32) {
+    let p = if pan >= -1.0 && pan <= 1.0 { pan } else { 0.0 }
+    g.hit(kind, intensity, p)
+}
+
+@export("met_render")
+pub fn met_render(mut g: State, mut left: [f32], mut right: [f32]) { g.render(mut left, mut right) }
+
+@export("met_beat")
+pub fn met_beat(g: State) -> f32 { g.beat() }
+
+@export("met_level")
+pub fn met_level(g: State) -> f32 { g.kick_out }
+
+/// For tools: jump to a bar of the loop (0..112).
+@export("met_seek")
+pub fn met_seek(mut g: State, bar: u32) { g.pos = (bar % BARS) * BAR }
+
+/// For tools: a bit mask of buses to hear (guitar 1, bass 2, drums 4, lead 8,
+/// vocal 16, ambience 32, effects 64, beds 128).
+@export("met_solo")
+pub fn met_solo(mut g: State, mask: u32) { g.mask = mask }
+
+@export("met_root")
+pub fn root(f: u32) -> u32 { f }

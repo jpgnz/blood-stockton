@@ -1,0 +1,270 @@
+namespace models
+
+/// Vertex-stage WGSL that poses the parts in model space. Its constants are the same
+/// ones the meshes are built from.
+pub const WGSL: str = """
+struct Posed { pos: vec3f, nrm: vec3f }
+
+fn mdl_rx(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
+fn mdl_ry(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
+fn mdl_rz(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
+
+// Rotate about `pivot` by r.x, then r.y, then r.z.
+fn mdl_turn(q: Posed, pivot: vec3f, r: vec3f) -> Posed {
+    return Posed(
+        pivot + mdl_rz(mdl_ry(mdl_rx(q.pos - pivot, r.x), r.y), r.z),
+        mdl_rz(mdl_ry(mdl_rx(q.nrm, r.x), r.y), r.z));
+}
+
+// Model space to world: scale, roll about x, pitch (nose up) about z, heading about y, move.
+fn mdl_instance(q: Posed, at: vec3f, heading: f32, pitch: f32, roll: f32, scale: f32) -> Posed {
+    return Posed(
+        at + mdl_ry(mdl_rz(mdl_rx(q.pos * scale, roll), pitch), heading),
+        mdl_ry(mdl_rz(mdl_rx(q.nrm, roll), pitch), heading));
+}
+
+fn truck_pose(part: u32, pos: vec3f, nrm: vec3f, steer: f32, wheel: f32, tray: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    let pivot = vec3f(${TRAY_PIVOT_X}, ${TRAY_PIVOT_Y}, 0.0);
+    if part == ${TRUCK_TRAY}u {
+        return mdl_turn(q, pivot, vec3f(0.0, 0.0, clamp(tray, 0.0, 1.0) * ${TRAY_MAX}));
+    }
+    if part >= ${TRUCK_HOIST0}u && part <= ${TRUCK_HOIST2}u {
+        let a = vec2f(${HOIST_BASE_X}, ${HOIST_BASE_Y});
+        let b = vec2f(${HOIST_TOP_X}, ${HOIST_TOP_Y});
+        let top = mdl_rz(vec3f(b, 0.0) - pivot, clamp(tray, 0.0, 1.0) * ${TRAY_MAX}) + pivot;
+        let d0 = b - a;
+        let d1 = top.xy - a;
+        q = mdl_turn(q, vec3f(a, pos.z), vec3f(0.0, 0.0, atan2(d1.y, d1.x) - atan2(d0.y, d0.x)));
+        let slide = normalize(d1) * (length(d1) - length(d0)) * f32(part - ${TRUCK_HOIST0}u) * 0.5;
+        q.pos += vec3f(slide, 0.0);
+        return q;
+    }
+    if part >= ${TRUCK_WHEEL_FL}u && part <= ${TRUCK_WHEEL_RR}u {
+        let axle = select(${REAR_AXLE_X}, ${FRONT_AXLE_X}, part <= ${TRUCK_WHEEL_FR}u);
+        q = mdl_turn(q, vec3f(axle, ${TYRE_R}, pos.z), vec3f(0.0, 0.0, -wheel));
+    }
+    if part == ${TRUCK_WHEEL_FL}u || part == ${TRUCK_WHEEL_FR}u || part == ${TRUCK_KNUCKLE_L}u || part == ${TRUCK_KNUCKLE_R}u {
+        let left = part == ${TRUCK_WHEEL_FL}u || part == ${TRUCK_KNUCKLE_L}u;
+        let z = select(${FRONT_TRACK}, -${FRONT_TRACK}, left);
+        q = mdl_turn(q, vec3f(${FRONT_AXLE_X}, ${TYRE_R}, z), vec3f(0.0, steer, 0.0));
+    }
+    return q;
+}
+
+struct mdl_Body {
+    lift: vec3f,
+    root: vec3f,
+    waist: vec3f,
+    head: vec3f,
+    jaw: f32,
+    arm_l: vec3f,
+    arm_r: vec3f,
+    elbow_l: f32,
+    elbow_r: f32,
+    hip_l: f32,
+    hip_r: f32,
+    splay: f32,
+    knee_l: f32,
+    knee_r: f32,
+    grounded: bool,
+}
+
+// Height of the lowest point of a boot sole with the pelvis at rest height.
+fn mdl_sole(hip: f32, knee: f32, splay: f32) -> f32 {
+    let a = hip + knee;
+    let ankle = -(${Z_HIP_Y} - ${Z_KNEE_Y}) * cos(hip) - (${Z_KNEE_Y} - ${Z_ANKLE_Y}) * cos(a);
+    let heel = ankle + ${Z_HEEL_X} * sin(a) - ${Z_ANKLE_Y} * cos(a);
+    let toe = ankle + ${Z_TOE_X} * sin(a) - ${Z_ANKLE_Y} * cos(a);
+    return ${Z_HIP_Y} + min(heel, toe) * cos(splay);
+}
+
+fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
+    let tau = 6.2831853;
+    let w = phase * tau;
+    let h1 = fract(seed * 7.31 + 0.13);
+    let h2 = fract(seed * 17.77 + 0.41);
+    let h3 = fract(seed * 3.93 + 0.77);
+    var b: mdl_Body;
+    b.grounded = true;
+    if state == 0u {
+        let limp = select(-1.0, 1.0, h1 > 0.5);
+        let ampl = select(0.42, 0.2, limp < 0.0);
+        let ampr = select(0.42, 0.2, limp > 0.0);
+        b.hip_l = ampl * sin(w) + 0.06;
+        b.hip_r = -ampr * sin(w) + 0.06;
+        b.knee_l = -(0.12 + ampl * 1.8 * max(0.0, cos(w)));
+        b.knee_r = -(0.12 + ampr * 1.8 * max(0.0, -cos(w)));
+        b.waist = vec3f(limp * 0.08 + 0.09 * sin(w), 0.12 * sin(w), -0.34 - 0.2 * h2 - 0.07 * sin(2.0 * w));
+        b.head = vec3f((h3 - 0.5) * 0.7 + 0.08 * sin(w + 1.0), (h2 - 0.5) * 0.5, 0.26 + 0.1 * sin(2.0 * w + 0.7));
+        b.jaw = 0.18 + 0.14 * sin(w * 1.5 + seed);
+        b.arm_l = vec3f(0.1, 0.0, 0.3 - 0.22 * sin(w));
+        b.arm_r = vec3f(-0.1, 0.0, 0.3 + 0.22 * sin(w));
+        b.elbow_l = 0.3;
+        b.elbow_r = 0.35;
+        if h3 < 0.65 { b.arm_r = vec3f(-0.05, 0.0, 1.55 + 0.12 * sin(w * 2.0)); b.elbow_r = 0.25; }
+        if h3 > 0.35 { b.arm_l = vec3f(0.08, 0.0, 1.35 + 0.15 * sin(w * 2.0 + 2.0)); b.elbow_l = 0.45; }
+    } else if state == 1u {
+        b.hip_l = 0.85 * sin(w) + 0.2;
+        b.hip_r = -0.85 * sin(w) + 0.2;
+        b.knee_l = -(0.3 + 1.35 * max(0.0, cos(w)));
+        b.knee_r = -(0.3 + 1.35 * max(0.0, -cos(w)));
+        b.waist = vec3f(0.07 * sin(w), 0.22 * sin(w), -0.55 - 0.15 * h2);
+        b.head = vec3f((h3 - 0.5) * 0.4, -0.15 * sin(w), 0.5);
+        b.jaw = 0.55;
+        b.arm_l = vec3f(0.2, 0.0, 0.35 - 1.0 * sin(w));
+        b.arm_r = vec3f(-0.2, 0.0, 0.35 + 1.0 * sin(w));
+        b.elbow_l = 1.1;
+        b.elbow_r = 1.1;
+        if h1 > 0.55 {
+            b.arm_l = vec3f(0.15, 0.0, 1.9 + 0.2 * sin(w));
+            b.arm_r = vec3f(-0.15, 0.0, 1.9 - 0.2 * sin(w));
+            b.elbow_l = 0.25;
+            b.elbow_r = 0.25;
+        }
+        b.lift.y = 0.08 * abs(cos(w));
+    } else if state == 2u {
+        let t = fract(phase);
+        let up = smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(0.48, 0.62, t));
+        let hit = smoothstep(0.48, 0.62, t) * (1.0 - smoothstep(0.72, 1.0, t));
+        let arm = 1.2 + 1.65 * up - 0.55 * hit;
+        b.arm_l = vec3f(0.25 + 0.2 * up, 0.0, arm);
+        b.arm_r = vec3f(-0.25 - 0.2 * up, 0.0, arm + 0.2 * (h1 - 0.5));
+        b.elbow_l = 0.35 + 0.6 * up;
+        b.elbow_r = 0.35 + 0.6 * up;
+        b.waist = vec3f(0.0, (h2 - 0.5) * 0.3, -0.3 + 0.45 * up - 0.55 * hit);
+        b.head = vec3f((h3 - 0.5) * 0.4, 0.0, 0.2 + 0.25 * hit);
+        b.jaw = 0.35 + 0.4 * max(up, hit);
+        b.hip_l = 0.3 + 0.3 * hit;
+        b.knee_l = -0.35 - 0.35 * hit;
+        b.hip_r = -0.35;
+        b.knee_r = -0.15;
+        b.splay = 0.08;
+    } else if state == 3u {
+        b.grounded = false;
+        let dir = select(-1.0, 1.0, h1 > 0.5);
+        b.root = vec3f(0.9 * sin(w * 0.7 + seed), (h2 - 0.5) * 1.5, dir * w);
+        b.arm_l = vec3f(0.9 + 0.6 * sin(w * 2.3), 0.0, 1.4 + 1.5 * sin(w * 2.0 + seed));
+        b.arm_r = vec3f(-0.9 - 0.6 * sin(w * 1.9 + 1.0), 0.0, 1.4 + 1.5 * sin(w * 2.0 + 2.5));
+        b.elbow_l = 0.7 + 0.7 * sin(w * 3.0);
+        b.elbow_r = 0.7 + 0.7 * cos(w * 3.0);
+        b.hip_l = 0.9 * sin(w * 1.7 + 0.5);
+        b.hip_r = 0.9 * sin(w * 1.7 + 3.4);
+        b.splay = 0.3;
+        b.knee_l = -0.8 - 0.7 * sin(w * 2.1);
+        b.knee_r = -0.8 - 0.7 * cos(w * 2.1);
+        b.waist = vec3f(0.3 * sin(w), 0.0, 0.35 * sin(w * 1.3));
+        b.head = vec3f(0.3 * cos(w), 0.0, 0.4 * sin(w * 1.6));
+        b.jaw = 0.65;
+    } else if state == 4u {
+        b.grounded = false;
+        let back = select(-1.0, 1.0, h1 > 0.4);
+        b.root = vec3f(0.0, 0.0, back * 1.5708);
+        b.lift = vec3f(0.0, select(0.19, 0.16, back > 0.0) - 0.95, 0.0);
+        let twitch = 0.06 * sin(w) * step(0.7, h2);
+        b.arm_l = vec3f(0.7 + 1.9 * h2, 0.0, twitch);
+        b.arm_r = vec3f(-0.5 - 1.9 * h3, 0.0, -twitch);
+        b.elbow_l = 0.5 * h3 * -back;
+        b.elbow_r = 0.6 * h2 * -back;
+        b.splay = 0.12 + 0.25 * h3;
+        b.hip_l = 0.0;
+        b.hip_r = 0.0;
+        b.knee_l = -0.5 * h2 * max(-back, 0.0) + twitch;
+        b.head = vec3f(0.0, (h3 - 0.5) * 2.0, 0.0);
+        b.jaw = 0.45 * h2;
+    } else {
+        let t = fract(phase);
+        // Snap down, haul back up.
+        let bang = smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.3, 1.0, t));
+        let kind = u32(h1 * 3.0);
+        b.waist = vec3f((h2 - 0.5) * 0.2, (h3 - 0.5) * 0.4, 0.25 - 1.35 * bang);
+        b.head = vec3f(0.0, 0.0, 0.65 - 1.35 * bang);
+        b.jaw = 0.55 - 0.3 * bang;
+        b.hip_l = 0.3 + 0.2 * bang;
+        b.hip_r = 0.1 + 0.2 * bang;
+        b.splay = 0.24;
+        b.knee_l = -0.45 - 0.45 * bang;
+        b.knee_r = -0.3 - 0.45 * bang;
+        b.arm_l = vec3f(0.45, 0.0, 0.1 + 0.5 * bang);
+        b.arm_r = vec3f(-0.45, 0.0, 0.1 + 0.5 * bang);
+        b.elbow_l = 1.5;
+        b.elbow_r = 1.5;
+        if kind == 0u {
+            b.arm_r = vec3f(-0.3, 0.0, 2.75 - 0.6 * bang);
+            b.elbow_r = 0.2 + 0.5 * bang;
+        } else if kind == 1u {
+            b.arm_l = vec3f(0.55, 0.0, 2.7 - 0.5 * bang);
+            b.arm_r = vec3f(-0.55, 0.0, 2.7 - 0.5 * bang);
+            b.elbow_l = 0.35;
+            b.elbow_r = 0.35;
+        }
+    }
+    if b.grounded {
+        b.lift.y -= min(mdl_sole(b.hip_l, b.knee_l, b.splay), mdl_sole(b.hip_r, b.knee_r, b.splay));
+    }
+    return b;
+}
+
+// phase counts cycles: a stride pair (about 1.2 m walking, 2.2 m running), one swipe,
+// or one headbang (head lowest at fract 0.22).
+// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang.
+fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: f32) -> Posed {
+    let b = mdl_body(phase, u32(state + 0.5), seed);
+    var q = Posed(pos, nrm);
+    var p = part;
+    // Only some wear a hat or vest: the rest collapse to a point inside the body.
+    let bare_head = p == ${Z_HAT}u && fract(seed * 13.7 + 0.29) > 0.4;
+    let no_vest = p == ${Z_VEST}u && fract(seed * 29.3 + 0.61) > 0.6;
+    if bare_head || no_vest { q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0); p = ${Z_TORSO}u; }
+
+    let left = p == ${Z_UARM_L}u || p == ${Z_LARM_L}u || p == ${Z_ULEG_L}u || p == ${Z_LLEG_L}u;
+    let side = select(1.0, -1.0, left);
+    if p >= ${Z_ULEG_L}u && p <= ${Z_LLEG_R}u {
+        if p == ${Z_LLEG_L}u || p == ${Z_LLEG_R}u {
+            q = mdl_turn(q, vec3f(0.0, ${Z_KNEE_Y}, side * ${Z_HIP_Z}), vec3f(0.0, 0.0, select(b.knee_r, b.knee_l, left)));
+        }
+        let hip = vec3f(0.0, ${Z_HIP_Y}, side * ${Z_HIP_Z});
+        q = mdl_turn(q, hip, vec3f(0.0, 0.0, select(b.hip_r, b.hip_l, left)));
+        q = mdl_turn(q, hip, vec3f(-side * b.splay, 0.0, 0.0));
+    } else if p != ${Z_PELVIS}u {
+        if p >= ${Z_UARM_L}u && p <= ${Z_LARM_R}u {
+            if p == ${Z_LARM_L}u || p == ${Z_LARM_R}u {
+                q = mdl_turn(q, vec3f(0.0, ${Z_ELBOW_Y}, side * ${Z_ELBOW_Z}), vec3f(0.0, 0.0, select(b.elbow_r, b.elbow_l, left)));
+            }
+            var arm = b.arm_r;
+            if left { arm = b.arm_l; }
+            q = mdl_turn(q, vec3f(0.0, ${Z_SHOULDER_Y}, side * ${Z_SHOULDER_Z}), arm);
+        }
+        if p == ${Z_JAW}u {
+            q = mdl_turn(q, vec3f(${Z_JAW_X}, ${Z_JAW_Y}, 0.0), vec3f(0.0, 0.0, -b.jaw));
+        }
+        if p == ${Z_JAW}u || p == ${Z_HEAD}u || p == ${Z_HAT}u {
+            q = mdl_turn(q, vec3f(${Z_NECK_X}, ${Z_NECK_Y}, 0.0), b.head);
+        }
+        q = mdl_turn(q, vec3f(0.0, ${Z_WAIST_Y}, 0.0), b.waist);
+    }
+    q = mdl_turn(q, vec3f(0.0, 0.95, 0.0), b.root);
+    q.pos += b.lift;
+    return q;
+}
+
+// kick runs 0..1 and throws the cones out and drops the great skull's jaw.
+fn speaker_pose(part: u32, pos: vec3f, nrm: vec3f, kick: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    if part == ${STAGE_CONE_BASS}u { q.pos.x += kick * ${BASS_THROW}; }
+    if part == ${STAGE_CONE_MID}u { q.pos.x += kick * ${MID_THROW}; }
+    if part == ${STAGE_JAW}u { q = mdl_turn(q, vec3f(${SKULL_JAW_X}, ${SKULL_JAW_Y}, 0.0), vec3f(0.0, 0.0, -0.3 * kick)); }
+    return q;
+}
+
+// phase counts wingbeats.
+fn gull_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    if part == ${GULL_WING_L}u || part == ${GULL_WING_R}u {
+        let side = select(1.0, -1.0, part == ${GULL_WING_L}u);
+        let up = 0.55 * sin(phase * 6.2831853) + 0.08;
+        q = mdl_turn(q, vec3f(0.0, 0.02, side * ${GULL_WING_Z}), vec3f(-side * up, 0.0, 0.0));
+    }
+    return q;
+}
+"""

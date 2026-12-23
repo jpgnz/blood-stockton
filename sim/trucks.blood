@@ -1,0 +1,707 @@
+namespace sim
+
+priv const IDLE: u32 = 0
+priv const SEEK: u32 = 1
+priv const CHARGE: u32 = 2
+priv const BACKOFF: u32 = 3
+priv const WRECK: u32 = 4
+priv const PEEL: u32 = 5
+
+priv const HALF_LONG: f32 = 5.5
+priv const HALF_WIDE: f32 = 3.5
+priv const WHEELBASE: f32 = 6.0
+priv const WHEEL_RADIUS: f32 = 1.7
+priv const MAX_STEER: f32 = 0.55
+priv const TOP_SPEED: f32 = 18.0
+
+priv fn motion(r: Rig) -> Motion {
+    Motion {
+        vx: r.vx
+        vz: r.vz
+        yaw: r.yaw
+        mode: r.mode
+        target: r.target
+        goal_x: r.goal_x
+        goal_z: r.goal_z
+        reverse_steer: r.reverse_steer
+        strikes: r.strikes
+        bold: r.bold
+        crash_cool: r.crash_cool
+    }
+}
+
+priv fn place_truck(mut w: World, ground: [f32], i: u64, angle: f32, reach: f32) {
+    let x = w.arena.x + std.f32.cos(angle) * reach
+    let z = w.arena.z - std.f32.sin(angle) * reach
+    let heading = wrap_angle(angle + PI)
+    let seed = roll(mut w)
+    w.trucks[i] = Truck {
+        pos: [x, ground_height(ground, x, z), z]
+        heading
+        pitch: 0.0
+        roll: 0.0
+        steer: 0.0
+        wheel: 0.0
+        tray: 0.0
+        hp: 1.0
+        flash: 0.0
+        fire: 0.0
+        seed
+        speed: 0.0
+        wreck: 0.0
+        spare: 0.0
+    }
+    w.rigs[i] = Rig {
+        vx: 0.0
+        vz: 0.0
+        yaw: 0.0
+        mode: IDLE
+        timer: 0.0
+        target: 0
+        goal_x: w.arena.x
+        goal_z: w.arena.z
+        reverse_steer: 0.0
+        pitch_off: 0.0
+        pitch_vel: 0.0
+        roll_off: 0.0
+        roll_vel: 0.0
+        anchor_x: x
+        anchor_z: z
+        anchor_time: 0.0
+        strikes: 0
+        tray_time: 0.0
+        tray_cool: between(mut w, 3.0, 10.0)
+        crash_cool: 0.0
+        horn_cool: 0.0
+        emit: 0.0
+        climbers: 0
+        crowd: 0
+        jam_cool: 0.0
+        home_x: x
+        home_z: z
+        idle_time: 0.0
+        bold: 0.0
+    }
+}
+
+priv fn init_trucks(mut w: World, ground: [f32]) {
+    let n = w.truck_count.to_u64()
+    for i in 0..n {
+        let angle = TAU * i.to_f32() / n.to_f32()
+        let reach = w.arena.radius * (if i % 2 == 0 { 0.72 } else { 0.5 })
+        place_truck(mut w, ground, i, angle, reach)
+    }
+}
+
+priv fn wake_trucks(mut w: World) {
+    for i in 0..w.truck_count.to_u64() {
+        w.trucks[i].hp = between(mut w, 0.45, 1.0)
+        w.rigs[i].mode = SEEK
+        w.rigs[i].timer = between(mut w, 0.0, 1.0)
+        w.rigs[i].target = choose_rival(mut w, i)
+        post_horn(mut w, i)
+    }
+}
+
+priv fn post_horn(mut w: World, i: u64) {
+    if w.rigs[i].horn_cool > 0.0 { return }
+    w.rigs[i].horn_cool = 6.0
+    post(mut w, EVENT_HORN, between(mut w, 0.5, 1.0), w.trucks[i].pos[0], w.trucks[i].pos[1] + 5.0, w.trucks[i].pos[2])
+}
+
+priv fn choose_rival(mut w: World, i: u64) -> u32 {
+    let best: u64 = i
+    let score: f32 = 1000000.0
+    for j in 0..w.truck_count.to_u64() {
+        if j == i || w.rigs[j].mode == WRECK { continue }
+        let d = len2(w.trucks[j].pos[0] - w.trucks[i].pos[0], w.trucks[j].pos[2] - w.trucks[i].pos[2])
+        let s = absf(d - 45.0) + roll(mut w) * 70.0 + w.rigs[j].crowd.to_f32() * 30.0
+        if s < score {
+            score = s
+            best = j
+        }
+    }
+    best.to_u32()
+}
+
+/// How far outside the safe ground a point is: beyond the arena or up too steep a slope.
+priv fn hazard(w: World, ground: [f32], x: f32, z: f32, from_y: f32, reach: f32) -> f32 {
+    let out = len2(x - w.arena.x, z - w.arena.z) - (w.arena.radius - 9.0)
+    let climb = absf(ground_height(ground, x, z) - from_y) - reach * 0.3
+    maxf(out, 0.0) + maxf(climb, 0.0) * 6.0
+}
+
+/// Sends a truck off to the emptiest of a few spots ahead, to make room for its next run.
+priv fn peel(mut w: World, i: u64) {
+    let x = w.trucks[i].pos[0]
+    let z = w.trucks[i].pos[2]
+    let ahead = w.trucks[i].heading
+    let reach = w.arena.radius - 18.0
+    let best = 0.0 - 1.0
+    let gx = w.arena.x
+    let gz = w.arena.z
+    for _ in 0u64..5u64 {
+        let a = ahead + between(mut w, 0.0 - 1.6, 1.6)
+        let d = between(mut w, 35.0, 70.0)
+        let px = x + std.f32.cos(a) * d
+        let pz = z - std.f32.sin(a) * d
+        if len2(px - w.arena.x, pz - w.arena.z) >= reach { continue }
+        let room: f32 = 60.0
+        for j in 0..w.truck_count.to_u64() {
+            if j != i { room = minf(room, len2(w.trucks[j].pos[0] - px, w.trucks[j].pos[2] - pz)) }
+        }
+        if room > best {
+            best = room
+            gx = px
+            gz = pz
+        }
+    }
+    w.rigs[i].goal_x = gx
+    w.rigs[i].goal_z = gz
+    w.rigs[i].mode = PEEL
+    w.rigs[i].timer = between(mut w, 1.8, 3.6)
+}
+
+/// Counts close neighbours and, when slowed in a scrum, drives or reverses out of it.
+priv fn escape_scrum(mut w: World, i: u64, h: f32) {
+    let x = w.trucks[i].pos[0]
+    let z = w.trucks[i].pos[2]
+    let crowd: u32 = 0
+    let ax: f32 = 0.0
+    let az: f32 = 0.0
+    for j in 0..w.truck_count.to_u64() {
+        if j == i { continue }
+        let dx = x - w.trucks[j].pos[0]
+        let dz = z - w.trucks[j].pos[2]
+        let d = len2(dx, dz)
+        if d > 15.0 || d < 0.1 { continue }
+        crowd += 1
+        ax += dx / d
+        az += dz / d
+    }
+    w.rigs[i].crowd = crowd
+    w.rigs[i].jam_cool -= h
+    let mode = w.rigs[i].mode
+    let pace = absf(w.trucks[i].speed)
+    let pinned = (crowd >= 2 && pace < 7.0) || (crowd == 1 && pace < 1.0)
+    if mode == IDLE || mode == WRECK || !pinned || w.rigs[i].jam_cool > 0.0 { return }
+    w.rigs[i].jam_cool = between(mut w, 2.0, 3.5)
+    if len2(ax, az) < 0.3 {
+        ax = x - w.arena.x
+        az = z - w.arena.z
+    }
+    let off = wrap_angle(heading_of(ax, az) - w.trucks[i].heading)
+    if absf(off) < 1.5 {
+        let n = maxf(0.1, len2(ax, az))
+        w.rigs[i].goal_x = x + ax / n * 45.0
+        w.rigs[i].goal_z = z + az / n * 45.0
+        w.rigs[i].mode = PEEL
+        w.rigs[i].timer = 2.5
+    } else {
+        w.rigs[i].mode = BACKOFF
+        w.rigs[i].timer = between(mut w, 1.4, 2.4)
+        w.rigs[i].reverse_steer = if off > 0.0 { 0.0 - MAX_STEER } else { MAX_STEER }
+    }
+}
+
+priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
+    let t = w.trucks[i]
+    let r = motion(w.rigs[i])
+    let fx = std.f32.cos(t.heading)
+    let fz = 0.0 - std.f32.sin(t.heading)
+    let forward = r.vx * fx + r.vz * fz
+    let side = r.vx * (0.0 - fz) + r.vz * fx
+    let want_speed: f32 = 0.0
+    let want_steer: f32 = 0.0
+    w.rigs[i].timer -= h
+    w.rigs[i].horn_cool -= h
+    w.rigs[i].crash_cool -= h
+
+    if r.mode == SEEK || r.mode == CHARGE {
+        let j = r.target.to_u64()
+        if j == i || j >= w.truck_count.to_u64() || w.rigs[j].mode == WRECK {
+            w.rigs[i].target = choose_rival(mut w, i)
+            j = w.rigs[i].target.to_u64()
+        }
+        let other = w.trucks[j]
+        let dx = other.pos[0] - t.pos[0]
+        let dz = other.pos[2] - t.pos[2]
+        let dist = len2(dx, dz)
+        let lead = minf(dist / (absf(forward) + 12.0), 1.4)
+        let aim_x = dx + w.rigs[j].vx * lead
+        let aim_z = dz + w.rigs[j].vz * lead
+        let off = wrap_angle(heading_of(aim_x, aim_z) - t.heading)
+        if j == i {
+            peel(mut w, i)
+        } else if r.mode == CHARGE {
+            want_speed = TOP_SPEED * (0.92 + t.seed * 0.12)
+            want_steer = off * 1.8
+            if w.rigs[i].timer <= 0.0 || (dist < 22.0 && absf(off) > 1.4) { peel(mut w, i) }
+        } else {
+            want_speed = 13.0
+            want_steer = off * 1.8
+            if absf(off) < 0.6 && dist > 18.0 {
+                w.rigs[i].mode = CHARGE
+                w.rigs[i].timer = 6.0
+                if roll(mut w) < 0.3 { post_horn(mut w, i) }
+            } else if dist < 24.0 || w.rigs[i].timer <= 0.0 {
+                peel(mut w, i)
+            }
+        }
+    } else if r.mode == PEEL {
+        let dx = r.goal_x - t.pos[0]
+        let dz = r.goal_z - t.pos[2]
+        want_speed = 14.0
+        want_steer = wrap_angle(heading_of(dx, dz) - t.heading) * 1.5
+        if w.rigs[i].timer <= 0.0 || dx * dx + dz * dz < 144.0 {
+            w.rigs[i].mode = SEEK
+            w.rigs[i].timer = between(mut w, 3.0, 5.0)
+            w.rigs[i].target = choose_rival(mut w, i)
+        }
+    } else if r.mode == BACKOFF {
+        want_speed = 0.0 - 9.0
+        want_steer = r.reverse_steer
+        if r.strikes >= 2 && r.strikes % 2 == 0 { want_speed = 10.0 }
+        if w.rigs[i].timer <= 0.0 { peel(mut w, i) }
+    }
+
+    if r.mode != IDLE && r.mode != WRECK && r.bold <= 0.0 {
+        let way: f32 = if want_speed < 0.0 { 0.0 - 1.0 } else { 1.0 }
+        let reach = 9.0 + absf(forward) * 1.1
+        let ahead = hazard(w, ground, t.pos[0] + fx * way * reach, t.pos[2] + fz * way * reach, t.pos[1], reach)
+        if ahead > 0.0 {
+            if way < 0.0 {
+                peel(mut w, i)
+                want_speed = 6.0
+            } else {
+                let lx = std.f32.cos(t.heading + 0.9)
+                let lz = 0.0 - std.f32.sin(t.heading + 0.9)
+                let rx = std.f32.cos(t.heading - 0.9)
+                let rz = 0.0 - std.f32.sin(t.heading - 0.9)
+                let left = hazard(w, ground, t.pos[0] + lx * reach, t.pos[2] + lz * reach, t.pos[1], reach)
+                let right = hazard(w, ground, t.pos[0] + rx * reach, t.pos[2] + rz * reach, t.pos[1], reach)
+                want_steer = if left <= right { MAX_STEER } else { 0.0 - MAX_STEER }
+                want_speed = minf(want_speed, 9.0)
+                if r.mode == CHARGE && ahead > 6.0 { peel(mut w, i) }
+            }
+        }
+    }
+
+    let steer_gap = limit(want_steer, 0.0 - MAX_STEER, MAX_STEER) - t.steer
+    let steer = t.steer + limit(steer_gap, 0.0 - 1.8 * h, 1.8 * h)
+    w.trucks[i].steer = steer
+
+    let gap = want_speed - forward
+    let rate: f32 = if want_speed * forward < 0.0 || absf(want_speed) < absf(forward) { 12.0 } else { 8.5 }
+    if r.mode == WRECK { rate = 5.0 }
+    if r.mode == IDLE { rate = 8.0 }
+    let speed = forward + limit(gap, 0.0 - rate * h, rate * h)
+    let grip: f32 = if r.mode == WRECK { 1.5 } else { 3.5 }
+    let slide = side * maxf(0.0, 1.0 - grip * h)
+    w.rigs[i].vx = fx * speed - fz * slide
+    w.rigs[i].vz = fz * speed + fx * slide
+    let turn = speed * std.f32.sin(steer) / (std.f32.cos(steer) * WHEELBASE)
+    let follow: f32 = if r.mode == WRECK { 1.2 } else { 3.0 }
+    let turn_goal: f32 = if r.mode == WRECK { 0.0 } else { turn }
+    w.rigs[i].yaw = r.yaw + (turn_goal - r.yaw) * minf(1.0, follow * h)
+
+    let jerk = (speed - forward) / h
+    let lateral = speed * w.rigs[i].yaw
+    w.rigs[i].pitch_vel += (jerk * 0.3 - w.rigs[i].pitch_off * 40.0 - w.rigs[i].pitch_vel * 5.0) * h
+    w.rigs[i].roll_vel += (lateral * 0.22 - w.rigs[i].roll_off * 35.0 - w.rigs[i].roll_vel * 4.0) * h
+    w.rigs[i].pitch_off = limit(w.rigs[i].pitch_off + w.rigs[i].pitch_vel * h, 0.0 - 0.3, 0.3)
+    w.rigs[i].roll_off = limit(w.rigs[i].roll_off + w.rigs[i].roll_vel * h, 0.0 - 0.45, 0.45)
+}
+
+priv fn unstick(mut w: World, ground: [f32], i: u64, h: f32) {
+    let mode = w.rigs[i].mode
+    if mode == IDLE || mode == WRECK { return }
+    w.rigs[i].bold -= h
+    w.rigs[i].idle_time += h
+    if len2(w.trucks[i].pos[0] - w.rigs[i].home_x, w.trucks[i].pos[2] - w.rigs[i].home_z) > 7.0 {
+        w.rigs[i].home_x = w.trucks[i].pos[0]
+        w.rigs[i].home_z = w.trucks[i].pos[2]
+        w.rigs[i].idle_time = 0.0
+    } else if w.rigs[i].idle_time > 5.0 {
+        // Still in the same spot: head for the middle and ignore the slopes for a while.
+        w.rigs[i].idle_time = 2.0
+        w.rigs[i].bold = 3.0
+        w.rigs[i].jam_cool = 3.0
+        w.rigs[i].goal_x = w.arena.x
+        w.rigs[i].goal_z = w.arena.z
+        w.rigs[i].mode = PEEL
+        w.rigs[i].timer = 3.0
+        w.unsticks += 1
+    }
+    w.rigs[i].anchor_time += h
+    let moved = len2(w.trucks[i].pos[0] - w.rigs[i].anchor_x, w.trucks[i].pos[2] - w.rigs[i].anchor_z)
+    if moved > 5.0 {
+        w.rigs[i].anchor_x = w.trucks[i].pos[0]
+        w.rigs[i].anchor_z = w.trucks[i].pos[2]
+        w.rigs[i].anchor_time = 0.0
+        w.rigs[i].strikes = 0
+        return
+    }
+    if w.rigs[i].anchor_time < 3.5 { return }
+    w.rigs[i].anchor_time = 0.0
+    w.rigs[i].strikes += 1
+    w.unsticks += 1
+    if w.rigs[i].strikes >= 3 {
+        w.evictions += 1
+        arrive(mut w, ground, i)
+        return
+    }
+    w.rigs[i].mode = BACKOFF
+    w.rigs[i].timer = between(mut w, 1.2, 2.2)
+    w.rigs[i].reverse_steer = between(mut w, 0.0 - MAX_STEER, MAX_STEER)
+}
+
+/// Replaces truck `i` with a fresh one driving in from the clearest point of the edge.
+priv fn arrive(mut w: World, ground: [f32], i: u64) {
+    let best_angle: f32 = 0.0
+    let best_room: f32 = 0.0 - 1.0
+    let reach = w.arena.radius - 10.0
+    for _ in 0u64..8u64 {
+        let angle = between(mut w, 0.0, TAU)
+        let x = w.arena.x + std.f32.cos(angle) * reach
+        let z = w.arena.z - std.f32.sin(angle) * reach
+        let room: f32 = 100000.0
+        for j in 0..w.truck_count.to_u64() {
+            if j != i { room = minf(room, len2(w.trucks[j].pos[0] - x, w.trucks[j].pos[2] - z)) }
+        }
+        if room > best_room {
+            best_room = room
+            best_angle = angle
+        }
+    }
+    place_truck(mut w, ground, i, best_angle, reach)
+    w.replacements += 1
+    let heading = w.trucks[i].heading
+    w.rigs[i].vx = std.f32.cos(heading) * 12.0
+    w.rigs[i].vz = 0.0 - std.f32.sin(heading) * 12.0
+    w.rigs[i].mode = SEEK
+    w.rigs[i].timer = 2.0
+    w.rigs[i].target = choose_rival(mut w, i)
+    post_horn(mut w, i)
+}
+
+priv fn explode(mut w: World, i: u64) {
+    let x = w.trucks[i].pos[0]
+    let y = w.trucks[i].pos[1]
+    let z = w.trucks[i].pos[2]
+    w.explosions += 1
+    w.rigs[i].mode = WRECK
+    w.rigs[i].timer = between(mut w, 9.0, 16.0)
+    w.rigs[i].tray_time = 0.0
+    w.rigs[i].pitch_vel += 1.5
+    w.rigs[i].roll_vel += between(mut w, 0.0 - 2.0, 2.0)
+    w.rigs[i].yaw += between(mut w, 0.0 - 1.5, 1.5)
+    w.trucks[i].hp = 0.0
+    w.trucks[i].fire = 1.0
+    w.trucks[i].wreck = 1.0
+    w.trucks[i].flash = 1.0
+    post(mut w, EVENT_EXPLOSION, 1.0, x, y + 3.0, z)
+    spray(mut w, FIRE, 70, x, y + 3.5, z, 11.0, 13.0, 2.4, 1.1)
+    spray(mut w, SPARK, 60, x, y + 4.0, z, 22.0, 22.0, 0.3, 1.4)
+    spray(mut w, SMOKE, 35, x, y + 4.0, z, 6.0, 8.0, 2.5, 3.5)
+    spray(mut w, COAL, 50, x, y + 5.0, z, 14.0, 17.0, 0.7, 3.0)
+    for j in 0..w.truck_count.to_u64() {
+        if j == i { continue }
+        let dx = w.trucks[j].pos[0] - x
+        let dz = w.trucks[j].pos[2] - z
+        let d = len2(dx, dz)
+        if d > 22.0 || d < 0.1 { continue }
+        let force = (22.0 - d) / 22.0
+        w.rigs[j].vx += dx / d * force * 9.0
+        w.rigs[j].vz += dz / d * force * 9.0
+        w.rigs[j].roll_vel += between(mut w, 0.0 - 2.0, 2.0) * force
+        w.trucks[j].hp = maxf(0.03, w.trucks[j].hp - force * 0.12)
+    }
+    blast_zombies(mut w, x, z, 22.0)
+}
+
+priv fn work_tray(mut w: World, i: u64, h: f32) {
+    let mode = w.rigs[i].mode
+    w.rigs[i].tray_cool -= h
+    w.rigs[i].tray_time -= h
+    let t = w.trucks[i]
+    let fx = std.f32.cos(t.heading)
+    let fz = 0.0 - std.f32.sin(t.heading)
+    if mode != IDLE && mode != WRECK && w.rigs[i].tray_cool <= 0.0 {
+        let use = w.rigs[i].climbers > 10
+        for j in 0..w.truck_count.to_u64() {
+            if j == i { continue }
+            let dx = w.trucks[j].pos[0] - t.pos[0]
+            let dz = w.trucks[j].pos[2] - t.pos[2]
+            if dx * fx + dz * fz < 0.0 - 4.0 && len2(dx, dz) < 17.0 { use = true }
+        }
+        if use || roll(mut w) < h * 0.03 {
+            w.rigs[i].tray_time = 2.6
+            w.rigs[i].tray_cool = between(mut w, 9.0, 16.0)
+        }
+    }
+    let goal: f32 = if w.rigs[i].tray_time > 0.0 { 1.0 } else { 0.0 }
+    let tray = t.tray + limit(goal - t.tray, 0.0 - 0.8 * h, 1.4 * h)
+    w.trucks[i].tray = tray
+    if tray < 0.45 || goal == 0.0 || mode == WRECK { return }
+    let bx = t.pos[0] - fx * 6.5
+    let bz = t.pos[2] - fz * 6.5
+    for _ in 0u64..3u64 {
+        let across = between(mut w, 0.0 - 2.2, 2.2)
+        let back = between(mut w, 2.0, 9.0)
+        let size = between(mut w, 0.4, 1.0)
+        emit(mut w, COAL, bx - fz * across, t.pos[1] + 4.5, bz + fx * across, w.rigs[i].vx - fx * back, 1.0, w.rigs[i].vz - fz * back, size, 2.5)
+    }
+    for j in 0..w.truck_count.to_u64() {
+        if j == i { continue }
+        if len2(w.trucks[j].pos[0] - (bx - fx * 4.0), w.trucks[j].pos[2] - (bz - fz * 4.0)) > 8.0 { continue }
+        w.rigs[j].vx -= fx * 7.0 * h
+        w.rigs[j].vz -= fz * 7.0 * h
+        w.rigs[j].roll_vel += between(mut w, 0.0 - 9.0, 9.0) * h
+        if w.rigs[j].mode != WRECK { w.trucks[j].hp -= 0.07 * h }
+    }
+    blast_zombies(mut w, bx - fx * 2.0, bz - fz * 2.0, 4.0)
+}
+
+priv fn smoke_truck(mut w: World, i: u64, h: f32) {
+    let t = w.trucks[i]
+    w.rigs[i].emit += h
+    if w.rigs[i].emit < 0.06 { return }
+    w.rigs[i].emit -= 0.06
+    let fx = std.f32.cos(t.heading)
+    let fz = 0.0 - std.f32.sin(t.heading)
+    if w.rigs[i].mode == WRECK {
+        if t.fire <= 0.05 { return }
+        spray(mut w, FIRE, 2, t.pos[0] + between(mut w, 0.0 - 3.0, 3.0), t.pos[1] + 4.0, t.pos[2] + between(mut w, 0.0 - 3.0, 3.0), 1.0, 3.5, 1.7, 0.7)
+        spray(mut w, SMOKE, 1, t.pos[0], t.pos[1] + 6.0, t.pos[2], 1.2, 4.0, 2.4, 4.5)
+        return
+    }
+    if t.hp < 0.4 && roll(mut w) < 0.6 {
+        spray(mut w, SMOKE, 1, t.pos[0] + fx * 3.5, t.pos[1] + 5.0, t.pos[2] + fz * 3.5, 0.8, 3.0, 1.3, 2.5)
+        if t.hp < 0.18 { spray(mut w, FIRE, 1, t.pos[0] + fx * 3.5, t.pos[1] + 4.2, t.pos[2] + fz * 3.5, 0.6, 2.0, 1.0, 0.5) }
+    }
+    let pace = absf(t.speed)
+    if pace > 2.5 {
+        for k in 0u64..2u64 {
+            if roll(mut w) > pace / 14.0 { continue }
+            let across: f32 = if k == 0 { 2.9 } else { 0.0 - 2.9 }
+            let back: f32 = if t.speed > 0.0 { 0.0 - 4.2 } else { 4.2 }
+            let x = t.pos[0] + fx * back - fz * across
+            let z = t.pos[2] + fz * back + fx * across
+            spray(mut w, DUST, 1, x, t.pos[1] + 0.6, z, 2.0, 2.0, 2.2, 2.0)
+        }
+    } else if roll(mut w) < 0.15 {
+        spray(mut w, SMOKE, 1, t.pos[0] + fx * 2.0, t.pos[1] + 6.0, t.pos[2] + fz * 2.0, 0.3, 1.5, 0.6, 1.5)
+    }
+}
+
+priv fn update_trucks(mut w: World, ground: [f32], h: f32) {
+    for i in 0..w.truck_count.to_u64() {
+        escape_scrum(mut w, i, h)
+        drive(mut w, ground, i, h)
+        work_tray(mut w, i, h)
+        if w.rigs[i].mode == WRECK {
+            if w.rigs[i].timer < 3.0 { w.trucks[i].fire = maxf(0.0, w.rigs[i].timer / 3.0) }
+            if w.rigs[i].timer <= 0.0 {
+                arrive(mut w, ground, i)
+                continue
+            }
+        }
+        w.trucks[i].pos[0] += w.rigs[i].vx * h
+        w.trucks[i].pos[2] += w.rigs[i].vz * h
+        w.trucks[i].heading = wrap_angle(w.trucks[i].heading + w.rigs[i].yaw * h)
+        w.trucks[i].flash = maxf(0.0, w.trucks[i].flash - h * 3.0)
+        smoke_truck(mut w, i, h)
+    }
+}
+
+@derive(Copy)
+priv struct Touch {
+    hit: bool
+    nx: f32
+    nz: f32
+    depth: f32
+    px: f32
+    pz: f32
+}
+
+/// Separating axis test of two truck footprints. The normal points from `a` to `b`.
+priv fn touching(a: Truck, b: Truck) -> Touch {
+    let none = Touch { hit: false, nx: 0.0, nz: 0.0, depth: 0.0, px: 0.0, pz: 0.0 }
+    let dx = b.pos[0] - a.pos[0]
+    let dz = b.pos[2] - a.pos[2]
+    if dx * dx + dz * dz > 171.0 { return none }
+    let ac = std.f32.cos(a.heading)
+    let as_ = 0.0 - std.f32.sin(a.heading)
+    let bc = std.f32.cos(b.heading)
+    let bs = 0.0 - std.f32.sin(b.heading)
+    let axes: [f32; 8] = [ac, as_, 0.0 - as_, ac, bc, bs, 0.0 - bs, bc]
+    let depth: f32 = 1000.0
+    let nx: f32 = 0.0
+    let nz: f32 = 0.0
+    for k in 0u64..4u64 {
+        let x = axes[k * 2]
+        let z = axes[k * 2 + 1]
+        let ra = HALF_LONG * absf(x * ac + z * as_) + HALF_WIDE * absf(z * ac - x * as_)
+        let rb = HALF_LONG * absf(x * bc + z * bs) + HALF_WIDE * absf(z * bc - x * bs)
+        let along = dx * x + dz * z
+        let over = ra + rb - absf(along)
+        if over <= 0.0 { return none }
+        if over < depth {
+            depth = over
+            nx = if along < 0.0 { 0.0 - x } else { x }
+            nz = if along < 0.0 { 0.0 - z } else { z }
+        }
+    }
+    let px: f32 = 0.0
+    let pz: f32 = 0.0
+    let count: f32 = 0.0
+    for k in 0u64..8u64 {
+        let own = if k < 4 { a } else { b }
+        let other = if k < 4 { b } else { a }
+        let c = if k < 4 { ac } else { bc }
+        let s = if k < 4 { as_ } else { bs }
+        let oc = if k < 4 { bc } else { ac }
+        let os = if k < 4 { bs } else { as_ }
+        let l = if k % 4 < 2 { HALF_LONG } else { 0.0 - HALF_LONG }
+        let m = if k % 2 == 0 { HALF_WIDE } else { 0.0 - HALF_WIDE }
+        let cx = own.pos[0] + c * l - s * m
+        let cz = own.pos[2] + s * l + c * m
+        let rx = cx - other.pos[0]
+        let rz = cz - other.pos[2]
+        if absf(rx * oc + rz * os) <= HALF_LONG + 0.05 && absf(rz * oc - rx * os) <= HALF_WIDE + 0.05 {
+            px += cx
+            pz += cz
+            count += 1.0
+        }
+    }
+    if count > 0.0 {
+        px /= count
+        pz /= count
+    } else {
+        px = (a.pos[0] + b.pos[0]) * 0.5
+        pz = (a.pos[2] + b.pos[2]) * 0.5
+    }
+    Touch { hit: true, nx, nz, depth, px, pz }
+}
+
+priv fn bounce(mut w: World, i: u64, j: u64, c: Touch) {
+    let mi: f32 = if w.rigs[i].mode == WRECK { 0.6 } else { 1.0 }
+    let mj: f32 = if w.rigs[j].mode == WRECK { 0.6 } else { 1.0 }
+    let push = maxf(0.0, c.depth - 0.05) * 0.9 / (mi + mj)
+    w.trucks[i].pos[0] -= c.nx * push * mi
+    w.trucks[i].pos[2] -= c.nz * push * mi
+    w.trucks[j].pos[0] += c.nx * push * mj
+    w.trucks[j].pos[2] += c.nz * push * mj
+
+    let ax = c.px - w.trucks[i].pos[0]
+    let az = c.pz - w.trucks[i].pos[2]
+    let bx = c.px - w.trucks[j].pos[0]
+    let bz = c.pz - w.trucks[j].pos[2]
+    let a = motion(w.rigs[i])
+    let b = motion(w.rigs[j])
+    let rvx = b.vx + b.yaw * bz - a.vx - a.yaw * az
+    let rvz = b.vz - b.yaw * bx - a.vz + a.yaw * ax
+    let closing = 0.0 - (rvx * c.nx + rvz * c.nz)
+    if closing <= 0.0 { return }
+    let ca = az * c.nx - ax * c.nz
+    let cb = bz * c.nx - bx * c.nz
+    let inv = mi + mj + ca * ca * mi / 14.2 + cb * cb * mj / 14.2
+    let bounciness: f32 = if closing > 3.0 { 0.45 } else { 0.0 }
+    let force = (1.0 + bounciness) * closing / inv
+    w.rigs[i].vx -= c.nx * force * mi
+    w.rigs[i].vz -= c.nz * force * mi
+    w.rigs[j].vx += c.nx * force * mj
+    w.rigs[j].vz += c.nz * force * mj
+    w.rigs[i].yaw = limit(w.rigs[i].yaw - ca * force * mi / 14.2 * 1.4, 0.0 - 3.0, 3.0)
+    w.rigs[j].yaw = limit(w.rigs[j].yaw + cb * force * mj / 14.2 * 1.4, 0.0 - 3.0, 3.0)
+
+    if closing < 4.0 || (a.crash_cool > 0.0 && b.crash_cool > 0.0) { return }
+    w.rams += 1
+    let strength = limit((closing - 4.0) / 20.0, 0.0, 1.0)
+    let y = w.trucks[i].pos[1] + 2.5
+    post(mut w, EVENT_CRASH, 0.2 + strength, c.px, y, c.pz)
+    spray(mut w, SPARK, (12.0 + strength * 50.0).to_u64(), c.px, y, c.pz, 12.0, 11.0, 0.25, 0.8)
+    spray(mut w, DUST, 8, c.px, y - 1.5, c.pz, 5.0, 4.0, 3.0, 2.2)
+    spray(mut w, COAL, (strength * 20.0).to_u64(), c.px, y + 2.0, c.pz, 8.0, 10.0, 0.6, 2.0)
+    for k in 0u64..2u64 {
+        let v = if k == 0 { i } else { j }
+        let other = if k == 0 { j } else { i }
+        let sign: f32 = if k == 0 { 0.0 - 1.0 } else { 1.0 }
+        let fx = std.f32.cos(w.trucks[v].heading)
+        let fz = 0.0 - std.f32.sin(w.trucks[v].heading)
+        let into = 0.0 - sign * (c.nx * fx + c.nz * fz)
+        w.rigs[v].crash_cool = 0.6
+        w.trucks[v].flash = 1.0
+        w.rigs[v].pitch_vel += sign * (c.nx * fx + c.nz * fz) * strength * 2.5
+        w.rigs[v].roll_vel += sign * (c.nz * fx - c.nx * fz) * strength * 4.0
+        if w.rigs[v].mode == WRECK { continue }
+        let armour: f32 = if absf(into) > 0.8 && into > 0.0 { 0.55 } else { 1.35 }
+        let weapon: f32 = 1.0 + w.trucks[other].tray * 0.5
+        w.trucks[v].hp -= (0.002 + strength * 0.048) * armour * weapon
+        if w.rigs[v].mode == IDLE { continue }
+        if into > 0.6 && closing > 10.0 {
+            w.rigs[v].mode = BACKOFF
+            w.rigs[v].timer = between(mut w, 0.7, 1.3)
+            w.rigs[v].reverse_steer = between(mut w, 0.0 - MAX_STEER, MAX_STEER)
+        } else if w.rigs[v].mode == CHARGE {
+            peel(mut w, v)
+        }
+    }
+}
+
+priv fn collide_trucks(mut w: World) {
+    let n = w.truck_count.to_u64()
+    for _ in 0u64..3u64 {
+        for i in 0..n {
+            for j in i + 1..n {
+                let c = touching(w.trucks[i], w.trucks[j])
+                if c.hit { bounce(mut w, i, j, c) }
+            }
+        }
+    }
+    for i in 0..n {
+        if w.rigs[i].mode != WRECK && w.trucks[i].hp <= 0.0 { explode(mut w, i) }
+    }
+}
+
+/// Keeps trucks inside the arena and sits them on the ground.
+priv fn settle_trucks(mut w: World, ground: [f32], h: f32) {
+    for i in 0..w.truck_count.to_u64() {
+        let dx = w.trucks[i].pos[0] - w.arena.x
+        let dz = w.trucks[i].pos[2] - w.arena.z
+        let d = len2(dx, dz)
+        let edge = w.arena.radius - 6.0
+        if d > edge {
+            let nx = dx / d
+            let nz = dz / d
+            w.trucks[i].pos[0] = w.arena.x + nx * edge
+            w.trucks[i].pos[2] = w.arena.z + nz * edge
+            let out = w.rigs[i].vx * nx + w.rigs[i].vz * nz
+            if out > 0.0 {
+                w.rigs[i].vx -= nx * out * 1.3
+                w.rigs[i].vz -= nz * out * 1.3
+            }
+        }
+        let t = w.trucks[i]
+        let fx = std.f32.cos(t.heading)
+        let fz = 0.0 - std.f32.sin(t.heading)
+        let x = t.pos[0]
+        let z = t.pos[2]
+        let fl = ground_height(ground, x + fx * 3.8 + fz * 2.8, z + fz * 3.8 - fx * 2.8)
+        let fr = ground_height(ground, x + fx * 3.8 - fz * 2.8, z + fz * 3.8 + fx * 2.8)
+        let bl = ground_height(ground, x - fx * 3.8 + fz * 2.8, z - fz * 3.8 - fx * 2.8)
+        let br = ground_height(ground, x - fx * 3.8 - fz * 2.8, z - fz * 3.8 + fx * 2.8)
+        let y = (fl + fr + bl + br) * 0.25
+        if w.rigs[i].mode == WRECK && w.rigs[i].timer < 2.5 { y -= (2.5 - w.rigs[i].timer) * 2.6 }
+        w.trucks[i].pos[1] = y
+        w.trucks[i].pitch = std.f32.atan2((fl + fr - bl - br) * 0.5, 7.6) + w.rigs[i].pitch_off
+        w.trucks[i].roll = std.f32.atan2((fl + bl - fr - br) * 0.5, 5.6) + w.rigs[i].roll_off
+        let forward = w.rigs[i].vx * fx + w.rigs[i].vz * fz
+        w.trucks[i].speed = forward
+        let turned = w.trucks[i].wheel + forward * h / WHEEL_RADIUS
+        w.trucks[i].wheel = turned - std.f32.floor(turned / TAU) * TAU
+        if w.rigs[i].mode == IDLE { w.trucks[i].pos[1] += std.f32.sin(w.clock * 37.0 + t.seed * 20.0) * 0.03 }
+        unstick(mut w, ground, i, h)
+    }
+}

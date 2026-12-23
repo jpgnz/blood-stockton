@@ -1,0 +1,75 @@
+namespace sim
+
+pub const PI: f32 = 3.14159265
+pub const TAU: f32 = 6.2831853
+
+@inline
+priv fn absf(x: f32) -> f32 { std.f32.abs(x) }
+
+@inline
+priv fn minf(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+
+@inline
+priv fn maxf(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+@inline
+priv fn limit(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+@inline
+priv fn root(x: f32) -> f32 { std.f32.sqrt(x) }
+
+@inline
+priv fn len2(x: f32, z: f32) -> f32 { std.f32.sqrt(x * x + z * z) }
+
+@inline
+priv fn frac(x: f32) -> f32 { x - std.f32.floor(x) }
+
+/// Wraps an angle into -pi..pi.
+pub fn wrap_angle(a: f32) -> f32 { a - std.f32.floor((a + PI) / TAU) * TAU }
+
+/// Heading of a ground direction: 0 faces +x, positive turns towards -z. Max error 0.005 rad.
+pub fn heading_of(dx: f32, dz: f32) -> f32 {
+    let y: f32 = 0.0 - dz
+    let ax = absf(dx)
+    let ay = absf(y)
+    let big = maxf(ax, ay)
+    if big <= 0.000001 { return 0.0 }
+    let q = minf(ax, ay) / big
+    let a = q * (0.78539816 + 0.273 * (1.0 - q))
+    if ay > ax { a = 1.57079633 - a }
+    if dx < 0.0 { a = PI - a }
+    if y < 0.0 { a = 0.0 - a }
+    a
+}
+
+/// A scrambled 32-bit value.
+@overflow(wrap)
+pub fn hash_u32(x: u32) -> u32 {
+    let h: u32 = x + 0x9E3779B9
+    h = (h ^ (h >> 16)) * 0x85EBCA6B
+    h = (h ^ (h >> 13)) * 0xC2B2AE35
+    h ^ (h >> 16)
+}
+
+@overflow(wrap)
+priv fn scramble(state: u32) -> u32 {
+    let s: u32 = state
+    s ^= s << 13
+    s ^= s >> 17
+    s ^ (s << 5)
+}
+
+priv fn unit(state: u32) -> f32 { (state >> 8).to_f32() * 0.000000059604645 }
+
+priv fn roll(mut w: World) -> f32 {
+    w.rng = scramble(w.rng)
+    unit(w.rng)
+}
+
+/// A stream for choices that depend on the camera, so they never change what happens.
+priv fn chance(mut w: World) -> f32 {
+    w.spark_rng = scramble(w.spark_rng)
+    unit(w.spark_rng)
+}
+
+priv fn between(mut w: World, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * roll(mut w) }

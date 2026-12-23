@@ -1,0 +1,173 @@
+namespace models
+
+pub const Z_PELVIS: u32 = 0
+pub const Z_TORSO: u32 = 1
+pub const Z_HEAD: u32 = 2
+pub const Z_JAW: u32 = 3
+pub const Z_UARM_L: u32 = 4
+pub const Z_LARM_L: u32 = 5
+pub const Z_UARM_R: u32 = 6
+pub const Z_LARM_R: u32 = 7
+pub const Z_ULEG_L: u32 = 8
+pub const Z_LLEG_L: u32 = 9
+pub const Z_ULEG_R: u32 = 10
+pub const Z_LLEG_R: u32 = 11
+/// Worn by some: zombie_pose hides these by seed.
+pub const Z_HAT: u32 = 12
+pub const Z_VEST: u32 = 13
+
+// Rest-pose joints: standing upright, arms hanging. Left is -z.
+pub const Z_HIP_Y: f32 = 0.94
+pub const Z_HIP_Z: f32 = 0.11
+pub const Z_KNEE_Y: f32 = 0.51
+pub const Z_ANKLE_Y: f32 = 0.09
+pub const Z_HEEL_X: f32 = -0.08
+pub const Z_TOE_X: f32 = 0.19
+pub const Z_WAIST_Y: f32 = 1.03
+pub const Z_NECK_X: f32 = 0.0
+pub const Z_NECK_Y: f32 = 1.50
+pub const Z_JAW_X: f32 = 0.02
+pub const Z_JAW_Y: f32 = 1.59
+pub const Z_SHOULDER_Y: f32 = 1.43
+pub const Z_SHOULDER_Z: f32 = 0.23
+pub const Z_ELBOW_Y: f32 = 1.13
+pub const Z_ELBOW_Z: f32 = 0.27
+
+const Z_SKIN: u32 = 0xff6c9482
+const Z_SKIN_DARK: u32 = 0xff4c6a5c
+const Z_GORE: u32 = 0xff1a1a6e
+const Z_BONE: u32 = 0xffa4c6d2
+const Z_PANTS: u32 = 0xff50403a
+const Z_SHIRT: u32 = 0xff46505c
+const Z_BOOT: u32 = 0xff1c2630
+const Z_HIVIS: u32 = 0xff1478ee
+const Z_STRIPE: u32 = 0xffd8dcd6
+const Z_HARDHAT: u32 = 0xffd4e0e6
+const Z_EYE: u32 = 0xff3cffd0
+const Z_MOUTH: u32 = 0xff14102c
+
+fn mdl_skin(part: u32) -> Pen { Pen { color: Z_SKIN, mat: SKIN, part } }
+fn mdl_cloth(color: u32, part: u32) -> Pen { Pen { color, mat: MATTE, part } }
+
+fn mdl_eyes(mut m: Mesh, x: f32, size: f32) {
+    let eye: Pen = Pen { color: Z_EYE, mat: GLOW, part: Z_HEAD }
+    for k in [-1.0f32, 1.0] {
+        let z: f32 = k * 0.042
+        m.face(v3(x, 1.66 - size * 0.4, z + size), v3(x, 1.66 - size * 0.55, z - size), v3(x, 1.66 + size * 0.7, z + k * size * 0.5), eye)
+    }
+}
+
+/// About 1.8 m of hunched miner in rest pose; pose it with zombie_pose.
+pub fn zombie() -> Mesh {
+    let m: Mesh = Mesh.new()
+    m.loft([[0.0, 0.86, 0.08, 0.12, 0.0], [0.0, 0.96, 0.115, 0.17, 0.0], [0.0, 1.07, 0.10, 0.145, 0.0]], 8, 0, true, mdl_cloth(Z_PANTS, Z_PELVIS))
+    m.loft([
+        [0.0, 1.0, 0.095, 0.135, 0.0], [0.0, 1.16, 0.09, 0.125, 0.0], [0.015, 1.33, 0.135, 0.19, 0.0],
+        [0.0, 1.45, 0.115, 0.22, 0.0], [0.0, 1.53, 0.055, 0.08, 0.0],
+    ], 8, 0, false, mdl_cloth(Z_SHIRT, Z_TORSO))
+    // Torn open over the left ribs.
+    let gore: Pen = mdl_cloth(Z_GORE, Z_TORSO)
+    m.quad(v3(0.122, 1.15, 0.01), v3(0.118, 1.16, -0.085), v3(0.152, 1.37, -0.11), v3(0.156, 1.36, 0.03), gore)
+    let bone: Pen = mdl_cloth(Z_BONE, Z_TORSO)
+    for i in 0..3u32 {
+        let y: f32 = 1.2 + i.to_f32() * 0.055
+        let x: f32 = 0.142 + i.to_f32() * 0.01
+        m.quad(v3(x, y - 0.012, 0.015), v3(x - 0.012, y - 0.04, -0.095), v3(x - 0.012, y - 0.014, -0.095), v3(x, y + 0.012, 0.015), bone)
+    }
+    // Vest, open at the front, with a torn hem and a reflective band.
+    let vest: Pen = mdl_cloth(Z_HIVIS, Z_VEST)
+    m.loft([[0.0, 1.12, 0.115, 0.155, 0.0], [0.015, 1.34, 0.158, 0.215, 0.0], [0.0, 1.46, 0.132, 0.238, 0.0], [0.0, 1.52, 0.08, 0.13, 0.0]], 8, 1, false, vest)
+    m.loft([[0.003, 1.19, 0.127, 0.174, 0.0], [0.007, 1.24, 0.14, 0.188, 0.0]], 8, 1, false, mdl_cloth(Z_STRIPE, Z_VEST))
+    // Head, mouth and jaw.
+    m.loft([
+        [0.035, 1.555, 0.065, 0.06, 0.0], [0.02, 1.62, 0.105, 0.09, 0.0], [0.01, 1.69, 0.115, 0.10, 0.0],
+        [0.0, 1.745, 0.075, 0.07, 0.0],
+    ], 8, 0, true, mdl_skin(Z_HEAD))
+    m.quad(v3(0.107, 1.555, 0.042), v3(0.107, 1.555, -0.042), v3(0.119, 1.605, -0.05), v3(0.119, 1.605, 0.05), mdl_cloth(Z_MOUTH, Z_HEAD))
+    m.hexa([
+        v3(0.02, 1.50, -0.055), v3(0.125, 1.49, -0.04), v3(0.02, 1.57, -0.07), v3(0.125, 1.535, -0.052),
+        v3(0.02, 1.50, 0.055), v3(0.125, 1.49, 0.04), v3(0.02, 1.57, 0.07), v3(0.125, 1.535, 0.052),
+    ], 0.0, Pen { color: Z_SKIN_DARK, mat: SKIN, part: Z_JAW })
+    for k in 0..3u32 {
+        let z: f32 = -0.03 + k.to_f32() * 0.03
+        m.face(v3(0.128, 1.533, z + 0.011), v3(0.128, 1.533, z - 0.011), v3(0.128, 1.562, z), mdl_cloth(Z_BONE, Z_JAW))
+    }
+    for k in [-1.0f32, 1.0] {
+        let z: f32 = k * 0.042
+        m.quad(v3(0.126, 1.632, z + 0.033), v3(0.126, 1.632, z - 0.033), v3(0.123, 1.686, z - 0.03 + k * 0.008), v3(0.123, 1.686, z + 0.03 + k * 0.008), mdl_cloth(shade(Z_SKIN_DARK, 0.4), Z_HEAD))
+    }
+    mdl_eyes(mut m, 0.13, 0.027)
+    // Hard hat.
+    let hat: Pen = Pen { color: Z_HARDHAT, mat: METAL, part: Z_HAT }
+    m.loft([[0.025, 1.70, 0.16, 0.135, 0.0], [0.01, 1.712, 0.128, 0.114, 0.0], [0.005, 1.775, 0.105, 0.095, 0.0], [0.0, 1.805, 0.05, 0.048, 0.0]], 8, 0, true, hat)
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let uarm: u32 = if s == 0 { Z_UARM_L } else { Z_UARM_R }
+        let larm: u32 = if s == 0 { Z_LARM_L } else { Z_LARM_R }
+        let uleg: u32 = if s == 0 { Z_ULEG_L } else { Z_ULEG_R }
+        let lleg: u32 = if s == 0 { Z_LLEG_L } else { Z_LLEG_R }
+        // One sleeve torn away.
+        let sleeve: Pen = if s == 0 { mdl_skin(uarm) } else { mdl_cloth(Z_SHIRT, uarm) }
+        m.loft([
+            [0.0, 1.11, 0.042, 0.042, k * 0.27], [0.0, 1.30, 0.054, 0.052, k * 0.258], [0.0, 1.48, 0.025, 0.03, k * 0.2],
+        ], 5, 0, false, sleeve)
+        m.loft([[0.0, 0.85, 0.028, 0.028, k * 0.285], [0.005, 1.02, 0.048, 0.044, k * 0.278], [0.0, 1.16, 0.042, 0.042, k * 0.268]], 5, 0, false, mdl_skin(larm))
+        // Long clawed hands.
+        m.hexa([
+            v3(-0.02, 0.75, k * 0.287 - 0.028), v3(0.045, 0.76, k * 0.287 - 0.028), v3(-0.028, 0.86, k * 0.285 - 0.02), v3(0.028, 0.86, k * 0.285 - 0.02),
+            v3(-0.02, 0.75, k * 0.287 + 0.028), v3(0.045, 0.76, k * 0.287 + 0.028), v3(-0.028, 0.86, k * 0.285 + 0.02), v3(0.028, 0.86, k * 0.285 + 0.02),
+        ], 0.0, mdl_skin(larm))
+        let claw: Pen = mdl_cloth(Z_SKIN_DARK, larm)
+        for c in 0..2u32 {
+            let z: f32 = k * 0.287 + if c == 0 { -0.022 } else { 0.022 }
+            m.face(v3(0.01, 0.765, z - 0.014), v3(0.075, 0.68, z), v3(0.04, 0.775, z + 0.014), claw)
+            m.face(v3(0.04, 0.775, z + 0.014), v3(0.075, 0.68, z), v3(0.01, 0.765, z - 0.014), claw)
+        }
+        m.loft([
+            [0.0, 0.48, 0.062, 0.062, k * Z_HIP_Z], [0.0, 0.72, 0.072, 0.072, k * Z_HIP_Z], [0.0, 0.97, 0.088, 0.085, k * 0.095],
+        ], 6, 0, false, mdl_cloth(Z_PANTS, uleg))
+        // The right trouser leg is ripped to the shin.
+        let shin: Pen = if s == 1 { mdl_skin(lleg) } else { mdl_cloth(Z_PANTS, lleg) }
+        m.loft([[0.0, 0.14, 0.052, 0.052, k * Z_HIP_Z], [-0.012, 0.38, 0.064, 0.058, k * Z_HIP_Z], [0.0, 0.54, 0.06, 0.06, k * Z_HIP_Z]], 6, 0, true, shin)
+        if s == 1 {
+            m.quad(v3(0.062, 0.24, 0.092), v3(0.064, 0.24, 0.128), v3(0.064, 0.42, 0.132), v3(0.062, 0.42, 0.088), mdl_cloth(Z_BONE, lleg))
+        }
+        let z: f32 = k * Z_HIP_Z
+        m.hexa([
+            v3(Z_HEEL_X, 0.0, z - 0.052), v3(Z_TOE_X, 0.0, z - 0.045), v3(-0.058, 0.16, z - 0.056), v3(0.055, 0.14, z - 0.056),
+            v3(Z_HEEL_X, 0.0, z + 0.052), v3(Z_TOE_X, 0.0, z + 0.045), v3(-0.058, 0.16, z + 0.056), v3(0.055, 0.14, z + 0.056),
+        ], 0.0, mdl_cloth(Z_BOOT, lleg))
+    }
+    m
+}
+
+/// The same figure in a handful of triangles, for distance.
+pub fn zombie_far() -> Mesh {
+    let m: Mesh = Mesh.new()
+    m.hexa([
+        v3(-0.09, 0.9, -0.14), v3(0.09, 0.9, -0.14), v3(-0.11, 1.5, -0.22), v3(0.11, 1.5, -0.22),
+        v3(-0.09, 0.9, 0.14), v3(0.09, 0.9, 0.14), v3(-0.11, 1.5, 0.22), v3(0.11, 1.5, 0.22),
+    ], 0.0, mdl_cloth(Z_SHIRT, Z_TORSO))
+    m.hexa([
+        v3(-0.11, 1.12, -0.17), v3(0.115, 1.12, -0.17), v3(-0.125, 1.49, -0.235), v3(0.13, 1.49, -0.235),
+        v3(-0.11, 1.12, 0.17), v3(0.115, 1.12, 0.17), v3(-0.125, 1.49, 0.235), v3(0.13, 1.49, 0.235),
+    ], 0.0, mdl_cloth(Z_HIVIS, Z_VEST))
+    // Octahedron turned so a facet looks forward for the eyes to sit on.
+    let head: u64 = m.mark()
+    m.ball(v3(0.02, 1.64, 0.0), v3(0.13, 0.13, 0.13), 4, 2, true, mdl_skin(Z_HEAD))
+    m.turn_since(head, 1, std.f32.PI * 0.25, v3(0.02, 1.64, 0.0))
+    mdl_eyes(mut m, 0.11, 0.035)
+    m.cyl(v3(0.01, 1.70, 0.0), v3(0.0, 1.81, 0.0), 0.16, 0.02, 6, false, Pen { color: Z_HARDHAT, mat: METAL, part: Z_HAT })
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let uarm: u32 = if s == 0 { Z_UARM_L } else { Z_UARM_R }
+        let larm: u32 = if s == 0 { Z_LARM_L } else { Z_LARM_R }
+        let uleg: u32 = if s == 0 { Z_ULEG_L } else { Z_ULEG_R }
+        let lleg: u32 = if s == 0 { Z_LLEG_L } else { Z_LLEG_R }
+        m.cyl(v3(0.0, 1.45, k * Z_SHOULDER_Z), v3(0.0, 1.11, k * Z_ELBOW_Z), 0.07, 0.055, 3, false, mdl_cloth(Z_SHIRT, uarm))
+        m.cyl(v3(0.0, 1.15, k * Z_ELBOW_Z), v3(0.02, 0.74, k * 0.29), 0.06, 0.035, 3, false, mdl_skin(larm))
+        m.cyl(v3(0.0, 0.96, k * Z_HIP_Z), v3(0.0, 0.49, k * Z_HIP_Z), 0.11, 0.08, 3, false, mdl_cloth(Z_PANTS, uleg))
+        m.cyl(v3(0.0, 0.53, k * Z_HIP_Z), v3(0.03, 0.0, k * Z_HIP_Z), 0.08, 0.085, 3, false, mdl_cloth(Z_PANTS, lleg))
+    }
+    m
+}

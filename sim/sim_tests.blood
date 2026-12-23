@@ -1,0 +1,58 @@
+namespace sim
+
+priv fn close(a: f32, b: f32) -> bool { absf(a - b) < 0.01 }
+
+priv fn slope() -> Vec<f32> {
+    let g: Vec<f32> = Vec.with_capacity(GROUND_SIDE * GROUND_SIDE)
+    for j in 0..GROUND_SIDE {
+        for i in 0..GROUND_SIDE { g.push(100.0 + i.to_f32() * 0.5 + j.to_f32() * 0.25) }
+    }
+    g
+}
+
+priv fn truck_at(x: f32, z: f32, heading: f32) -> Truck {
+    Truck {
+        pos: [x, 0.0, z]
+        heading
+        pitch: 0.0
+        roll: 0.0
+        steer: 0.0
+        wheel: 0.0
+        tray: 0.0
+        hp: 1.0
+        flash: 0.0
+        fire: 0.0
+        seed: 0.0
+        speed: 0.0
+        wreck: 0.0
+        spare: 0.0
+    }
+}
+
+test "heading 0 faces east and positive turns north" {
+    assert close(heading_of(1.0, 0.0), 0.0)
+    assert close(heading_of(0.0, 0.0 - 1.0), PI * 0.5)
+    assert close(heading_of(0.0, 1.0), 0.0 - PI * 0.5)
+    assert close(absf(heading_of(0.0 - 1.0, 0.0)), PI)
+    assert close(wrap_angle(TAU + 0.5), 0.5)
+    assert close(wrap_angle(0.0 - TAU - 0.5), 0.0 - 0.5)
+}
+
+test "ground is bilinear between sample centres and clamps off the grid" {
+    let g = slope()
+    assert close(ground_height(g, 0.0 - 2047.0, 0.0 - 2047.0), 100.0)
+    assert close(ground_height(g, 0.0 - 2046.0, 0.0 - 2047.0), 100.25)
+    assert close(ground_height(g, 0.0 - 2047.0, 0.0 - 2045.0), 100.25)
+    assert close(ground_height(g, 0.0 - 9000.0, 0.0 - 9000.0), 100.0)
+    let n = ground_normal(g, 10.0, 10.0)
+    assert n[0] < 0.0 && n[2] < 0.0 && n[1] > 0.9
+}
+
+test "truck footprints overlap along the shallow axis" {
+    let a = truck_at(0.0, 0.0, 0.0)
+    assert !touching(a, truck_at(11.1, 0.0, 0.0)).hit
+    assert !touching(a, truck_at(0.0, 7.1, 0.0)).hit
+    let c = touching(a, truck_at(10.0, 1.0, 0.0))
+    assert c.hit && close(c.nx, 1.0) && close(c.depth, 1.0) && c.px > 4.0 && c.px < 6.0
+    assert touching(a, truck_at(0.0, 8.0, PI * 0.5)).hit
+}

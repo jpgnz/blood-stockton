@@ -1,0 +1,163 @@
+namespace models
+
+pub const GULL_BODY: u32 = 0
+pub const GULL_WING_L: u32 = 1
+pub const GULL_WING_R: u32 = 2
+pub const GULL_WING_Z: f32 = 0.05
+
+/// Lamp faces of light_tower(), for glows and beams; they face +x and down.
+pub const TOWER_LAMPS: [[f32; 3]; 4] = [[0.42, 9.35, -0.75], [0.42, 9.35, -0.25], [0.42, 9.35, 0.25], [0.42, 9.35, 0.75]]
+
+fn mdl_paint(color: u32) -> Pen { Pen { color, mat: METAL } }
+
+/// A trailer-mounted mine lighting tower about 10 m tall, lamps facing +x.
+pub fn light_tower() -> Mesh {
+    let m: Mesh = Mesh.new()
+    let body: Pen = mdl_paint(0xff1898e0)
+    let dark: Pen = mdl_paint(0xff282626)
+    let steel: Pen = mdl_paint(0xff88847e)
+    m.block(-1.3, 0.5, -0.65, 1.1, 1.55, 0.65, 0.1, body)
+    for i in 0..5u32 {
+        let x: f32 = -1.0 + i.to_f32() * 0.25
+        m.block(x, 0.75, -0.68, x + 0.1, 1.3, 0.68, 0.0, dark)
+    }
+    for k in [-1.0f32, 1.0] {
+        m.cyl(v3(-0.3, 0.38, k * 0.66), v3(-0.3, 0.38, k * 0.92), 0.38, 0.38, 12, true, Pen { color: 0xff1c1a1c, mat: RUBBER })
+        m.cyl(v3(-0.3, 0.38, k * 0.92), v3(-0.3, 0.38, k * 0.95), 0.18, 0.14, 8, true, steel)
+        for x in [-1.2f32, 1.0] {
+            m.beam(v3(x, 0.6, k * 0.6), v3(x * 1.25, 0.5, k * 1.5), 0.12, 0.12, 0.02, dark)
+            m.rod(v3(x * 1.25, 0.5, k * 1.5), v3(x * 1.25, 0.05, k * 1.5), 0.05, 6, steel)
+            m.cyl(v3(x * 1.25, 0.0, k * 1.5), v3(x * 1.25, 0.07, k * 1.5), 0.18, 0.14, 8, true, dark)
+        }
+    }
+    m.beam(v3(1.1, 0.7, 0.0), v3(2.2, 0.55, 0.0), 0.14, 0.14, 0.02, dark)
+    m.rod(v3(0.0, 1.5, 0.0), v3(0.0, 4.4, 0.0), 0.14, 8, steel)
+    m.rod(v3(0.0, 4.2, 0.0), v3(0.0, 6.9, 0.0), 0.11, 8, steel)
+    m.rod(v3(0.0, 6.7, 0.0), v3(0.0, 9.4, 0.0), 0.08, 8, steel)
+    for y in [4.4f32, 6.9] { m.rod(v3(0.0, y - 0.15, 0.0), v3(0.0, y + 0.05, 0.0), 0.18, 8, dark) }
+    m.beam(v3(0.0, 9.35, -1.0), v3(0.0, 9.35, 1.0), 0.12, 0.12, 0.02, dark)
+    for i in 0..4u64 {
+        let p: [f32; 3] = TOWER_LAMPS[i]
+        m.block(0.02, p[1] - 0.2, p[2] - 0.22, p[0] - 0.04, p[1] + 0.2, p[2] + 0.22, 0.06, dark)
+        m.block(p[0] - 0.05, p[1] - 0.15, p[2] - 0.17, p[0], p[1] + 0.15, p[2] + 0.17, 0.02, Pen { color: 0xffe8f8ff, mat: GLOW })
+    }
+    m.weather(0.6, 0xff1c3c72, 1.5)
+    m
+}
+
+/// A lump of overburden roughly 2 m across, sunk a little into the ground.
+pub fn rock(seed: u32) -> Mesh {
+    let m: Mesh = Mesh.new()
+    let off: V3 = v3((seed % 37).to_f32() * 3.17, (seed % 23).to_f32() * 5.71, (seed % 19).to_f32() * 2.93)
+    let lon: u32 = 11
+    let lat: u32 = 7
+    let points: Vec<V3> = []
+    for j in 0..=lat {
+        for i in 0..lon {
+            let a: f32 = (i.to_f32() + (j % 2).to_f32() * 0.5) / lon.to_f32() * std.f32.TAU
+            let b: f32 = (j.to_f32() / lat.to_f32() - 0.5) * std.f32.PI
+            let d: V3 = v3(b.cos() * a.cos(), b.sin(), b.cos() * a.sin())
+            let pole: bool = j == 0 || j == lat
+            let lump: f32 = 0.6 + 0.9 * noise(d.mul(1.6).add(off)) + if pole { 0.0 } else { 0.3 * noise(d.mul(4.0).add(off)) }
+            let p: V3 = v3(d.x * 1.15 * lump, d.y * 0.85 * lump + 0.5, d.z * lump)
+            points.push(v3(p.x, std.f32.max(p.y, 0.0), p.z))
+        }
+    }
+    for j in 0..lat {
+        for i in 0..lon {
+            let a: V3 = points[(j * lon + i).to_u64()]
+            let b: V3 = points[(j * lon + (i + 1) % lon).to_u64()]
+            let c: V3 = points[((j + 1) * lon + (i + 1) % lon).to_u64()]
+            let d: V3 = points[((j + 1) * lon + i).to_u64()]
+            let tone: f32 = 0.7 + 0.6 * noise(a.mul(2.3).add(off))
+            let pen: Pen = Pen { color: shade(0xff38383e, tone) }
+            // Triangles are wound so the normal leaves the middle of the rock.
+            let mid: V3 = v3(0.0, 0.5, 0.0)
+            if b.sub(a).cross(c.sub(a)).dot(a.add(c).mul(0.5).sub(mid)) >= 0.0 {
+                m.face(a, b, c, pen)
+                m.face(a, c, d, pen)
+            } else {
+                m.face(a, c, b, pen)
+                m.face(a, d, c, pen)
+            }
+        }
+    }
+    m
+}
+
+/// A portable site cabin, 6 by 2.5 by 3 metres, door and lit windows on +x.
+pub fn site_hut() -> Mesh {
+    let m: Mesh = Mesh.new()
+    let wall: Pen = mdl_paint(0xffb8c0c4)
+    let trim: Pen = mdl_paint(0xff505458)
+    let dark: Pen = mdl_paint(0xff242628)
+    let glass: Pen = Pen { color: 0xff58b8f0, mat: GLOW }
+    m.block(-1.25, 0.25, -3.0, 1.25, 2.85, 3.0, 0.08, wall)
+    for z in [-2.4f32, 0.0, 2.4] { m.block(-1.35, 0.0, z - 0.15, 1.35, 0.27, z + 0.15, 0.03, dark) }
+    m.block(-1.4, 2.83, -3.12, 1.45, 3.0, 3.12, 0.04, trim)
+    // Corrugations.
+    for i in 0..24u32 {
+        let z: f32 = -2.88 + i.to_f32() * 0.25
+        m.block(-1.29, 0.35, z - 0.04, -1.24, 2.75, z + 0.04, 0.0, wall)
+        if z < -2.25 || (z > -0.6 && z < 0.55) || z > 2.3 { m.block(1.24, 0.35, z - 0.04, 1.29, 2.75, z + 0.04, 0.0, wall) }
+    }
+    for s in [-1.0f32, 1.0] {
+        let z: f32 = s * 1.45
+        m.block(1.24, 1.25, z - 0.72, 1.3, 2.15, z + 0.72, 0.01, trim)
+        m.quad(v3(1.31, 1.32, z + 0.65), v3(1.31, 1.32, z - 0.65), v3(1.31, 2.08, z - 0.65), v3(1.31, 2.08, z + 0.65), glass)
+        m.block(1.3, 1.3, z - 0.03, 1.33, 2.1, z + 0.03, 0.0, trim)
+    }
+    m.block(1.24, 0.32, -0.55, 1.3, 2.35, 0.45, 0.02, trim)
+    m.block(1.3, 1.25, 0.28, 1.36, 1.32, 0.36, 0.01, dark)
+    m.block(1.2, 2.45, -0.3, 1.45, 2.58, 0.2, 0.02, Pen { color: 0xff70d8ff, mat: GLOW })
+    m.block(1.25, 0.0, -0.65, 1.75, 0.27, 0.55, 0.02, dark)
+    m.block(-0.5, 3.0, 1.0, 0.5, 3.35, 2.0, 0.08, trim)
+    m.rod(v3(-0.4, 3.0, -2.2), v3(-0.4, 3.9, -2.2), 0.03, 4, dark)
+    m.weather(0.7, 0xff2a4a7a, 1.2)
+    m
+}
+
+/// A gull about 1 m across, centred on its body; wings flap with gull_pose.
+pub fn gull() -> Mesh {
+    let m: Mesh = Mesh.new()
+    let white: Pen = Pen { color: 0xfff0f4f4 }
+    let grey: Pen = Pen { color: 0xffa8a09a }
+    let black: Pen = Pen { color: 0xff201c1c }
+    m.ball(v3(0.0, 0.0, 0.0), v3(0.2, 0.075, 0.072), 8, 5, false, white)
+    m.ball(v3(0.19, 0.05, 0.0), v3(0.065, 0.055, 0.05), 6, 4, false, white)
+    m.cyl(v3(0.24, 0.047, 0.0), v3(0.33, 0.035, 0.0), 0.022, 0.0, 5, false, Pen { color: 0xff18b4f0 })
+    m.face(v3(-0.16, 0.01, -0.035), v3(-0.34, 0.01, -0.09), v3(-0.34, 0.01, 0.09), white)
+    m.face(v3(-0.16, 0.01, -0.035), v3(-0.34, 0.01, 0.09), v3(-0.16, 0.01, 0.035), white)
+    m.face(v3(-0.16, 0.008, -0.035), v3(-0.34, 0.008, 0.09), v3(-0.34, 0.008, -0.09), white)
+    m.face(v3(-0.16, 0.008, -0.035), v3(-0.16, 0.008, 0.035), v3(-0.34, 0.008, 0.09), white)
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let part: u32 = GULL_WING_L + s
+        // Each wing is an arm and a swept, black-tipped hand, both sides drawn.
+        let quads: [[[f32; 2]; 4]; 3] = [
+            [[0.09, 0.05], [-0.09, 0.05], [-0.09, 0.26], [0.08, 0.26]],
+            [[0.08, 0.26], [-0.09, 0.26], [-0.11, 0.42], [-0.01, 0.42]],
+            [[-0.01, 0.42], [-0.11, 0.42], [-0.17, 0.53], [-0.13, 0.53]],
+        ]
+        for i in 0..3u64 {
+            let q: [[f32; 2]; 4] = quads[i]
+            let y: f32 = 0.02
+            let a: V3 = v3(q[0][0], y, q[0][1] * k)
+            let b: V3 = v3(q[1][0], y, q[1][1] * k)
+            let c: V3 = v3(q[2][0], y, q[2][1] * k)
+            let d: V3 = v3(q[3][0], y, q[3][1] * k)
+            let base: Pen = if i == 2 { black } else { grey }
+            let pen: Pen = Pen { part, ..base }
+            let under: Pen = Pen { part, color: if i == 2 { black.color } else { white.color } }
+            let up: V3 = v3(0.0, -0.006, 0.0)
+            if k > 0.0 {
+                m.quad(a, b, c, d, pen)
+                m.quad(a.add(up), d.add(up), c.add(up), b.add(up), under)
+            } else {
+                m.quad(a, d, c, b, pen)
+                m.quad(a.add(up), b.add(up), c.add(up), d.add(up), under)
+            }
+        }
+    }
+    m
+}

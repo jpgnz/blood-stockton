@@ -1,0 +1,7 @@
+.blood/
+.scratch/
+__pycache__/
+*.webm
+*.mp4
+*.mkv
+*.part

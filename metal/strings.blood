@@ -1,0 +1,62 @@
+namespace metal
+
+/// Karplus-Strong string. The period of the lowest note (B1, 778 samples) fits the line.
+@repr(C)
+pub struct String6 {
+    line: [f32; 1024]
+    write: u32
+    delay: f32
+    gain: f32
+    cut: f32
+    low: f32
+    amp: f32
+}
+
+pub fn String6.clear(mut s: String6) {
+    for i in 0..1024u64 { s.line[i] = 0.0 }
+    s.low = 0.0
+    s.amp = 0.0
+}
+
+/// Excites the string. `muted` is the palm mute: a dark, fast-dying loop.
+pub fn String6.pluck(mut s: String6, hz: f32, vel: f32, muted: bool, mut seed: u32) {
+    let period = SR / hz
+    let cut: f32 = if muted { 0.16 } else { 0.62 }
+    // The loop filter itself delays by (1 - c) / c samples at low frequencies.
+    s.delay = clampf(period - (1.0 - cut) / cut, 2.0, 1000.0)
+    s.cut = cut
+    s.gain = std.f32.exp(-6.9078 / (hz * if muted { 0.22 } else { 3.2 }))
+    s.amp = 1.0
+    s.low = 0.0
+    let n = period.to_u32() + 2
+    let pick = 0.11 + 0.05 * unit(mut seed)
+    let lp: f32 = 0.0
+    let w = s.write
+    for i in 0..n.to_u64() {
+        let u = i.to_f32() / period
+        // Triangular displacement peaking at the pick point, plus pick noise.
+        let tri = if u < pick { u / pick } else { (1.0 - u) / (1.0 - pick) }
+        lp += 0.45 * (noise(mut seed) - lp)
+        let at = (w.to_u64() + 1024 - n.to_u64() + i) & 1023
+        s.line[at] = vel * (0.75 * (tri - 0.5) + 0.5 * lp)
+    }
+}
+
+/// Palm down on a ringing string.
+pub fn String6.stop(mut s: String6) {
+    s.gain = 0.9
+    s.cut = 0.25
+}
+
+pub fn String6.step(mut s: String6) -> f32 {
+    if s.amp == 0.0 { return 0.0 }
+    let whole = s.delay.to_u32()
+    let frac = s.delay - whole.to_f32()
+    let w = s.write.to_u64()
+    let at = (w + 1024 - whole.to_u64()) & 1023
+    let x = s.line[at] * (1.0 - frac) + s.line[(at + 1023) & 1023] * frac
+    s.low = tiny(s.low + s.cut * (x - s.low))
+    s.line[w] = s.low * s.gain
+    s.write = ((w + 1) & 1023).to_u32()
+    x
+}

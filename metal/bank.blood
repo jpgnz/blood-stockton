@@ -1,0 +1,292 @@
+namespace metal
+
+// Every percussive and effect sound is synthesised once into `State.bank`, a few
+// thousand samples per `met_prepare` call, then played back as a sample.
+
+pub const KICK: u32 = 0
+pub const SNARE: u32 = 1
+pub const TOM_HI: u32 = 2
+pub const TOM_MID: u32 = 3
+pub const TOM_LOW: u32 = 4
+pub const CRASH: u32 = 5
+pub const CHINA: u32 = 6
+pub const HAT: u32 = 7
+pub const BOOM: u32 = 8
+pub const WRECK_A: u32 = 9
+pub const WRECK_B: u32 = 10
+pub const BLAST: u32 = 11
+pub const HORN: u32 = 12
+pub const SPLAT: u32 = 13
+pub const GULL: u32 = 14
+pub const SAMPLES: u32 = 15
+pub const BANK: u64 = 899200
+
+const LENGTH: [u32; 15] = [14400, 19200, 16000, 19200, 24000, 105600, 48000, 14400, 192000, 72000, 72000, 134400, 86400, 19200, 62400]
+
+pub fn sample_len(id: u32) -> u32 { LENGTH[id.to_u64()] }
+
+pub fn sample_start(id: u32) -> u32 {
+    let at: u32 = 0
+    for i in 0..id.to_u64() { at += LENGTH[i] }
+    at
+}
+
+/// Progress of the sample bank build.
+@repr(C)
+pub struct Gen {
+    id: u32
+    cursor: u32
+    seed: u32
+    peak: f32
+    phase: [f32; 48]
+    freq: [f32; 48]
+    amp: [f32; 48]
+    f: [Biquad; 3]
+    sweep: f32
+}
+
+fn Gen.partials(mut g: Gen, count: u64, lo: f32, hi: f32) {
+    for k in 0..count {
+        g.freq[k] = lo * std.f32.pow(hi / lo, unit(mut g.seed))
+        g.phase[k] = unit(mut g.seed)
+        g.amp[k] = 0.3 + 0.7 * unit(mut g.seed)
+    }
+}
+
+fn Gen.begin(mut g: Gen) {
+    for k in 0..3u64 { g.f[k].reset() }
+    for k in 0..48u64 { g.phase[k] = 0.0 }
+    g.peak = 0.000001
+    g.sweep = 0.0
+    let id = g.id
+    if id == KICK {
+        g.f[0].highpass(2500.0, 0.7)
+        g.f[1].peak(3800.0, 1.2, 8.0)
+    } else if id == SNARE {
+        g.f[0].highpass(1300.0, 0.7)
+        g.f[1].peak(4800.0, 0.8, 6.0)
+        g.f[2].lowpass(8500.0, 0.7)
+    } else if id == CRASH {
+        g.partials(48, 420.0, 11000.0)
+        g.f[0].highpass(650.0, 0.7)
+        g.f[1].highpass(4200.0, 0.7)
+    } else if id == CHINA {
+        g.partials(36, 450.0, 7500.0)
+        g.f[0].highpass(600.0, 0.7)
+        g.f[1].highpass(2500.0, 0.8)
+    } else if id == HAT {
+        g.partials(24, 3200.0, 12500.0)
+        g.f[0].highpass(5500.0, 0.8)
+    } else if id == BOOM {
+        g.f[0].lowpass(230.0, 0.8)
+    } else if id == WRECK_A || id == WRECK_B {
+        g.partials(40, 90.0, 5200.0)
+        g.f[0].highpass(700.0, 0.7)
+    } else if id == BLAST {
+        g.f[0].lowpass(6000.0, 0.7)
+        g.f[1].lowpass(2500.0, 0.7)
+    } else if id == HORN {
+        g.f[0].peak(900.0, 0.8, 6.0)
+        g.f[1].lowpass(3200.0, 0.7)
+    } else if id == SPLAT {
+        g.f[0].lowpass(1900.0, 1.4)
+        g.f[1].highpass(250.0, 0.7)
+    } else if id == GULL {
+        g.f[0].peak(2300.0, 1.5, 9.0)
+        g.f[1].highpass(700.0, 0.7)
+    }
+}
+
+/// Adds the sine partials `0..count`, each with its own frequency and amplitude.
+fn Gen.ring(mut g: Gen, count: u64) -> f32 {
+    let sum: f32 = 0.0
+    for k in 0..count {
+        let p = g.phase[k] + g.freq[k] / SR
+        g.phase[k] = if p >= 1.0 { p - 1.0 } else { p }
+        sum += sin1(p) * g.amp[k]
+    }
+    sum
+}
+
+fn Gen.osc(mut g: Gen, k: u64, hz: f32) -> f32 {
+    let p = g.phase[k] + hz / SR
+    g.phase[k] = p - std.f32.floor(p)
+    sin1(p)
+}
+
+fn Gen.drum(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    if id == KICK {
+        let body = g.osc(0, 58.0 + 130.0 * fall(t, 0.012)) * fall(t, 0.052)
+        let low = g.f[0].run(n)
+        let click = g.f[1].run(low) * fall(t, 0.0030)
+        let tock = g.osc(1, 2100.0) * fall(t, 0.0022)
+        sat((body * 1.4 + click * 1.5 + tock * 0.9) * 1.3)
+    } else if id == SNARE {
+        let tone = g.osc(0, 188.0 + 90.0 * fall(t, 0.010)) * fall(t, 0.070)
+        let ring = g.osc(1, 336.0) * fall(t, 0.045)
+        let w0 = g.f[0].run(n)
+        let w1 = g.f[1].run(w0)
+        let wires = g.f[2].run(w1)
+        let tail = wires * (0.55 * fall(t, 0.105) + 0.9 * fall(t, 0.012))
+        sat((tone * 0.7 + ring * 0.35 + tail * 1.5) * 1.6)
+    } else {
+        let f0: f32 = if id == TOM_HI { 158.0 } else if id == TOM_MID { 116.0 } else { 80.0 }
+        let bend = f0 * (1.0 + 0.45 * fall(t, 0.03))
+        let body = g.osc(0, bend) * fall(t, 0.16) + 0.4 * g.osc(1, bend * 1.59) * fall(t, 0.09)
+        sat((body + n * 0.5 * fall(t, 0.006)) * 1.5)
+    }
+}
+
+fn Gen.cymbal(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    let attack = 1.0 - fall(t, 0.0015)
+    if id == CRASH {
+        let ring = g.ring(48) * 0.09
+        let wash = g.f[1].run(n)
+        let env = 0.65 * fall(t, 0.42) + 0.35 * fall(t, 1.1) + 0.5 * fall(t, 0.03)
+        g.f[0].run(ring * (1.0 + 0.6 * wash) + wash * 0.55) * env * attack
+    } else if id == CHINA {
+        // Ring modulation between two groups gives the trashy, clangorous edge.
+        let a = g.ring(18) * 0.16
+        let b: f32 = 0.0
+        for k in 18..36u64 {
+            let p = g.phase[k] + g.freq[k] / SR
+            g.phase[k] = p - std.f32.floor(p)
+            b += sin1(p) * g.amp[k]
+        }
+        let wash = g.f[1].run(n)
+        g.f[0].run(a * b * 0.16 + a * 0.3 + wash * 0.7) * (fall(t, 0.20) + 0.5 * fall(t, 0.02)) * attack
+    } else {
+        let ring = g.ring(24) * 0.14
+        g.f[0].run(ring + n * 0.6) * (fall(t, 0.050) + 0.15 * fall(t, 0.2)) * attack
+    }
+}
+
+fn Gen.big(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    if id == BOOM {
+        let sub = g.osc(0, 30.0 + 45.0 * fall(t, 0.28)) * fall(t, 1.0)
+        let rumble = g.f[0].run(n) * fall(t, 0.75)
+        let slap = n * fall(t, 0.035)
+        sat((sub * 1.6 + rumble * 1.8 + slap * 0.8) * 1.5) * fall(t, 2.2)
+    } else if id == BLAST {
+        if g.cursor % 64 == 0 {
+            let cut = 140.0 + 7500.0 * fall(t, 0.22)
+            g.f[0].lowpass(cut, 0.7)
+            g.f[1].lowpass(cut * 0.8, 0.9)
+            g.sweep = if unit(mut g.seed) > 0.93 { unit(mut g.seed) } else { g.sweep * 0.6 }
+        }
+        let b0 = g.f[0].run(n)
+        let body = g.f[1].run(b0) * (fall(t, 0.45) + 0.25 * fall(t, 1.3))
+        let sub = g.osc(0, 34.0 + 40.0 * fall(t, 0.12)) * fall(t, 0.5)
+        let debris = n * g.sweep * 0.25 * fall(t, 0.9) * (1.0 - fall(t, 0.15))
+        sat(body * 3.2 + sub * 1.4 + debris)
+    } else {
+        // A wreck: the same sheet-metal modes struck four times in quick succession.
+        let hit: f32 = 0.0
+        let ring: f32 = 0.0
+        let at: [f32; 4] = if id == WRECK_A { [0.0, 0.055, 0.17, 0.39] } else { [0.0, 0.11, 0.19, 0.52] }
+        for k in 0..4u64 {
+            if t >= at[k] {
+                let w = 1.0 / (1.0 + 0.7 * k.to_f32())
+                hit += fall(t - at[k], 0.035) * w
+                ring += fall(t - at[k], 0.22) * w
+            }
+        }
+        let modes: f32 = 0.0
+        for k in 0..40u64 {
+            let p = g.phase[k] + g.freq[k] / SR
+            g.phase[k] = p - std.f32.floor(p)
+            modes += sin1(p) * g.amp[k] * (if k % 3 == 0 { fall(t, 0.5) } else { 0.6 * fall(t, 0.12) + 0.4 * ring })
+        }
+        let crunch = g.f[0].run(n) * hit
+        let thud = g.osc(40, 58.0) * fall(t, 0.18)
+        // Noise modulated by the modes turns clean partials into grinding steel.
+        sat(modes * ring * (0.16 + 0.2 * n) + crunch * 2.1 + thud * 1.2)
+    }
+}
+
+fn Gen.voice(mut g: Gen, t: f32) -> f32 {
+    let id = g.id
+    let n = noise(mut g.seed)
+    if id == HORN {
+        let env = clampf(t / 0.05, 0.0, 1.0) * clampf((1.75 - t) / 0.22, 0.0, 1.0)
+        let droop = 1.0 - 0.03 * fall(t, 0.06)
+        let sum: f32 = 0.0
+        let notes: [f32; 3] = [277.2, 329.6, 415.3]
+        for k in 0..3u64 {
+            let hz = notes[k] * droop * (1.0 + 0.003 * sin1(t * (5.0 + k.to_f32())))
+            let p = g.phase[k] + hz / SR
+            g.phase[k] = p - std.f32.floor(p)
+            for h in 1..10u64 { sum += sin1(p * h.to_f32()) / h.to_f32() }
+        }
+        let h0 = g.f[0].run(sum + n * 0.06)
+        sat(g.f[1].run(h0) * 0.9) * env
+    } else if id == SPLAT {
+        let w0 = g.f[0].run(n)
+        let wet = g.f[1].run(w0) * fall(t, 0.07)
+        let bubbles = 0.55 + 0.45 * g.osc(0, 38.0 + 90.0 * fall(t, 0.08))
+        let thump = g.osc(1, 70.0 + 90.0 * fall(t, 0.02)) * fall(t, 0.06)
+        sat(wet * bubbles * 4.0 + thump * 1.3)
+    } else {
+        // Gull: three falling "kyow" calls with a rough, nasal tone.
+        let starts: [f32; 3] = [0.0, 0.42, 0.80]
+        let y: f32 = 0.0
+        for k in 0..3u64 {
+            let u = (t - starts[k]) / 0.34
+            if u >= 0.0 && u < 1.0 {
+                let hz = 1050.0 + 620.0 * sin1(u * 0.42) - 420.0 * u * u
+                let rough = 0.8 + 0.2 * g.osc(1, 68.0)
+                let p = g.phase[0] + hz / SR
+                g.phase[0] = p - std.f32.floor(p)
+                let tone = sin1(p) + 0.55 * sin1(p * 2.0) + 0.3 * sin1(p * 3.0)
+                y = tone * rough * clampf(u * 14.0, 0.0, 1.0) * (1.0 - u) * (1.0 - 0.2 * k.to_f32())
+            }
+        }
+        let c0 = g.f[0].run(y + n * 0.01 * y.abs())
+        g.f[1].run(c0) * 0.5
+    }
+}
+
+/// Renders up to `budget` samples of the current bank entry. Returns progress in 0..=1.
+pub fn Gen.advance(mut g: Gen, mut bank: [f32], budget: u32) -> f32 {
+    if g.id >= SAMPLES { return 1.0 }
+    if g.cursor == 0 { g.begin() }
+    let id = g.id
+    let start = sample_start(id)
+    let len = sample_len(id)
+    let end = if g.cursor + budget < len { g.cursor + budget } else { len }
+    while g.cursor < end {
+        let t = g.cursor.to_f32() / SR
+        let y = if id <= TOM_LOW { g.drum(t) } else if id <= HAT { g.cymbal(t) } else if id <= BLAST { g.big(t) } else { g.voice(t) }
+        // A short release so no sample ends on a step.
+        let left = (len - g.cursor).to_f32() / 960.0
+        let v = y * clampf(left, 0.0, 1.0)
+        bank[(start + g.cursor).to_u64()] = v
+        if v.abs() > g.peak { g.peak = v.abs() }
+        g.cursor += 1
+    }
+    if g.cursor >= len {
+        let k = 0.95 / g.peak
+        for i in 0..len.to_u64() { bank[start.to_u64() + i] *= k }
+        g.id += 1
+        g.cursor = 0
+    }
+    if g.id >= SAMPLES { 1.0 } else { (sample_start(g.id) + g.cursor).to_f32() / BANK.to_f32() }
+}
+
+/// One sample being played.
+@repr(C) @derive(Copy)
+pub struct Voice {
+    live: u32
+    id: u32
+    bus: u32
+    pos: f32
+    rate: f32
+    left: f32
+    right: f32
+}

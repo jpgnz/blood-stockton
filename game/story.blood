@@ -1,0 +1,228 @@
+/// The ride: where the camera is, how dark it is and what can be heard at each moment.
+namespace game
+
+/// Seconds of silence between crossing the ridge and all hell breaking loose.
+pub const SILENCE: f32 = 0.5
+const POINTS: u64 = 19
+
+pub const WAITING: u32 = 0
+pub const RIDING: u32 = 1
+pub const SILENT: u32 = 2
+pub const BATTLE: u32 = 3
+
+/// A place on the flight: position in metres and speed there in metres per second.
+@derive(Copy)
+struct Stop {
+    x: f32
+    y: f32
+    z: f32
+    speed: f32
+}
+
+/// Checked against the LINZ heights: the arena stays hidden until stop 15.9. See tools/bake/path.py.
+const ROUTE: [Stop; 19] = [
+    Stop { x: -16570.0, y: 180.0, z: 18580.0, speed: 100.0 },
+    Stop { x: -17630.0, y: 160.0, z: 18104.0, speed: 280.0 },
+    Stop { x: -19700.0, y: 146.0, z: 16500.0, speed: 470.0 },
+    Stop { x: -21400.0, y: 127.0, z: 13200.0, speed: 420.0 },
+    Stop { x: -21822.0, y: 113.0, z: 9871.0, speed: 280.0 },
+    Stop { x: -20750.0, y: 113.0, z: 7750.0, speed: 320.0 },
+    Stop { x: -15800.0, y: 110.0, z: 7450.0, speed: 580.0 },
+    Stop { x: -12000.0, y: 126.0, z: 6100.0, speed: 660.0 },
+    Stop { x: -8800.0, y: 130.0, z: 4000.0, speed: 600.0 },
+    Stop { x: -5885.0, y: 149.0, z: 1856.0, speed: 432.0 },
+    Stop { x: -4296.0, y: 187.0, z: 1096.0, speed: 252.0 },
+    Stop { x: -3691.0, y: 156.0, z: 235.0, speed: 204.0 },
+    Stop { x: -2814.0, y: 292.0, z: 168.0, speed: 180.0 },
+    Stop { x: -2268.0, y: 460.0, z: 488.0, speed: 168.0 },
+    Stop { x: -1750.0, y: 659.0, z: 584.0, speed: 156.0 },
+    Stop { x: -1352.0, y: 920.0, z: 264.0, speed: 126.0 },
+    Stop { x: -1048.0, y: 1001.0, z: 200.0, speed: 90.0 },
+    Stop { x: -640.0, y: 978.0, z: -110.0, speed: 66.0 },
+    Stop { x: -200.0, y: 941.0, z: -560.0, speed: 48.0 },
+]
+/// The route index where the arena comes into view.
+const RIDGE: f32 = 15.9
+/// The route index where the climb starts and the ridge begins to block the music.
+const CLIMB: f32 = 11.0
+/// The route index of Westport.
+const WESTPORT: f32 = 4.0
+
+@repr(C)
+pub struct Story {
+    phase: u32
+    clock: f32
+    since: f32
+    along: f32
+    dark: f32
+    gloom: f32
+    flash: f32
+    next_flash: f32
+    eye: math.Vec3
+    look: math.Vec3
+    shake: f32
+    /// `shake` with its sudden starts softened.
+    rattle: f32
+    caption: u32
+    seed: u32
+    strike: [f32; 3]
+}
+
+fn stop(i: i64) -> Stop {
+    let last = POINTS.to_i64() - 1
+    ROUTE[(if i < 0 { 0 } else if i > last { last } else { i }).to_u64()]
+}
+
+fn cubic(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// The point `s` stops along the route.
+pub fn route_at(s: f32) -> math.Vec3 {
+    let i = std.f32.floor(s).to_i64()
+    let t = s - i.to_f32()
+    let a = stop(i - 1)
+    let b = stop(i)
+    let c = stop(i + 1)
+    let d = stop(i + 2)
+    math.Vec3.new(cubic(a.x, b.x, c.x, d.x, t), cubic(a.y, b.y, c.y, d.y, t), cubic(a.z, b.z, c.z, d.z, t))
+}
+
+fn route_speed(s: f32) -> f32 {
+    let i = std.f32.floor(s).to_i64()
+    mix(stop(i).speed, stop(i + 1).speed, s - i.to_f32())
+}
+
+/// Moves `metres` along the route from `s`, measuring real distance.
+fn travel(s: f32, metres: f32) -> f32 {
+    let at = s
+    let left = metres
+    for _ in 0..16u32 {
+        if left <= 0.0 || at >= (POINTS - 1).to_f32() { break }
+        let step: f32 = 0.02
+        let gap = route_at(at + step).distance(route_at(at))
+        let go = if gap > left { left } else { gap }
+        at += step * go / (if gap > 0.01 { gap } else { 0.01 })
+        left -= go
+    }
+    std.num.min(at, (POINTS - 1).to_f32())
+}
+
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+pub fn unit(x: f32) -> f32 { std.num.clamp(x, 0.0, 1.0) }
+
+pub fn ease(from: f32, to: f32, x: f32) -> f32 {
+    let t = unit((x - from) / (to - from))
+    t * t * (3.0 - 2.0 * t)
+}
+
+@overflow(wrap)
+fn Story.random(mut s: Story) -> f32 {
+    s.seed = s.seed * 1664525 + 1013904223
+    (s.seed >> 8).to_f32() / 16777216.0
+}
+
+pub fn Story.start(mut s: Story) {
+    s.seed = 6660
+    s.next_flash = 1.0
+    s.eye = route_at(0.0)
+    s.look = route_at(0.0).add(math.Vec3.new(-910.0, -95.0, -413.0))
+}
+
+pub fn Story.ride(mut s: Story) {
+    s.phase = RIDING
+    s.since = 0.0
+}
+
+/// How far the music has to travel: 1 in Westport, 0 at the arena.
+pub fn Story.distance(s: Story) -> f32 {
+    if s.phase == BATTLE { return 0.0 }
+    let start = route_at(0.0).length()
+    unit(s.eye.length() / start)
+}
+
+/// How much of the ridge stands between us and the music.
+pub fn Story.occlusion(s: Story) -> f32 {
+    if s.phase >= SILENT { return 0.0 }
+    ease(CLIMB - 1.0, CLIMB + 1.2, s.along) * (1.0 - 0.6 * ease(RIDGE - 0.35, RIDGE, s.along))
+}
+
+/// Returns true at the moment we cross the ridge. The sound engine keeps `SILENCE` itself.
+pub fn Story.step(mut s: Story, dt: f32, stage: math.Vec3) -> bool {
+    s.clock += dt
+    s.since += dt
+    let crossed = false
+    if s.phase == WAITING {
+        // Drift gently over the town until someone presses the button.
+        let sway = std.f32.sin(s.clock * 0.15)
+        s.eye = route_at(0.0).add(math.Vec3.new(sway * 60.0, sway * 6.0, -sway * 40.0))
+        s.look = route_at(0.0).add(math.Vec3.new(-910.0, -95.0, -413.0))
+        return false
+    }
+    if s.phase == RIDING {
+        let push = ease(0.0, 7.0, s.since)
+        s.along = travel(s.along, route_speed(s.along) * mix(0.25, 1.0, push) * dt)
+        s.gloom = ease(WESTPORT + 2.2, CLIMB + 1.0, s.along)
+        if s.along >= RIDGE {
+            s.phase = SILENT
+            s.since = 0.0
+            crossed = true
+        }
+    } else if s.phase == SILENT {
+        // Coast on while the light dies.
+        s.along = travel(s.along, route_speed(s.along) * mix(1.0, 0.8, s.since / SILENCE) * dt)
+        s.dark = ease(0.0, SILENCE * 0.8, s.since)
+        if s.since >= SILENCE {
+            s.phase = BATTLE
+            s.since = 0.0
+            s.dark = 1.0
+            s.flash = 1.6
+            s.aim_bolt()
+            s.shake = 1.0
+        }
+    }
+    if s.phase == RIDING || s.phase == SILENT {
+        let route_eye = route_at(s.along)
+        let bob = std.f32.sin(s.clock * 1.3) * 1.2
+        s.eye = route_eye.add(math.Vec3.new(0.0, bob, 0.0))
+        let ahead = route_at(travel(s.along, 120.0 + route_speed(s.along) * 1.6))
+        let down = math.Vec3.new(0.0, mix(-40.0, 25.0, ease(CLIMB - 0.5, CLIMB + 1.0, s.along)), 0.0)
+        s.look = ahead.add(down).lerp(stage.add(math.Vec3.new(0.0, 12.0, 0.0)), ease(RIDGE - 0.7, RIDGE, s.along))
+    }
+    if s.dark > 0.5 { s.storm(dt) }
+    s.shake *= std.f32.exp(-dt * 2.2)
+    s.rattle += (s.shake - s.rattle) * (1.0 - std.f32.exp(-dt * 16.0))
+    crossed
+}
+
+/// Lightning strikes where the camera can see it.
+fn Story.aim_bolt(mut s: Story) {
+    let dir = s.look.sub(s.eye)
+    let a = std.f32.atan2(dir.z, dir.x) + (s.random() - 0.5) * 0.9
+    let far = 900.0 + s.random() * 1500.0
+    s.strike = [s.eye.x + std.f32.cos(a) * far, s.eye.z + std.f32.sin(a) * far, s.random() * 90.0]
+}
+
+fn Story.storm(mut s: Story, dt: f32) {
+    s.flash *= std.f32.exp(-dt * 7.0)
+    s.next_flash -= dt
+    if s.next_flash < 0.0 {
+        s.flash = 0.35 + s.random() * 0.9
+        s.aim_bolt()
+        // Lightning often strikes twice.
+        s.next_flash = if s.random() < 0.45 { 0.08 + s.random() * 0.12 } else { 1.8 + s.random() * 6.0 }
+    }
+}
+
+/// The place name to show, as an index into `CAPTIONS`; 0 shows nothing.
+pub fn Story.place(s: Story) -> u32 {
+    if s.phase != RIDING { return 0 }
+    if s.since > 1.0 && s.since < 5.5 { return 1 }
+    if s.along > WESTPORT - 0.35 && s.along < WESTPORT + 0.5 { return 2 }
+    if s.along > CLIMB - 2.5 && s.along < CLIMB - 1.7 { return 3 }
+    if s.along > CLIMB + 0.4 && s.along < CLIMB + 2.4 { return 4 }
+    0
+}
+
+pub const CAPTIONS: [str; 5] = ["", "Buller Gorge", "Westport", "Birchfield", "Papahaua Range"]

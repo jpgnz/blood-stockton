@@ -1,0 +1,7 @@
+Package {
+    name: "game"
+    src: "."
+    entry: "game.root"
+    deps: [Dep { name: "math", source: .Blood }, Dep { name: "sim" }, Dep { name: "models" }]
+    ffi: Ffi { symbols: ["gm_*", "host_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

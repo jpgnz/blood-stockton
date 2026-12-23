@@ -1,0 +1,505 @@
+namespace models
+
+pub const TRUCK_BODY: u32 = 0
+pub const TRUCK_TRAY: u32 = 1
+pub const TRUCK_WHEEL_FL: u32 = 2
+pub const TRUCK_WHEEL_FR: u32 = 3
+pub const TRUCK_WHEEL_RL: u32 = 4
+pub const TRUCK_WHEEL_RR: u32 = 5
+pub const TRUCK_KNUCKLE_L: u32 = 6
+pub const TRUCK_KNUCKLE_R: u32 = 7
+/// The three stages of the tray hoist rams: fixed barrel, middle, rod.
+pub const TRUCK_HOIST0: u32 = 8
+pub const TRUCK_HOIST1: u32 = 9
+pub const TRUCK_HOIST2: u32 = 10
+
+pub const TYRE_R: f32 = 1.66
+pub const FRONT_AXLE_X: f32 = 2.8
+pub const REAR_AXLE_X: f32 = -2.3
+pub const FRONT_TRACK: f32 = 2.62
+pub const TRAY_PIVOT_X: f32 = -4.1
+pub const TRAY_PIVOT_Y: f32 = 2.95
+/// Radians the tray rises through as `tray` goes from 0 to 1.
+pub const TRAY_MAX: f32 = 0.87
+pub const HOIST_BASE_X: f32 = -0.9
+pub const HOIST_BASE_Y: f32 = 1.55
+pub const HOIST_TOP_X: f32 = -1.25
+pub const HOIST_TOP_Y: f32 = 3.2
+
+/// The two exhaust stack mouths, for smoke.
+pub const TRUCK_EXHAUSTS: [[f32; 3]; 2] = [[2.7, 6.75, 0.15], [2.7, 6.75, 0.85]]
+/// Where headlight glows go.
+pub const TRUCK_HEADLIGHTS: [[f32; 3]; 4] = [[5.36, 1.95, -2.75], [5.36, 1.95, -2.2], [5.36, 1.95, 2.2], [5.36, 1.95, 2.75]]
+
+const YELLOW: u32 = 0xff14a4e0
+const YELLOW_DARK: u32 = 0xff0e7aac
+const STEEL: u32 = 0xff6a6660
+const DARK: u32 = 0xff2c2a28
+const BLACK: u32 = 0xff181616
+const CHROME: u32 = 0xffb8b4ac
+const TYRE: u32 = 0xff222021
+const COAL: u32 = 0xff1e1c1c
+const WINDOW: u32 = 0xff4a3a24
+const LAMP: u32 = 0xffd8f4ff
+const AMBER: u32 = 0xff1898ff
+const TAIL: u32 = 0xff2020ff
+const RUST: u32 = 0xff1c3c72
+
+fn mdl_pen(color: u32, mat: u32, part: u32) -> Pen { Pen { color, mat, part } }
+
+fn mdl_wheel(mut m: Mesh, centre: V3, side: f32, part: u32, detail: bool) {
+    let out: V3 = v3(0.0, 0.0, side)
+    let rubber: Pen = mdl_pen(TYRE, RUBBER, part)
+    let rim: Pen = mdl_pen(YELLOW_DARK, METAL, part)
+    let n: u32 = if detail { 16 } else { 12 }
+    m.lathe(centre, out, [[0.94, -0.44], [1.30, -0.55], [1.52, -0.51], [1.57, -0.40], [1.57, 0.40], [1.52, 0.51], [1.30, 0.55], [0.94, 0.44]], n, rubber)
+    // Chevron tread blocks.
+    let lugs: u32 = if detail { 13 } else { 9 }
+    for i in 0..lugs {
+        for half in 0..2u32 {
+            let t: f32 = (i.to_f32() + half.to_f32() * 0.5) / lugs.to_f32() * std.f32.TAU
+            let h0: f32 = if half == 0 { -0.54 } else { 0.01 }
+            let h1: f32 = h0 + 0.53
+            let c: [V3; 8] = [centre; 8]
+            for k in 0..8u64 {
+                let h: f32 = if k & 4 == 4 { h1 } else { h0 }
+                let skew: f32 = (0.53 - h.abs()) * 0.32
+                let r: f32 = if k & 2 == 2 { TYRE_R } else { 1.53 }
+                let wide: f32 = if k & 2 == 2 { 0.085 } else { 0.11 }
+                let a: f32 = t + skew + if k & 1 == 1 { wide } else { 0.0 - wide }
+                c[k] = centre.add(v3(a.cos() * r, a.sin() * r, h * side))
+            }
+            // No inner face: it is buried in the carcass.
+            let z: V3 = v3(0.0, 0.0, side)
+            m.quad_out(c[2], c[3], c[7], c[6], c[2].sub(centre), rubber)
+            m.quad_out(c[0], c[1], c[3], c[2], z.mul(-1.0), rubber)
+            m.quad_out(c[4], c[6], c[7], c[5], z, rubber)
+            let along: V3 = c[1].sub(c[0])
+            m.quad_out(c[1], c[5], c[7], c[3], along, rubber)
+            m.quad_out(c[0], c[2], c[6], c[4], along.mul(-1.0), rubber)
+        }
+    }
+    if !detail {
+        m.lathe(centre, out, [[0.92, 0.38], [0.0, 0.42]], n, rim)
+        return
+    }
+    // Sidewall ring, deep dished rim and hub.
+    m.lathe(centre, out, [[1.24, 0.54], [1.19, 0.60], [1.11, 0.54]], n, rubber)
+    m.lathe(centre, out, [[0.96, 0.42], [0.88, 0.52], [0.80, 0.18], [0.50, 0.16], [0.44, 0.42], [0.28, 0.62], [0.0, 0.64]], n, rim)
+    m.lathe(centre, v3(0.0, 0.0, 0.0 - side), [[0.92, 0.36], [0.0, 0.30]], n, mdl_pen(DARK, METAL, part))
+    for i in 0..8u32 {
+        let t: f32 = i.to_f32() / 8.0 * std.f32.TAU
+        let p: V3 = centre.add(v3(t.cos() * 0.64, t.sin() * 0.64, side * 0.18))
+        m.cyl(p, p.add(out.mul(0.13)), 0.085, 0.06, 4, true, mdl_pen(CHROME, METAL, part))
+    }
+}
+
+fn mdl_wheels(mut m: Mesh) {
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let front: u32 = TRUCK_WHEEL_FL + s
+        let rear: u32 = TRUCK_WHEEL_RL + s
+        mdl_wheel(mut m, v3(FRONT_AXLE_X, TYRE_R, side * FRONT_TRACK), side, front, true)
+        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 2.5), side, rear, true)
+        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 1.36), side, rear, false)
+        // Knuckle: steers with the wheel but does not spin.
+        let k: Pen = mdl_pen(DARK, METAL, TRUCK_KNUCKLE_L + s)
+        m.block(FRONT_AXLE_X - 0.28, TYRE_R - 0.3, side * 2.12 - 0.22, FRONT_AXLE_X + 0.28, TYRE_R + 0.35, side * 2.12 + 0.22, 0.08, k)
+        m.rod(v3(FRONT_AXLE_X, TYRE_R, side * 2.0), v3(FRONT_AXLE_X, TYRE_R, side * 2.35), 0.3, 8, k)
+    }
+}
+
+fn mdl_chassis(mut m: Mesh) {
+    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
+    let steel: Pen = mdl_pen(STEEL, METAL, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(CHROME, METAL, TRUCK_BODY)
+    let paint: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY)
+    for s in 0..2u32 {
+        let z: f32 = if s == 0 { -0.85 } else { 0.85 }
+        m.block(-1.0, 1.35, z - 0.2, 4.4, 2.15, z + 0.2, 0.08, frame)
+        m.hexa([
+            v3(-4.3, 2.4, z - 0.18), v3(-1.0, 1.35, z - 0.18), v3(-4.3, 2.85, z - 0.18), v3(-1.0, 2.15, z - 0.18),
+            v3(-4.3, 2.4, z + 0.18), v3(-1.0, 1.35, z + 0.18), v3(-4.3, 2.85, z + 0.18), v3(-1.0, 2.15, z + 0.18),
+        ], 0.06, frame)
+        // Front struts.
+        m.rod(v3(FRONT_AXLE_X, TYRE_R - 0.2, z * 2.05), v3(FRONT_AXLE_X - 0.1, 2.6, z * 1.9), 0.24, 10, paint)
+        m.rod(v3(FRONT_AXLE_X - 0.1, 2.5, z * 1.9), v3(FRONT_AXLE_X - 0.15, 3.4, z * 1.75), 0.14, 10, chrome)
+        m.beam(v3(FRONT_AXLE_X, 1.45, z), v3(FRONT_AXLE_X, 1.5, z * 2.3), 0.3, 0.3, 0.06, frame)
+        // Rear struts.
+        m.rod(v3(REAR_AXLE_X - 0.55, 1.6, z * 0.9), v3(-3.25, 2.55, z), 0.2, 8, paint)
+        m.rod(v3(-3.0, 2.2, z * 0.95), v3(-3.3, 2.65, z), 0.12, 8, chrome)
+    }
+    m.block(-4.45, 2.35, -1.05, -4.1, 2.9, 1.05, 0.08, frame)
+    m.rod(v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, -1.35), v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, 1.35), 0.17, 10, steel)
+    m.rod(v3(REAR_AXLE_X, TYRE_R, -1.6), v3(REAR_AXLE_X, TYRE_R, 1.6), 0.42, 12, frame)
+    m.ball(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(0.75, 0.75, 0.6), 12, 6, false, frame)
+    m.rod(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(1.4, 1.8, 0.0), 0.16, 8, steel)
+    // Fuel tank and hydraulic tank slung between the axles.
+    m.rod(v3(-0.55, 2.0, 2.15), v3(0.95, 2.0, 2.15), 0.62, 12, mdl_pen(YELLOW, METAL, TRUCK_BODY))
+    for x in [-0.25f32, 0.65] { m.cyl(v3(x, 2.0, 2.15), v3(x + 0.1, 2.0, 2.15), 0.66, 0.66, 12, true, frame) }
+    m.rod(v3(0.4, 2.55, 2.45), v3(0.4, 2.75, 2.45), 0.1, 8, chrome)
+    m.block(-0.6, 1.45, -2.65, 0.95, 2.65, -1.65, 0.14, mdl_pen(YELLOW, METAL, TRUCK_BODY))
+    for i in 0..5u32 {
+        let x: f32 = -0.42 + i.to_f32() * 0.27
+        m.block(x, 1.7, -2.7, x + 0.1, 2.4, -2.63, 0.02, frame)
+    }
+    for s in 0..2u32 {
+        let z: f32 = if s == 0 { -1.6 } else { 1.6 }
+        m.beam(v3(0.3, 2.0, z), v3(0.3, 1.8, z * 0.6), 0.2, 0.2, 0.0, frame)
+        // Mud flaps behind the front tyres.
+        m.block(0.98, 1.5, z * 1.3, 1.06, 3.35, z * 1.95, 0.03, mdl_pen(BLACK, RUBBER, TRUCK_BODY))
+    }
+    // Hoist rams, three nested stages each.
+    let a: V3 = v3(HOIST_BASE_X, HOIST_BASE_Y, 0.0)
+    let b: V3 = v3(HOIST_TOP_X, HOIST_TOP_Y, 0.0)
+    let d: V3 = b.sub(a).unit()
+    for s in 0..2u32 {
+        let z: V3 = v3(0.0, 0.0, if s == 0 { -1.3 } else { 1.3 })
+        let base: V3 = a.add(z)
+        let top: V3 = b.add(z)
+        m.rod(base, base.add(d.mul(1.5)), 0.22, 10, mdl_pen(YELLOW, METAL, TRUCK_HOIST0))
+        m.rod(top.sub(d.mul(1.55)), top.sub(d.mul(0.05)), 0.16, 10, mdl_pen(CHROME, METAL, TRUCK_HOIST1))
+        m.rod(top.sub(d.mul(1.6)), top, 0.11, 8, mdl_pen(CHROME, METAL, TRUCK_HOIST2))
+        m.rod(top.add(v3(0.0, 0.0, -0.18)), top.add(v3(0.0, 0.0, 0.18)), 0.17, 8, mdl_pen(STEEL, METAL, TRUCK_HOIST2))
+        m.rod(base.add(v3(0.0, 0.0, -0.22)), base.add(v3(0.0, 0.0, 0.22)), 0.2, 8, frame)
+    }
+}
+
+fn mdl_handrail(mut m: Mesh, a: V3, b: V3, posts: u32, pen: Pen) {
+    let up: V3 = v3(0.0, 0.95, 0.0)
+    for i in 0..=posts {
+        let p: V3 = a.mix(b, i.to_f32() / posts.to_f32())
+        m.cyl(p, p.add(up), 0.035, 0.035, 4, false, pen)
+    }
+    m.cyl(a.add(up), b.add(up), 0.045, 0.045, 4, false, pen)
+    m.cyl(a.add(up.mul(0.5)), b.add(up.mul(0.5)), 0.028, 0.028, 3, false, pen)
+}
+
+fn mdl_lamp(mut m: Mesh, x: f32, y: f32, z: f32, size: f32, color: u32) {
+    let hs: f32 = size * 0.5
+    m.block(x - 0.22, y - hs - 0.05, z - hs - 0.05, x, y + hs + 0.05, z + hs + 0.05, 0.05, mdl_pen(DARK, METAL, TRUCK_BODY))
+    m.cyl(v3(x, y, z), v3(x + 0.05, y, z), hs, hs * 0.8, 8, true, mdl_pen(color, GLOW, TRUCK_BODY))
+}
+
+fn mdl_front(mut m: Mesh) {
+    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_BODY)
+    let paint2: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY)
+    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
+    let black: Pen = mdl_pen(BLACK, MATTE, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(STEEL, METAL, TRUCK_BODY)
+    // Bumper with hazard chevrons.
+    m.block(4.55, 1.45, -3.2, 5.2, 2.2, 3.2, 0.14, paint)
+    for i in 0..7u32 {
+        let z: f32 = -1.6 + i.to_f32() * 0.48
+        m.quad(v3(5.21, 1.55, z + 0.24), v3(5.21, 1.55, z), v3(5.21, 2.08, z + 0.2), v3(5.21, 2.08, z + 0.44), black)
+    }
+    m.hexa([
+        v3(4.2, 0.95, -1.4), v3(4.7, 1.05, -1.4), v3(4.4, 1.5, -1.6), v3(5.05, 1.5, -1.6),
+        v3(4.2, 0.95, 1.4), v3(4.7, 1.05, 1.4), v3(4.4, 1.5, 1.6), v3(5.05, 1.5, 1.6),
+    ], 0.05, frame)
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        for z in [2.2f32, 2.75] { mdl_lamp(mut m, 5.3, 1.95, z * k, 0.34, LAMP) }
+        mdl_lamp(mut m, 5.3, 1.72, 3.05 * k, 0.16, AMBER)
+        mdl_lamp(mut m, 5.22, 3.4, 2.85 * k, 0.26, LAMP)
+        // Tow eyes.
+        m.rod(v3(5.2, 1.6, 1.85 * k), v3(5.42, 1.6, 1.85 * k), 0.13, 8, frame)
+    }
+    // Radiator and grille.
+    m.block(4.25, 2.15, -1.45, 4.75, 3.45, 1.45, 0.1, paint)
+    m.block(4.7, 2.28, -1.25, 4.78, 3.32, 1.25, 0.0, black)
+    for i in 0..13u32 {
+        let z: f32 = -1.2 + i.to_f32() * 0.2
+        m.block(4.76, 2.3, z - 0.035, 4.86, 3.3, z + 0.035, 0.015, chrome)
+    }
+    m.block(4.74, 2.72, -1.3, 4.9, 2.86, 1.3, 0.03, paint2)
+    // Engine bay.
+    m.block(1.9, 2.1, -1.15, 4.25, 3.2, 1.15, 0.2, paint2)
+    for i in 0..6u32 {
+        let x: f32 = 2.2 + i.to_f32() * 0.32
+        m.block(x, 2.35, -1.2, x + 0.14, 3.0, 1.2, 0.02, black)
+    }
+    // Deck and fenders.
+    m.block(1.6, 3.38, -3.15, 4.95, 3.58, 3.15, 0.06, paint)
+    m.block(4.82, 3.15, -3.18, 5.05, 3.62, 3.18, 0.06, paint)
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        m.hexa(box_corners(v3(4.55, 2.2, k * 1.45 - 0.14), v3(4.8, 3.2, k * 1.45 + 0.14)), 0.06, paint)
+        // Sloped fender skirts at each end of the front tyre.
+        m.hexa([
+            v3(4.45, 2.75, k * 2.1 - 1.0), v3(4.85, 2.7, k * 2.1 - 1.0), v3(3.9, 3.38, k * 2.1 - 1.0), v3(4.95, 3.38, k * 2.1 - 1.0),
+            v3(4.45, 2.75, k * 2.1 + 1.0), v3(4.85, 2.7, k * 2.1 + 1.0), v3(3.9, 3.38, k * 2.1 + 1.0), v3(4.95, 3.38, k * 2.1 + 1.0),
+        ], 0.06, paint)
+        m.block(1.55, 2.9, k * 2.6 - 0.55, 1.75, 3.4, k * 2.6 + 0.55, 0.05, paint2)
+    }
+    // Diagonal stairway across the radiator, the haul truck's signature.
+    let lo: V3 = v3(5.45, 1.15, 2.35)
+    let hi: V3 = v3(5.45, 3.55, -0.75)
+    for dx in [-0.22f32, 0.22] {
+        let off: V3 = v3(dx, 0.0, 0.0)
+        m.beam(lo.add(off), hi.add(off), 0.07, 0.2, 0.02, chrome)
+    }
+    for i in 0..10u32 {
+        let p: V3 = lo.mix(hi, (i.to_f32() + 0.5) / 10.0)
+        m.block(5.2, p.y - 0.03, p.z - 0.2, 5.7, p.y + 0.04, p.z + 0.2, 0.015, chrome)
+    }
+    mdl_handrail(mut m, v3(5.7, 1.2, 2.35), v3(5.7, 3.6, -0.75), 4, paint)
+    for dz in [2.2f32, 2.65] { m.rod(v3(5.42, 0.55, dz), v3(5.42, 1.3, dz), 0.035, 5, chrome) }
+    for y in [0.65f32, 0.95, 1.22] { m.rod(v3(5.42, y, 2.2), v3(5.42, y, 2.65), 0.035, 5, chrome) }
+    // Handrails round the deck.
+    mdl_handrail(mut m, v3(4.95, 3.58, -0.9), v3(4.95, 3.58, -3.05), 3, chrome)
+    mdl_handrail(mut m, v3(4.95, 3.58, 3.05), v3(4.95, 3.58, -0.1), 4, chrome)
+    mdl_handrail(mut m, v3(4.9, 3.58, -3.08), v3(2.4, 3.58, -3.08), 3, chrome)
+    mdl_handrail(mut m, v3(4.9, 3.58, 3.08), v3(2.4, 3.58, 3.08), 3, chrome)
+    // Mirrors.
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        m.rod(v3(4.9, 4.5, k * 3.0), v3(5.3, 4.75, k * 3.35), 0.035, 5, frame)
+        m.block(5.22, 4.45, k * 3.4 - 0.16, 5.36, 5.15, k * 3.4 + 0.16, 0.05, frame)
+        m.quad(v3(5.21, 4.5, k * 3.4 - 0.12), v3(5.21, 4.5, k * 3.4 + 0.12), v3(5.21, 5.1, k * 3.4 + 0.12), v3(5.21, 5.1, k * 3.4 - 0.12), mdl_pen(CHROME, GLASS, TRUCK_BODY))
+    }
+}
+
+fn mdl_cab(mut m: Mesh) {
+    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_BODY)
+    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
+    let glass: Pen = mdl_pen(WINDOW, GLASS, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(CHROME, METAL, TRUCK_BODY)
+    let z0: f32 = -2.75
+    let z1: f32 = -0.85
+    m.block(2.4, 3.58, z0, 4.35, 4.3, z1, 0.1, paint)
+    // Glazed upper half with a raked windscreen.
+    m.hexa([
+        v3(2.45, 4.3, z0 + 0.05), v3(4.3, 4.3, z0 + 0.05), v3(2.45, 5.25, z0 + 0.1), v3(4.02, 5.25, z0 + 0.1),
+        v3(2.45, 4.3, z1 - 0.05), v3(4.3, 4.3, z1 - 0.05), v3(2.45, 5.25, z1 - 0.1), v3(4.02, 5.25, z1 - 0.1),
+    ], 0.05, paint)
+    m.quad(v3(4.32, 4.42, z1 - 0.18), v3(4.32, 4.42, z0 + 0.18), v3(4.09, 5.14, z0 + 0.22), v3(4.09, 5.14, z1 - 0.22), glass)
+    for k in 0..2u32 {
+        let z: f32 = if k == 0 { z0 + 0.03 } else { z1 - 0.03 }
+        let a: V3 = v3(2.62, 4.42, z)
+        let b: V3 = v3(4.1, 4.42, z)
+        let c: V3 = v3(3.92, 5.12, z + if k == 0 { 0.03 } else { -0.03 })
+        let d: V3 = v3(2.62, 5.12, z + if k == 0 { 0.03 } else { -0.03 })
+        if k == 0 { m.quad(b, a, d, c, glass) } else { m.quad(a, b, c, d, glass) }
+        m.block(3.28, 4.38, z - 0.03, 3.38, 5.18, z + 0.03, 0.0, frame)
+    }
+    // Door, handle and wiper.
+    m.block(2.75, 3.66, z0 - 0.05, 3.7, 4.26, z0, 0.02, mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY))
+    m.block(2.85, 4.05, z0 - 0.1, 3.1, 4.12, z0 - 0.04, 0.01, chrome)
+    m.rod(v3(4.38, 4.42, -1.5), v3(4.2, 4.95, -2.1), 0.022, 4, frame)
+    // Roof and light bar.
+    m.block(2.3, 5.25, z0 - 0.05, 4.35, 5.45, z1 + 0.05, 0.08, paint)
+    m.block(4.18, 5.45, -2.65, 4.42, 5.56, -0.95, 0.03, frame)
+    for i in 0..6u32 {
+        let z: f32 = -2.5 + i.to_f32() * 0.28
+        m.block(4.36, 5.47, z - 0.09, 4.47, 5.6, z + 0.09, 0.03, mdl_pen(LAMP, GLOW, TRUCK_BODY))
+    }
+    m.rod(v3(2.6, 5.45, -2.5), v3(2.6, 5.6, -2.5), 0.07, 6, frame)
+    m.ball(v3(2.6, 5.64, -2.5), v3(0.11, 0.09, 0.11), 8, 4, false, mdl_pen(AMBER, GLOW, TRUCK_BODY))
+    m.rod(v3(2.35, 5.4, -1.0), v3(2.2, 6.0, -1.0), 0.012, 3, frame)
+    // Air cleaner canisters and exhaust stacks on the other side.
+    for z in [1.45f32, 2.5] {
+        m.rod(v3(3.0, 4.05, z), v3(4.25, 4.05, z), 0.4, 10, paint)
+        m.cyl(v3(4.25, 4.05, z), v3(4.45, 4.05, z), 0.36, 0.22, 10, true, frame)
+        m.block(3.25, 3.58, z - 0.25, 3.45, 3.75, z + 0.25, 0.02, frame)
+        m.rod(v3(3.0, 4.05, z), v3(2.7, 3.6, z), 0.16, 8, frame)
+    }
+    // Tall stacks punched up through the canopy.
+    for e in TRUCK_EXHAUSTS {
+        m.rod(v3(2.2, 2.9, e[2]), v3(e[0], 3.9, e[2]), 0.18, 8, mdl_pen(STEEL, METAL, TRUCK_BODY))
+        m.cyl(v3(e[0], 3.85, e[2]), v3(e[0], 5.2, e[2]), 0.25, 0.25, 10, true, chrome)
+        m.cyl(v3(e[0], 5.2, e[2]), v3(e[0], e[1] - 0.15, e[2]), 0.17, 0.17, 8, false, mdl_pen(STEEL, METAL, TRUCK_BODY))
+        m.cyl(v3(e[0], e[1] - 0.22, e[2]), v3(e[0] - 0.1, e[1], e[2]), 0.19, 0.23, 8, false, frame)
+        m.cyl(v3(e[0] - 0.1, e[1], e[2]), v3(e[0] - 0.02, e[1] - 0.15, e[2]), 0.21, 0.0, 8, false, mdl_pen(BLACK, MATTE, TRUCK_BODY))
+    }
+}
+
+/// Stations along the tray: x, floor height, rim height, half width at floor and rim.
+const TRAY: [[f32; 5]; 5] = [
+    [-5.8, 3.95, 4.85, 2.0, 3.3],
+    [-3.9, 3.5, 5.0, 2.2, 3.42],
+    [-1.7, 3.46, 5.24, 2.3, 3.45],
+    [0.4, 3.54, 5.45, 2.3, 3.45],
+    [1.85, 4.02, 5.68, 2.2, 3.4],
+]
+
+fn mdl_tray(mut m: Mesh) {
+    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_TRAY)
+    let paint2: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_TRAY)
+    let inner: Pen = mdl_pen(COAL, MATTE, TRUCK_TRAY)
+    let start: u64 = m.indices.len()
+    let vmark: u64 = m.mark()
+    let imark: u64 = m.indices.len()
+    for i in 0..4u64 {
+        let a: [f32; 5] = TRAY[i]
+        let b: [f32; 5] = TRAY[i + 1]
+        // Side wall, then its dirty inner skin.
+        m.hexa([
+            v3(a[0], a[1] - 0.16, a[3]), v3(b[0], b[1] - 0.16, b[3]), v3(a[0], a[2], a[4] - 0.14), v3(b[0], b[2], b[4] - 0.14),
+            v3(a[0], a[1] - 0.16, a[3] + 0.16), v3(b[0], b[1] - 0.16, b[3] + 0.16), v3(a[0], a[2], a[4]), v3(b[0], b[2], b[4]),
+        ], 0.04, paint)
+        m.quad(v3(a[0], a[1], a[3] - 0.01), v3(a[0], a[2], a[4] - 0.15), v3(b[0], b[2], b[4] - 0.15), v3(b[0], b[1], b[3] - 0.01), inner)
+        // Rim rail.
+        m.beam(v3(a[0] - 0.05, a[2], a[4] - 0.05), v3(b[0] + 0.05, b[2], b[4] - 0.05), 0.3, 0.24, 0.07, paint)
+    }
+    // Ribs down the outside of each wall.
+    for i in 0..9u64 {
+        let k: u64 = std.num.min(i / 2, 3)
+        let t: f32 = if i == 8 { 1.0 } else { (i % 2).to_f32() * 0.5 }
+        let a: [f32; 5] = TRAY[k]
+        let b: [f32; 5] = TRAY[k + 1]
+        let x: f32 = std.f32.lerp(a[0], b[0], t)
+        let foot: V3 = v3(x, std.f32.lerp(a[1], b[1], t) - 0.1, std.f32.lerp(a[3], b[3], t) + 0.2)
+        let head: V3 = v3(x, std.f32.lerp(a[2], b[2], t) - 0.1, std.f32.lerp(a[4], b[4], t) + 0.03)
+        m.beam(foot, head, 0.2, 0.16, 0.04, if i % 2 == 0 { paint2 } else { paint })
+    }
+    m.beam(v3(-5.7, 3.72, 2.18), v3(-3.9, 3.26, 2.4), 0.2, 0.2, 0.05, paint2)
+    m.beam(v3(-3.9, 3.26, 2.4), v3(0.4, 3.3, 2.5), 0.2, 0.2, 0.05, paint2)
+    m.beam(v3(0.4, 3.3, 2.5), v3(1.9, 3.85, 2.4), 0.2, 0.2, 0.05, paint2)
+    for r in [-5.3f32, -4.6] { m.beam(v3(r, 3.95, 2.75), v3(r + 0.02, 4.4, 3.07), 0.12, 0.1, 0.03, paint2) }
+    // Tail lamps.
+    m.block(-5.9, 4.45, 3.0, -5.78, 4.65, 3.2, 0.03, mdl_pen(TAIL, GLOW, TRUCK_TRAY))
+    m.mirror_since(vmark, imark)
+    for i in 0..4u64 {
+        let a: [f32; 5] = TRAY[i]
+        let b: [f32; 5] = TRAY[i + 1]
+        m.hexa([
+            v3(a[0], a[1] - 0.2, 0.0 - a[3] - 0.1), v3(b[0], b[1] - 0.2, 0.0 - b[3] - 0.1), v3(a[0], a[1], 0.0 - a[3]), v3(b[0], b[1], 0.0 - b[3]),
+            v3(a[0], a[1] - 0.2, a[3] + 0.1), v3(b[0], b[1] - 0.2, b[3] + 0.1), v3(a[0], a[1], a[3]), v3(b[0], b[1], b[3]),
+        ], 0.03, paint2)
+        m.quad(v3(a[0], a[1] + 0.01, a[3]), v3(b[0], b[1] + 0.01, b[3]), v3(b[0], b[1] + 0.01, 0.0 - b[3]), v3(a[0], a[1] + 0.01, 0.0 - a[3]), inner)
+    }
+    // Headboard sloping forward into the canopy.
+    m.hexa([
+        v3(1.75, 3.8, -2.25), v3(1.98, 3.8, -2.25), v3(2.35, 5.75, -3.35), v3(2.6, 5.72, -3.35),
+        v3(1.75, 3.8, 2.25), v3(1.98, 3.8, 2.25), v3(2.35, 5.75, 3.35), v3(2.6, 5.72, 3.35),
+    ], 0.04, paint)
+    m.quad(v3(1.74, 3.95, 2.18), v3(2.33, 5.68, 3.25), v3(2.33, 5.68, -3.25), v3(1.74, 3.95, -2.18), inner)
+    // Canopy over the cab.
+    m.hexa([
+        v3(2.3, 5.62, -3.42), v3(4.85, 5.78, -3.3), v3(2.3, 5.82, -3.42), v3(4.85, 5.95, -3.3),
+        v3(2.3, 5.62, 3.42), v3(4.85, 5.78, 3.3), v3(2.3, 5.82, 3.42), v3(4.85, 5.95, 3.3),
+    ], 0.06, paint)
+    m.beam(v3(4.85, 5.82, -3.38), v3(4.85, 5.82, 3.38), 0.3, 0.3, 0.08, paint)
+    for z in [-3.35f32, -2.0, -0.67, 0.67, 2.0, 3.35] {
+        m.beam(v3(2.35, 5.88, z), v3(4.85, 6.0, z * 0.98), 0.16, 0.14, 0.04, paint2)
+    }
+    for s in 0..2u32 {
+        let z: f32 = if s == 0 { -3.38 } else { 3.38 }
+        m.face(v3(1.95, 5.0, z), v3(4.1, 5.74, z), v3(2.3, 5.75, z), paint2)
+        m.face(v3(1.95, 5.0, z), v3(2.3, 5.75, z), v3(4.1, 5.74, z), paint2)
+        m.beam(v3(1.95, 5.0, z), v3(4.1, 5.72, z), 0.14, 0.12, 0.03, paint)
+        mdl_lamp_tray(mut m, 4.98, 5.84, z * 0.82)
+    }
+    // Spine beams and the pivot lugs under the floor.
+    for s in 0..2u32 {
+        let z: f32 = if s == 0 { -1.3 } else { 1.3 }
+        m.beam(v3(-4.3, 3.1, z), v3(-0.3, 3.14, z), 0.26, 0.28, 0.05, paint2)
+        m.beam(v3(TRAY_PIVOT_X - 0.15, TRAY_PIVOT_Y - 0.05, z * 1.14), v3(TRAY_PIVOT_X + 0.15, 3.3, z * 1.14), 0.24, 0.3, 0.05, paint2)
+    }
+    m.block(-5.9, 3.6, -2.2, -5.72, 3.9, 2.2, 0.05, paint2)
+    m.refine_since(start, 1.4)
+}
+
+fn mdl_lamp_tray(mut m: Mesh, x: f32, y: f32, z: f32) {
+    m.block(x - 0.08, y - 0.09, z - 0.14, x + 0.04, y + 0.09, z + 0.14, 0.03, mdl_pen(AMBER, GLOW, TRUCK_TRAY))
+}
+
+/// A rigid-frame mining haul truck facing +x, about 11.5 by 7 by 6 metres.
+pub fn truck() -> Mesh {
+    let m: Mesh = Mesh.new()
+    mdl_wheels(mut m)
+    mdl_chassis(mut m)
+    let body: u64 = m.indices.len()
+    mdl_front(mut m)
+    mdl_cab(mut m)
+    m.refine_since(body, 1.6)
+    mdl_tray(mut m)
+    m.weather(0.85, RUST, 4.5)
+    m
+}
+
+/// A burnt-out truck: the same silhouette charred, slumped and still glowing in places.
+/// Static, every vertex in part 0.
+pub fn wreck() -> Mesh {
+    let m: Mesh = truck()
+    let tray_turn: f32 = 0.2
+    let pivot: V3 = v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, 0.0)
+    for v in mut m.verts {
+        let part: u32 = v.part & 255
+        let mat: u32 = v.part >> 8
+        let p: V3 = vpos(v)
+        let n: V3 = vnrm(v)
+        if part == TRUCK_TRAY || part == TRUCK_HOIST2 {
+            p = p.sub(pivot).turned(2, tray_turn).add(pivot).turned(0, 0.03)
+            n = n.turned(2, tray_turn).turned(0, 0.03)
+        }
+        if part >= TRUCK_WHEEL_FL && part <= TRUCK_WHEEL_RR {
+            let axle: V3 = v3(if part <= TRUCK_WHEEL_FR { FRONT_AXLE_X } else { REAR_AXLE_X }, TYRE_R, p.z)
+            let d: V3 = p.sub(axle)
+            // Burnt tyres leave ragged cord over the rim.
+            if mat == RUBBER && d.length() > 1.0 {
+                let keep: f32 = 1.0 + (d.length() - 1.0) * (0.15 + 0.6 * noise(p.mul(2.0)))
+                p = axle.add(d.unit().mul(keep))
+            }
+            if part == TRUCK_WHEEL_FL {
+                let hub: V3 = v3(FRONT_AXLE_X, TYRE_R, 0.0 - FRONT_TRACK)
+                p = p.sub(hub).turned(0, -0.22).turned(1, 0.3).add(hub)
+                n = n.turned(0, -0.22).turned(1, 0.3)
+            }
+        }
+        // Slump onto the front left corner.
+        let lean: V3 = p.turned(2, -0.025).turned(0, -0.045)
+        p = v3(lean.x, std.f32.max(lean.y - 0.22, 0.02), lean.z)
+        n = n.turned(2, -0.025).turned(0, -0.045)
+        let k: f32 = noise(p.mul(1.1))
+        let color: u32 = blend(rgb(24, 22, 22), rgb(92, 50, 30), (k - 0.46) * 2.4)
+        color = blend(color, rgb(110, 104, 98), (noise(p.mul(2.3).add(v3(9.0, 2.0, 4.0))) - 0.66) * 4.0)
+        let out_mat: u32 = if mat == GLASS || mat == GLOW { MATTE } else { METAL }
+        if noise(p.mul(1.7).add(v3(40.0, 8.0, 3.0))) > 0.82 && p.y > 1.8 && n.y > -0.2 {
+            color = rgb(190, 60, 8)
+            out_mat = GLOW
+        }
+        v = Vertex { pos: [p.x, p.y, p.z], nrm: [n.x, n.y, n.z], color, part: out_mat << 8 }
+    }
+    mdl_relight(mut m)
+    m
+}
+
+/// Ragged tyres need normals that follow their new faces.
+fn mdl_relight(mut m: Mesh) {
+    let sums: Vec<V3> = []
+    for i in 0..m.verts.len() { sums.push(v3(0.0, 0.0, 0.0)) }
+    for t in 0..m.triangles() {
+        let a: V3 = vpos(m.verts[m.indices[t * 3].to_u64()])
+        let face: V3 = vpos(m.verts[m.indices[t * 3 + 1].to_u64()]).sub(a).cross(vpos(m.verts[m.indices[t * 3 + 2].to_u64()]).sub(a))
+        for k in 0..3u64 {
+            let i: u64 = m.indices[t * 3 + k].to_u64()
+            sums[i] = sums[i].add(face)
+        }
+    }
+    for i in 0..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let sum: V3 = sums[i]
+        if sum.length() < 0.000001 { continue }
+        let n: V3 = sum.unit()
+        // Only where the deformation bent the surface away from its old normal.
+        if n.dot(vnrm(v)) < 0.9 { m.verts[i] = Vertex { nrm: [n.x, n.y, n.z], ..v } }
+    }
+    // Slivers that still disagree get corners of their own.
+    for t in 0..m.triangles() {
+        let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
+        let b: Vertex = m.verts[m.indices[t * 3 + 1].to_u64()]
+        let c: Vertex = m.verts[m.indices[t * 3 + 2].to_u64()]
+        let face: V3 = vpos(b).sub(vpos(a)).cross(vpos(c).sub(vpos(a)))
+        if face.dot(vnrm(a).add(vnrm(b)).add(vnrm(c))) >= 0.0 { continue }
+        let n: V3 = face.unit()
+        let base: u32 = m.verts.len().to_u32()
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..a })
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..b })
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..c })
+        m.indices[t * 3] = base
+        m.indices[t * 3 + 1] = base + 1
+        m.indices[t * 3 + 2] = base + 2
+    }
+}

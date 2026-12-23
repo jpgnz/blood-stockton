@@ -1,0 +1,187 @@
+namespace sim
+
+pub const MAX_ZOMBIES: u64 = 16384
+pub const MAX_TRUCKS: u64 = 24
+pub const MAX_PARTICLES: u64 = 8192
+pub const MAX_EVENTS: u64 = 64
+
+pub const EVENT_CRASH: u32 = 0
+pub const EVENT_EXPLOSION: u32 = 1
+pub const EVENT_HORN: u32 = 2
+pub const EVENT_SPLAT: u32 = 3
+
+/// GPU instance, 32 bytes. `state`: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang.
+/// `phase` is a 0..1 gait or beat cycle, tumble radians when flung, seconds when down.
+@repr(C) @derive(Copy)
+pub struct Zombie {
+    pos: [f32; 3]
+    heading: f32
+    phase: f32
+    state: f32
+    scale: f32
+    seed: f32
+}
+
+/// GPU instance, 64 bytes. The model matrix is translate(pos) * Ry(heading) * Rz(pitch) * Rx(roll):
+/// positive pitch is nose up, positive roll drops the right (+z) side. `steer` turns the front
+/// wheels about +y, `wheel` is the rolled angle in radians (positive forwards), `speed` is signed m/s.
+@repr(C) @derive(Copy)
+pub struct Truck {
+    pos: [f32; 3]
+    heading: f32
+    pitch: f32
+    roll: f32
+    steer: f32
+    wheel: f32
+    tray: f32
+    hp: f32
+    flash: f32
+    fire: f32
+    seed: f32
+    speed: f32
+    wreck: f32
+    spare: f32
+}
+
+/// GPU instance, 32 bytes. `size` is the full width in metres, `rgb` linear.
+@repr(C) @derive(Copy)
+pub struct Particle {
+    pos: [f32; 3]
+    size: f32
+    rgb: [f32; 3]
+    alpha: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Event {
+    kind: u32
+    intensity: f32
+    pos: [f32; 3]
+}
+
+/// The flat battle area, and the speaker stack the headbangers face.
+@repr(C) @derive(Copy)
+pub struct Arena {
+    x: f32
+    z: f32
+    radius: f32
+    stack_x: f32
+    stack_z: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Body {
+    vx: f32
+    vy: f32
+    vz: f32
+    timer: f32
+    speed: f32
+    home_x: f32
+    home_z: f32
+    sep_x: f32
+    sep_z: f32
+    local_x: f32
+    local_z: f32
+    mode: u32
+    target: u32
+    banger: u32
+}
+
+@repr(C)
+pub struct Rig {
+    vx: f32
+    vz: f32
+    yaw: f32
+    mode: u32
+    timer: f32
+    target: u32
+    goal_x: f32
+    goal_z: f32
+    reverse_steer: f32
+    pitch_off: f32
+    pitch_vel: f32
+    roll_off: f32
+    roll_vel: f32
+    anchor_x: f32
+    anchor_z: f32
+    anchor_time: f32
+    strikes: u32
+    tray_time: f32
+    tray_cool: f32
+    crash_cool: f32
+    horn_cool: f32
+    emit: f32
+    climbers: u32
+    crowd: u32
+    jam_cool: f32
+    home_x: f32
+    home_z: f32
+    idle_time: f32
+    bold: f32
+}
+
+/// The part of a `Rig` that a substep reads before changing it.
+@derive(Copy)
+pub struct Motion {
+    target: u32
+    vx: f32
+    vz: f32
+    yaw: f32
+    mode: u32
+    goal_x: f32
+    goal_z: f32
+    reverse_steer: f32
+    strikes: u32
+    bold: f32
+    crash_cool: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Mote {
+    vel: [f32; 3]
+    life: f32
+    span: f32
+    kind: u32
+    size: f32
+    alpha: f32
+}
+
+/// The whole simulation. Valid when zeroed; call `init` before `step`.
+@repr(C)
+pub struct World {
+    zombies: [Zombie; 16384]
+    trucks: [Truck; 24]
+    particles: [Particle; 8192]
+    events: [Event; 64]
+    zombie_count: u32
+    truck_count: u32
+    particle_count: u32
+    event_count: u32
+    rams: u32
+    explosions: u32
+    flings: u32
+    unsticks: u32
+    replacements: u32
+    evictions: u32
+    zombie_total: u32
+    awake: u32
+    tick: u32
+    rng: u32
+    spark_rng: u32
+    splat_budget: u32
+    cell: f32
+    clock: f32
+    awake_time: f32
+    beat: f32
+    kick: f32
+    focus: [f32; 3]
+    arena: Arena
+    bodies: [Body; 16384]
+    rigs: [Rig; 24]
+    motes: [Mote; 8192]
+    cell_start: [u32; 65537]
+    cell_of: [u32; 16384]
+    sorted: [u32; 16384]
+    sorted_x: [f32; 16384]
+    sorted_z: [f32; 16384]
+}

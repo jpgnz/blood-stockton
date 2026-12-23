@@ -1,0 +1,111 @@
+namespace metal
+
+/// Anti-imaging / anti-aliasing filter for 4x oversampling: 32-tap windowed sinc.
+@repr(C)
+pub struct Fir {
+    up: [f32; 32]
+    down: [f32; 32]
+}
+
+pub fn Fir.design(mut f: Fir) {
+    let sum: f32 = 0.0
+    for i in 0..32u64 {
+        let x = i.to_f32() - 15.5
+        let fc: f32 = 0.11
+        let s = std.f32.sin(TAU * fc * x) / (TAU * 0.5 * x)
+        let w = 0.42 - 0.5 * std.f32.cos(TAU * i.to_f32() / 31.0) + 0.08 * std.f32.cos(2.0 * TAU * i.to_f32() / 31.0)
+        f.down[i] = s * w
+        sum += s * w
+    }
+    for i in 0..32u64 {
+        f.down[i] /= sum
+        f.up[i] = f.down[i] * 4.0
+    }
+}
+
+/// High-gain amplifier and cabinet for one guitar track.
+@repr(C)
+pub struct Amp {
+    tight: Biquad
+    mid: Biquad
+    cab: [Biquad; 10]
+    hist_in: [f32; 8]
+    hist_out: [f32; 32]
+    at_in: u32
+    at_out: u32
+    c1: f32
+    c2: f32
+    l1: f32
+    l2: f32
+    env: f32
+    gate: f32
+    drive: f32
+}
+
+pub fn Amp.voice(mut a: Amp, drive: f32, shift: f32) {
+    a.drive = drive
+    a.tight.highpass(105.0, 0.75)
+    a.mid.peak(820.0 * shift, 0.7, 8.5)
+    a.cab[0].highpass(78.0, 0.9)
+    a.cab[1].peak(112.0, 1.4, 5.5)
+    a.cab[9].peak(205.0 * shift, 1.0, 3.0)
+    a.cab[2].peak(410.0 * shift, 1.0, -6.0)
+    a.cab[3].peak(1250.0 * shift, 1.8, -2.5)
+    a.cab[4].peak(2300.0 * shift, 1.1, 2.0)
+    a.cab[5].peak(3600.0 * shift, 3.0, 2.0)
+    a.cab[6].lowpass(4600.0 * shift, 0.62)
+    a.cab[7].lowpass(5000.0 * shift, 1.4)
+    a.cab[8].lowpass(6600.0, 0.7)
+}
+
+pub fn Amp.clear(mut a: Amp) {
+    a.tight.reset()
+    a.mid.reset()
+    for i in 0..10u64 { a.cab[i].reset() }
+    for i in 0..8u64 { a.hist_in[i] = 0.0 }
+    for i in 0..32u64 { a.hist_out[i] = 0.0 }
+    a.c1 = 0.0
+    a.c2 = 0.0
+    a.l1 = 0.0
+    a.l2 = 0.0
+    a.env = 0.0
+    a.gate = 0.0
+}
+
+pub fn Amp.step(mut a: Amp, fir: Fir, input: f32) -> f32 {
+    let level = input.abs()
+    a.env = if level > a.env { level } else { tiny(a.env * 0.9988) }
+    let open = clampf((a.env - 0.012) * 30.0, 0.0, 1.0)
+    a.gate += (open - a.gate) * if open > a.gate { 0.08 } else { 0.004 }
+    a.gate = tiny(a.gate)
+
+    let x = a.mid.run(a.tight.run(input)) * a.gate
+    let head = a.at_in.to_u64()
+    a.hist_in[head] = x
+    a.at_in = ((head + 1) & 7).to_u32()
+
+    let out = a.at_out.to_u64()
+    for phase in 0..4u64 {
+        let u: f32 = 0.0
+        for k in 0..8u64 {
+            u += fir.up[k * 4 + phase] * a.hist_in[(head + 8 - k) & 7]
+        }
+        // Three cascaded triodes. The bias makes the first two asymmetric; the
+        // one-pole high-passes are the coupling capacitors that remove the offset.
+        let s1 = sat(u * a.drive + 0.35) - 0.3304
+        a.c1 = tiny(a.c1 + 0.0052 * (s1 - a.c1))
+        a.l1 = tiny(a.l1 + 0.24 * (s1 - a.c1 - a.l1))
+        let s2 = sat(a.l1 * 7.0 - 0.25) + 0.2425
+        a.c2 = tiny(a.c2 + 0.0034 * (s2 - a.c2))
+        a.l2 = tiny(a.l2 + 0.3 * (s2 - a.c2 - a.l2))
+        a.hist_out[(out + phase) & 31] = sat(a.l2 * 3.2)
+    }
+    a.at_out = ((out + 4) & 31).to_u32()
+    let y: f32 = 0.0
+    let newest = out + 3
+    for k in 0..32u64 {
+        y += fir.down[k] * a.hist_out[(newest + 32 - k) & 31]
+    }
+    for i in 0..10u64 { y = a.cab[i].run(y) }
+    y
+}

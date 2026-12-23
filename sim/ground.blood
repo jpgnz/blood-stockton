@@ -1,0 +1,32 @@
+namespace sim
+
+/// Heights are a 2048 x 2048 grid of metres, row-major, north row first, 2 m apart, sample (0, 0)
+/// centred at (-2047, -2047). Positions off the grid take the edge height.
+pub const GROUND_SIDE: u64 = 2048
+pub const GROUND_SPACING: f32 = 2.0
+pub const GROUND_ORIGIN: f32 = 0.0 - 2048.0
+
+pub fn ground_height(ground: [f32], x: f32, z: f32) -> f32 {
+    let u = limit((x - GROUND_ORIGIN) * 0.5 - 0.5, 0.0, 2046.999)
+    let v = limit((z - GROUND_ORIGIN) * 0.5 - 0.5, 0.0, 2046.999)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fu = u - i.to_f32()
+    let fv = v - j.to_f32()
+    let at = j * GROUND_SIDE + i
+    let a = ground[at]
+    let b = ground[at + 1]
+    let c = ground[at + GROUND_SIDE]
+    let d = ground[at + GROUND_SIDE + 1]
+    let top = a + (b - a) * fu
+    let low = c + (d - c) * fu
+    top + (low - top) * fv
+}
+
+/// Unit surface normal.
+pub fn ground_normal(ground: [f32], x: f32, z: f32) -> [f32; 3] {
+    let dx = (ground_height(ground, x + 2.0, z) - ground_height(ground, x - 2.0, z)) * 0.25
+    let dz = (ground_height(ground, x, z + 2.0) - ground_height(ground, x, z - 2.0)) * 0.25
+    let inv = 1.0 / root(dx * dx + dz * dz + 1.0)
+    [0.0 - dx * inv, inv, 0.0 - dz * inv]
+}

@@ -1,0 +1,422 @@
+namespace sim
+
+priv const BURIED: u32 = 0
+priv const RISING: u32 = 1
+priv const ACTIVE: u32 = 2
+priv const FLUNG: u32 = 3
+priv const DOWN: u32 = 4
+priv const CLIMBING: u32 = 5
+
+priv const WALK: f32 = 0.0
+priv const RUN: f32 = 1.0
+priv const ATTACK: f32 = 2.0
+priv const TUMBLE: f32 = 3.0
+priv const LYING: f32 = 4.0
+priv const HEADBANG: f32 = 5.0
+
+priv const DEPTH: f32 = 2.6
+
+priv fn init_zombies(mut w: World, ground: [f32]) {
+    let ax = w.arena.x
+    let az = w.arena.z
+    let radius = w.arena.radius
+    let face = std.f32.atan2(az - w.arena.stack_z, ax - w.arena.stack_x)
+    for i in 0..w.zombie_total.to_u64() {
+        let banger: u32 = if roll(mut w) < 0.16 { 1 } else { 0 }
+        let x: f32 = 0.0
+        let z: f32 = 0.0
+        if banger == 1 {
+            let a = face + between(mut w, 0.0 - 1.15, 1.15)
+            let d = 7.0 + root(roll(mut w)) * minf(34.0, radius * 0.3)
+            x = w.arena.stack_x + std.f32.cos(a) * d
+            z = w.arena.stack_z + std.f32.sin(a) * d
+        } else {
+            let a = between(mut w, 0.0, TAU)
+            let d = root(roll(mut w)) * (radius - 2.0)
+            x = ax + std.f32.cos(a) * d
+            z = az + std.f32.sin(a) * d
+        }
+        let dx = x - ax
+        let dz = z - az
+        let d = len2(dx, dz)
+        if d > radius - 1.0 {
+            x = ax + dx / d * (radius - 1.0)
+            z = az + dz / d * (radius - 1.0)
+        }
+        let speed = if roll(mut w) < 0.3 { between(mut w, 3.2, 5.8) } else { between(mut w, 0.8, 2.1) }
+        let wave = minf(d / radius, 1.0) * 5.0 + between(mut w, 0.0, 0.9)
+        let target = (roll(mut w) * w.truck_count.to_f32()).to_u32()
+        w.bodies[i] = Body {
+            vx: 0.0
+            vy: 0.0
+            vz: 0.0
+            timer: wave
+            speed
+            home_x: x
+            home_z: z
+            sep_x: 0.0
+            sep_z: 0.0
+            local_x: 0.0
+            local_z: 0.0
+            mode: BURIED
+            target
+            banger
+        }
+        w.zombies[i] = Zombie {
+            pos: [x, ground_height(ground, x, z) - DEPTH, z]
+            heading: between(mut w, 0.0 - PI, PI)
+            phase: 0.0
+            state: LYING
+            scale: between(mut w, 0.82, 1.22)
+            seed: roll(mut w)
+        }
+    }
+}
+
+@inline
+priv fn cell_axis(v: f32, lo: f32, cell: f32) -> u64 {
+    limit((v - lo) / cell, 0.0, 255.0).to_u64()
+}
+
+priv fn build_grid(mut w: World) {
+    let n = w.zombie_count.to_u64()
+    let cell = w.cell
+    let lx = w.arena.x - cell * 128.0
+    let lz = w.arena.z - cell * 128.0
+    for c in 0u64..65537u64 { w.cell_start[c] = 0 }
+    for i in 0..n {
+        let c: u64 = 65536
+        if w.bodies[i].mode != BURIED {
+            c = cell_axis(w.zombies[i].pos[2], lz, cell) * 256 + cell_axis(w.zombies[i].pos[0], lx, cell)
+            w.cell_start[c] += 1
+        }
+        w.cell_of[i] = c.to_u32()
+    }
+    let sum: u32 = 0
+    for c in 0u64..65536u64 {
+        sum += w.cell_start[c]
+        w.cell_start[c] = sum
+    }
+    w.cell_start[65536] = sum
+    for i in 0..n {
+        let c = w.cell_of[i].to_u64()
+        if c == 65536 { continue }
+        let at = w.cell_start[c] - 1
+        w.cell_start[c] = at
+        let k = at.to_u64()
+        w.sorted[k] = i.to_u32()
+        w.sorted_x[k] = w.zombies[i].pos[0]
+        w.sorted_z[k] = w.zombies[i].pos[2]
+    }
+}
+
+priv fn fling(mut w: World, i: u64, vx: f32, vy: f32, vz: f32) {
+    w.bodies[i].mode = FLUNG
+    w.bodies[i].vx = vx
+    w.bodies[i].vy = vy
+    w.bodies[i].vz = vz
+    w.zombies[i].state = TUMBLE
+    w.zombies[i].phase = 0.0
+    w.zombies[i].pos[1] += 0.4
+    w.flings += 1
+}
+
+/// Throws every standing zombie within `reach` of a point.
+priv fn blast_zombies(mut w: World, x: f32, z: f32, reach: f32) {
+    if w.awake == 0 { return }
+    let cell = w.cell
+    let lx = w.arena.x - cell * 128.0
+    let lz = w.arena.z - cell * 128.0
+    let x0 = cell_axis(x - reach, lx, cell)
+    let x1 = cell_axis(x + reach, lx, cell)
+    let z0 = cell_axis(z - reach, lz, cell)
+    let z1 = cell_axis(z + reach, lz, cell)
+    for cz in z0..=z1 {
+        let from = w.cell_start[cz * 256 + x0].to_u64()
+        let to = w.cell_start[cz * 256 + x1 + 1].to_u64()
+        for k in from..to {
+            let i = w.sorted[k].to_u64()
+            let mode = w.bodies[i].mode
+            if mode != ACTIVE && mode != CLIMBING && mode != DOWN { continue }
+            let dx = w.zombies[i].pos[0] - x
+            let dz = w.zombies[i].pos[2] - z
+            let d = len2(dx, dz)
+            if d >= reach { continue }
+            let force = (1.0 - d / reach) * 16.0 + 4.0
+            let inv = 1.0 / maxf(d, 0.5)
+            let up = between(mut w, 0.6, 1.3) * force
+            fling(mut w, i, dx * inv * force, up, dz * inv * force)
+        }
+    }
+}
+
+/// Truck against zombie: fast trucks throw them, slow ones are climbed and mobbed.
+priv fn trample(mut w: World, h: f32) {
+    let cell = w.cell
+    let lox = w.arena.x - cell * 128.0
+    let loz = w.arena.z - cell * 128.0
+    for t in 0..w.truck_count.to_u64() {
+        let truck = w.trucks[t]
+        let r = motion(w.rigs[t])
+        let x = truck.pos[0]
+        let z = truck.pos[2]
+        let c = std.f32.cos(truck.heading)
+        let s = 0.0 - std.f32.sin(truck.heading)
+        let pace = len2(r.vx, r.vz) + absf(r.yaw) * 4.0
+        let x0 = cell_axis(x - 8.0, lox, cell)
+        let x1 = cell_axis(x + 8.0, lox, cell)
+        let z0 = cell_axis(z - 8.0, loz, cell)
+        let z1 = cell_axis(z + 8.0, loz, cell)
+        let climbers: u32 = w.rigs[t].climbers
+        for cz in z0..=z1 {
+            let from = w.cell_start[cz * 256 + x0].to_u64()
+            let to = w.cell_start[cz * 256 + x1 + 1].to_u64()
+            for k in from..to {
+                let dx = w.sorted_x[k] - x
+                let dz = w.sorted_z[k] - z
+                let along = dx * c + dz * s
+                let across = dz * c - dx * s
+                if absf(along) > 6.8 || absf(across) > 4.8 { continue }
+                let i = w.sorted[k].to_u64()
+                let mode = w.bodies[i].mode
+                if mode == FLUNG || mode == CLIMBING { continue }
+                let inside = absf(along) < 5.8 && absf(across) < 3.8
+                if pace > 3.5 {
+                    if !inside { continue }
+                    let out: f32 = if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                    let kick = between(mut w, 0.15, 0.55) * pace
+                    let carry = between(mut w, 0.6, 1.25)
+                    let up = between(mut w, 2.5, 5.0) + pace * between(mut w, 0.15, 0.75)
+                    fling(mut w, i, r.vx * carry - s * out * kick, up, r.vz * carry + c * out * kick)
+                    let y = w.zombies[i].pos[1] + 0.8
+                    if roll(mut w) < 0.5 { spray(mut w, BLOOD, 4, w.sorted_x[k], y, w.sorted_z[k], 4.0, 5.0, 0.55, 1.2) }
+                    if roll(mut w) < 0.08 { post(mut w, EVENT_SPLAT, pace / 18.0, w.sorted_x[k], y, w.sorted_z[k]) }
+                } else if mode == ACTIVE && r.mode != WRECK && climbers < 26 {
+                    climbers += 1
+                    w.bodies[i].mode = CLIMBING
+                    w.bodies[i].target = t.to_u32()
+                    w.bodies[i].timer = 0.0
+                    w.bodies[i].local_x = limit(along, 0.0 - 5.6, 5.6)
+                    w.bodies[i].local_z = limit(across, 0.0 - 3.6, 3.6)
+                    w.zombies[i].state = ATTACK
+                } else if inside {
+                    let px = 5.8 - absf(along)
+                    let pz = 3.8 - absf(across)
+                    if px < pz {
+                        let way: f32 = if along >= 0.0 { px } else { 0.0 - px }
+                        w.zombies[i].pos[0] += c * way
+                        w.zombies[i].pos[2] += s * way
+                    } else {
+                        let way: f32 = if across >= 0.0 { pz } else { 0.0 - pz }
+                        w.zombies[i].pos[0] -= s * way
+                        w.zombies[i].pos[2] += c * way
+                    }
+                }
+            }
+        }
+        w.rigs[t].climbers = climbers
+        if r.mode != WRECK && climbers > 0 && w.trucks[t].hp > 0.05 {
+            w.trucks[t].hp -= climbers.to_f32() * 0.00022 * h
+        }
+    }
+}
+
+priv fn resurface(mut w: World, ground: [f32], i: u64) {
+    let x = w.bodies[i].home_x
+    let z = w.bodies[i].home_z
+    if w.bodies[i].banger == 0 {
+        let a = between(mut w, 0.0, TAU)
+        let d = w.arena.radius * between(mut w, 0.72, 0.99)
+        x = w.arena.x + std.f32.cos(a) * d
+        z = w.arena.z + std.f32.sin(a) * d
+    }
+    w.bodies[i].mode = BURIED
+    w.bodies[i].timer = between(mut w, 0.2, 3.0)
+    w.zombies[i].pos = [x, ground_height(ground, x, z) - DEPTH, z]
+    w.zombies[i].state = LYING
+}
+
+/// Pushes away from the nearest few neighbours in the surrounding cells.
+priv fn separate(mut w: World, i: u64) {
+    let cell = w.cell
+    let x = w.zombies[i].pos[0]
+    let z = w.zombies[i].pos[2]
+    let cx = limit((x - w.arena.x) / cell + 127.5, 0.0, 253.0).to_u64()
+    let cz = limit((z - w.arena.z) / cell + 127.5, 0.0, 253.0).to_u64()
+    let px: f32 = 0.0
+    let pz: f32 = 0.0
+    let budget: u32 = 12
+    for row in cz..cz + 2 {
+        let from = w.cell_start[row * 256 + cx].to_u64()
+        let to = w.cell_start[row * 256 + cx + 2].to_u64()
+        for k in from..to {
+            if budget == 0 { break }
+            budget -= 1
+            let dx = x - w.sorted_x[k]
+            let dz = z - w.sorted_z[k]
+            let d2 = dx * dx + dz * dz
+            if d2 >= 1.21 || d2 <= 0.000001 { continue }
+            let f = (1.21 - d2) / (d2 + 0.25)
+            px += dx * f
+            pz += dz * f
+        }
+    }
+    w.bodies[i].sep_x = limit(px * 1.6, 0.0 - 3.0, 3.0)
+    w.bodies[i].sep_z = limit(pz * 1.6, 0.0 - 3.0, 3.0)
+}
+
+priv fn walk(mut w: World, ground: [f32], i: u64, h: f32) {
+    let b = w.bodies[i]
+    let x = w.zombies[i].pos[0]
+    let z = w.zombies[i].pos[2]
+    let tx: f32 = b.home_x
+    let tz: f32 = b.home_z
+    let pace = b.speed
+    let state: f32 = if b.speed > 2.6 { RUN } else { WALK }
+    let slot = (i + w.tick.to_u64()) % 512
+    if slot == 0 && b.banger == 0 {
+        let best = b.target.to_u64()
+        let score: f32 = 1000000.0
+        for _ in 0u64..3u64 {
+            let j = (roll(mut w) * w.truck_count.to_f32()).to_u64()
+            if j >= w.truck_count.to_u64() || w.rigs[j].mode == WRECK { continue }
+            let d = len2(w.trucks[j].pos[0] - x, w.trucks[j].pos[2] - z)
+            if d < score {
+                score = d
+                best = j
+            }
+        }
+        w.bodies[i].target = best.to_u32()
+    }
+    if b.banger == 0 && w.truck_count > 0 {
+        let j = w.bodies[i].target.to_u64()
+        tx = w.trucks[j].pos[0]
+        tz = w.trucks[j].pos[2]
+    }
+    let dx = tx - x
+    let dz = tz - z
+    let d = len2(dx, dz)
+    let goal_x: f32 = 0.0
+    let goal_z: f32 = 0.0
+    if b.banger == 1 && d < 1.6 {
+        w.zombies[i].state = HEADBANG
+        w.zombies[i].phase = frac(w.beat + w.zombies[i].seed * 0.08)
+        w.zombies[i].heading = heading_of(w.arena.stack_x - x, w.arena.stack_z - z)
+    } else {
+        if d > 0.5 {
+            goal_x = dx / d * pace
+            goal_z = dz / d * pace
+        }
+        if b.banger == 0 && d < 11.0 { state = ATTACK }
+        w.zombies[i].state = state
+        w.zombies[i].phase = frac(w.zombies[i].phase + h * pace * 0.7)
+    }
+    let ease = minf(1.0, h * 3.0)
+    let vx = b.vx + (goal_x - b.vx) * ease
+    let vz = b.vz + (goal_z - b.vz) * ease
+    w.bodies[i].vx = vx
+    w.bodies[i].vz = vz
+    if (i + w.tick.to_u64()) % 3 == 0 { separate(mut w, i) }
+    let nx = x + (vx + w.bodies[i].sep_x) * h
+    let nz = z + (vz + w.bodies[i].sep_z) * h
+    w.zombies[i].pos[0] = nx
+    w.zombies[i].pos[2] = nz
+    let y = ground_height(ground, nx, nz)
+    if w.zombies[i].state == HEADBANG { y += w.kick * 0.12 * w.zombies[i].seed }
+    w.zombies[i].pos[1] = y
+    if w.zombies[i].state != HEADBANG && vx * vx + vz * vz > 0.04 {
+        w.zombies[i].heading = heading_of(vx, vz)
+    }
+}
+
+priv fn climb(mut w: World, i: u64, h: f32) {
+    let t = w.bodies[i].target.to_u64()
+    let truck = w.trucks[t]
+    let r = motion(w.rigs[t])
+    let c = std.f32.cos(truck.heading)
+    let s = 0.0 - std.f32.sin(truck.heading)
+    let pace = len2(r.vx, r.vz) + absf(r.yaw) * 4.0
+    w.bodies[i].timer += h
+    let lx = w.bodies[i].local_x
+    let lz = w.bodies[i].local_z
+    if pace > 6.0 || r.mode == WRECK || w.bodies[i].timer > 9.0 {
+        let out: f32 = if lz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        let kick = between(mut w, 2.0, 7.0)
+        let up = between(mut w, 2.0, 7.0)
+        fling(mut w, i, r.vx * 0.7 - s * out * kick, up, r.vz * 0.7 + c * out * kick)
+        if w.rigs[t].climbers > 0 { w.rigs[t].climbers -= 1 }
+        return
+    }
+    let x = truck.pos[0] + c * lx - s * lz
+    let z = truck.pos[2] + s * lx + c * lz
+    let height = minf(w.bodies[i].timer * 1.1, 1.0 + w.zombies[i].seed * 3.6)
+    w.zombies[i].pos = [x, truck.pos[1] + height, z]
+    w.zombies[i].heading = heading_of(truck.pos[0] - x, truck.pos[2] - z)
+    w.zombies[i].phase = frac(w.zombies[i].phase + h * 2.0)
+}
+
+priv fn update_zombies(mut w: World, ground: [f32], h: f32) {
+    let rim = w.arena.radius - 0.5
+    for i in 0..w.zombie_count.to_u64() {
+        let mode = w.bodies[i].mode
+        if mode == ACTIVE {
+            walk(mut w, ground, i, h)
+        } else if mode == BURIED {
+            w.bodies[i].timer -= h
+            if w.bodies[i].timer > 0.0 { continue }
+            w.bodies[i].mode = RISING
+            w.bodies[i].timer = 0.9
+            w.zombies[i].state = WALK
+            if (i & 7) == 0 {
+                let y = w.zombies[i].pos[1] + DEPTH + 0.2
+                spray(mut w, DUST, 2, w.zombies[i].pos[0], y, w.zombies[i].pos[2], 1.5, 3.0, 1.1, 1.4)
+            }
+        } else if mode == RISING {
+            w.bodies[i].timer -= h
+            let left = maxf(0.0, w.bodies[i].timer / 0.9)
+            w.zombies[i].pos[1] = ground_height(ground, w.zombies[i].pos[0], w.zombies[i].pos[2]) - DEPTH * left
+            if left <= 0.0 {
+                w.bodies[i].mode = ACTIVE
+                w.bodies[i].vx = 0.0
+                w.bodies[i].vz = 0.0
+            }
+        } else if mode == FLUNG {
+            w.bodies[i].vy -= 11.0 * h
+            w.zombies[i].pos[0] += w.bodies[i].vx * h
+            w.zombies[i].pos[1] += w.bodies[i].vy * h
+            w.zombies[i].pos[2] += w.bodies[i].vz * h
+            w.zombies[i].phase += h * (4.0 + w.zombies[i].seed * 8.0)
+            let y = ground_height(ground, w.zombies[i].pos[0], w.zombies[i].pos[2])
+            if w.zombies[i].pos[1] <= y && w.bodies[i].vy < 0.0 {
+                w.zombies[i].pos[1] = y
+                w.zombies[i].state = LYING
+                w.zombies[i].phase = 0.0
+                w.bodies[i].mode = DOWN
+                w.bodies[i].timer = between(mut w, 1.0, 4.0)
+            }
+        } else if mode == DOWN {
+            w.bodies[i].timer -= h
+            w.zombies[i].phase += h
+            if w.bodies[i].timer <= 0.0 {
+                if roll(mut w) < 0.7 {
+                    w.bodies[i].mode = ACTIVE
+                    w.bodies[i].vx = 0.0
+                    w.bodies[i].vz = 0.0
+                    w.zombies[i].state = WALK
+                } else {
+                    resurface(mut w, ground, i)
+                }
+            }
+        } else {
+            climb(mut w, i, h)
+        }
+        let dx = w.zombies[i].pos[0] - w.arena.x
+        let dz = w.zombies[i].pos[2] - w.arena.z
+        let d2 = dx * dx + dz * dz
+        if d2 > rim * rim {
+            let f = rim / root(d2)
+            w.zombies[i].pos[0] = w.arena.x + dx * f
+            w.zombies[i].pos[2] = w.arena.z + dz * f
+        }
+    }
+}
