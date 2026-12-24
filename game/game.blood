@@ -32,7 +32,7 @@ pub struct Game {
     camera: Camera
     gpu: Gpu
     battle: Battle
-    frame: [f32; 676]
+    frame: [f32; 868]
     world: sim.World
 }
 
@@ -140,7 +140,6 @@ pub fn gm_reset(mut g: Game, ground: [f32]) needs { Host } {
     g.keys = [0; 7]
     g.begin()
     g.settle(ground)
-    Host.caption("")
 }
 
 @export("gm_ride")
@@ -277,11 +276,6 @@ fn Game.mix_sound(g: Game) needs { Host } {
 @export("gm_frame")
 pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     g.step(ground, dt)
-    let caption: u32 = if g.act == RAVE && since_act(g.beat, RAVE) > 1.5 && since_act(g.beat, RAVE) < 7.5 { 1 } else { 0 }
-    if caption != g.story.caption {
-        g.story.caption = caption
-        Host.caption(if caption != 0 { "DJ GecKo" } else { "" })
-    }
     let home: u32 = if g.act == RAVE && g.beat >= HOME { 1 } else { 0 }
     if home != g.home {
         g.home = home

@@ -65,7 +65,6 @@ pub struct Story {
     shake: f32 = 0.0
     /// `shake` with its sudden starts softened.
     rattle: f32 = 0.0
-    caption: u32 = 0
     seed: u32 = 0
     /// The rave has enough lights of its own, so the storm backs off.
     raving: u32 = 0

@@ -264,6 +264,94 @@ priv fn doom_stage_box(w: World) -> [f32; 7] {
     [mid[0], mid[1], f[0], f[1], (KEEP_FRONT - KEEP_BACK) * 0.5, KEEP_HALF, 75.0]
 }
 
+/// Bends a desired velocity `(wx, wz)` tangentially around nearby solid structures and coal heaps
+/// so vehicles flow cleanly past walls, belts and cones instead of wedging nose-first against them.
+priv fn steer_clear_velocity(w: World, i: u64, want_x: f32, want_z: f32) -> [f32; 2] {
+    let spd = len2(want_x, want_z)
+    if spd < 0.2 { return [want_x, want_z] }
+    let t = w.trucks[i]
+    let ax = t.pos[0]
+    let az = t.pos[2]
+    let dx = want_x / spd
+    let dz = want_z / spd
+    let pad = veh_half_wide(t) + (if is_prado(t) { 1.4 } else { 2.8 })
+    let look = veh_half_long(t) + pad + 8.0
+    let steer_x = want_x
+    let steer_z = want_z
+    for k in 0..w.box_count.to_u64() {
+        let b = w.box_list[k]
+        let rx = ax - b[0]
+        let rz = az - b[1]
+        let lim = len2(b[4], b[5]) + look
+        if rx * rx + rz * rz >= lim * lim { continue }
+        let lx = rx * b[2] + rz * b[3]
+        let lz = rz * b[2] - rx * b[3]
+        let clx = limit(lx, 0.0 - b[4], b[4])
+        let clz = limit(lz, 0.0 - b[5], b[5])
+        let dlx = lx - clx
+        let dlz = lz - clz
+        let d = len2(dlx, dlz)
+        if d <= 0.01 || d >= look { continue }
+        let nx = (b[2] * dlx - b[3] * dlz) / d
+        let nz = (b[3] * dlx + b[2] * dlz) / d
+        let into = 0.0 - (dx * nx + dz * nz)
+        if into <= 0.0 { continue }
+        let u = limit((look - d) / (look - pad * 0.5), 0.0, 1.0)
+        let tx = 0.0 - nz
+        let tz = nx
+        let side: f32 = if dx * tx + dz * tz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        let push = into * spd * u * (1.2 + u)
+        steer_x += (nx * 0.85 + tx * side * 1.15) * push
+        steer_z += (nz * 0.85 + tz * side * 1.15) * push
+    }
+    for k in 0..w.obstacle_count.to_u64() {
+        let c = w.obstacle_list[k]
+        let rx = ax - c[0]
+        let rz = az - c[1]
+        let reach = c[2] + look
+        let d2 = rx * rx + rz * rz
+        if d2 >= reach * reach || d2 < 0.01 { continue }
+        let d = root(d2)
+        let nx = rx / d
+        let nz = rz / d
+        let into = 0.0 - (dx * nx + dz * nz)
+        if into <= 0.0 { continue }
+        let u = limit((reach - d) / look, 0.0, 1.0)
+        let tx = 0.0 - nz
+        let tz = nx
+        let side: f32 = if dx * tx + dz * tz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        let push = into * spd * u * 1.6
+        steer_x += (nx * 0.8 + tx * side * 1.2) * push
+        steer_z += (nz * 0.8 + tz * side * 1.2) * push
+    }
+    for k in 0..w.heap_count.to_u64() {
+        let c = w.heaps[k]
+        let rx = ax - c[0]
+        let rz = az - c[1]
+        let reach = c[2] + look
+        let d2 = rx * rx + rz * rz
+        if d2 >= reach * reach || d2 < 0.01 { continue }
+        let d = root(d2)
+        let nx = rx / d
+        let nz = rz / d
+        let into = 0.0 - (dx * nx + dz * nz)
+        if into <= 0.0 { continue }
+        let u = limit((reach - d) / look, 0.0, 1.0)
+        let tx = 0.0 - nz
+        let tz = nx
+        let side: f32 = if dx * tx + dz * tz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        let push = into * spd * u * 1.6
+        steer_x += (nx * 0.8 + tx * side * 1.2) * push
+        steer_z += (nz * 0.8 + tz * side * 1.2) * push
+    }
+    let out_spd = len2(steer_x, steer_z)
+    if out_spd > 0.1 {
+        let k = minf(spd, out_spd) / out_spd
+        return [steer_x * k, steer_z * k]
+    }
+    [want_x, want_z]
+}
+
 /// Signed penetration (> 0 if inside padded obstacle) of point (x, z) against all solid structures.
 priv fn obstacle_clearance(w: World, x: f32, z: f32, pad: f32) -> f32 {
     let worst: f32 = 0.0

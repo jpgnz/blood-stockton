@@ -626,6 +626,19 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
         // Footlights that pick the stack itself out of the dark.
         l.add(mut out, stage.add(to_crowd.scale(20.0)).add(math.Vec3.new(0.0, 2.0, 0.0)), 120.0, math.Vec3.new(4.6, 1.5, 0.8).scale(show.power * (0.7 + 1.6 * show.pulse)), to_crowd.scale(-1.0).add(math.Vec3.new(0.0, 1.1, 0.0)).normalize_or_zero(), 0.35)
     }
+    // The coal plant's floodlights: locked against eviction so passing vehicles never flicker the CHPP.
+    if show.yard > 0.0 {
+        // Big ones on the sides of the main building that we see, and one over the pad.
+        let from: [math.Vec3; 4] = [math.Vec3.new(706.0, 840.0, 292.0), math.Vec3.new(640.0, 838.0, 402.0), math.Vec3.new(508.0, 846.0, 372.0), math.Vec3.new(820.0, 862.0, 400.0)]
+        for i in 0..4u32 {
+            let at = from[i.to_u64()]
+            // Close to white, so that green cladding stays green; `plant_show` adds the colour.
+            let tint = show.rave * if i == 3 { 0.5 } else { 0.12 }
+            let glow = math.Vec3.new(74.0, 76.0, 60.0).lerp(show.wash.scale(90.0 + 90.0 * show.pulse), tint).scale(show.yard)
+            l.add(mut out, at, 240.0, glow, (if i == 3 { math.Vec3.new(748.0, 797.0, 425.0) } else { math.Vec3.new(598.0, 820.0, 298.0) }).sub(at).normalize_or_zero(), 0.55)
+        }
+        l.fixed = l.count
+    }
     if show.heat > 0.0 { l.add(mut out, show.fall, 1500.0, math.Vec3.new(9.0, 4.6, 1.7).scale(show.heat), all, -2.0) }
     for i in 0..FLARES {
         let power = b.flares[i].power
@@ -633,6 +646,13 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
         let p = b.flares[i].pos
         l.add(mut out, math.Vec3.new(p[0], p[1] + 4.0, p[2]), 90.0, math.Vec3.new(5.5, 2.0, 0.42).scale(power), all, -2.0)
         b.flares[i].power = power * std.f32.exp(-dt * 2.6)
+    }
+    if show.yard > 0.0 {
+        for i in 0..models.CHPP_LAMPS.len() {
+            let p = models.CHPP_LAMPS[i]
+            let glow = math.Vec3.new(8.0, 5.8, 3.3).lerp(show.wash.scale(6.0 + 8.0 * show.pulse), show.rave * 0.35).scale(show.yard)
+            l.add(mut out, math.Vec3.new(models.CHPP_X + p[0], models.CHPP_Y + p[1], models.CHPP_Z + p[2]), 85.0, glow, all, -0.3)
+        }
     }
     for i in 0..world.truck_count.to_u64() {
         let t = world.trucks[i]
@@ -643,12 +663,8 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
         let prado = t.kind > 0.5
         if t.wreck < 0.5 {
             if prado {
-                // Crisp white LED headlights + pulsing amber roof lightbar strobe.
+                // Crisp white LED headlights (roof lightbar glows emissively without churning point-light slots).
                 l.add(mut out, at.add(ahead.scale(2.55)).add(math.Vec3.new(0.0, 0.95, 0.0)), 58.0, math.Vec3.new(2.9, 3.0, 3.3), ahead.add(math.Vec3.new(0.0, -0.06, 0.0)).normalize_or_zero(), 0.84)
-                let cyc = std.f32.fract(time * 2.4 + t.seed * 7.0)
-                if cyc < 0.14 || cyc > 0.22 && cyc < 0.36 {
-                    l.add(mut out, at.add(math.Vec3.new(0.0, 2.20, 0.0)), 22.0, math.Vec3.new(3.8, 1.5, 0.12), all, -2.0)
-                }
             } else {
                 l.add(mut out, at.add(ahead.scale(5.6)).add(math.Vec3.new(0.0, 2.1, 0.0)), 75.0, math.Vec3.new(2.6, 2.25, 1.6), ahead.add(math.Vec3.new(0.0, -0.07, 0.0)).normalize_or_zero(), 0.86)
             }
@@ -660,23 +676,6 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
             let fr: f32 = if prado { 28.0 } else { 48.0 }
             l.add(mut out, at.add(math.Vec3.new(0.0, fy, 0.0)), fr, math.Vec3.new(3.4, 1.05, 0.18).scale(fire * flicker), all, -2.0)
         }
-    }
-    // The coal plant's floodlights, which join in.
-    if show.yard > 0.0 {
-        // Big ones on the sides of the main building that we see, and one over the pad.
-        let from: [math.Vec3; 4] = [math.Vec3.new(706.0, 840.0, 292.0), math.Vec3.new(640.0, 838.0, 402.0), math.Vec3.new(508.0, 846.0, 372.0), math.Vec3.new(820.0, 862.0, 400.0)]
-        for i in 0..4u32 {
-            let at = from[i.to_u64()]
-            // Close to white, so that green cladding stays green; `plant_show` adds the colour.
-            let tint = show.rave * if i == 3 { 0.5 } else { 0.12 }
-            let glow = math.Vec3.new(74.0, 76.0, 60.0).lerp(show.wash.scale(90.0 + 90.0 * show.pulse), tint).scale(show.yard)
-            l.add(mut out, at, 240.0, glow, (if i == 3 { math.Vec3.new(748.0, 797.0, 425.0) } else { math.Vec3.new(598.0, 820.0, 298.0) }).sub(at).normalize_or_zero(), 0.55)
-        }
-    }
-    for i in 0..models.CHPP_LAMPS.len() {
-        let p = models.CHPP_LAMPS[i]
-        let glow = math.Vec3.new(8.0, 5.8, 3.3).lerp(show.wash.scale(6.0 + 8.0 * show.pulse), show.rave * 0.35).scale(show.yard)
-        l.add(mut out, math.Vec3.new(models.CHPP_X + p[0], models.CHPP_Y + p[1], models.CHPP_Z + p[2]), 85.0, glow, all, -0.3)
     }
     for i in 0..b.groups[1].count.to_u64() {
         let t = b.prop_list[b.groups[1].first.to_u64() + i]

@@ -1,7 +1,11 @@
 // The browser side of a Blood program: it starts the wasm module and forwards graphics, files, sound and
 // input. Everything that decides what happens or what is drawn lives in Blood (see ../game).
 const canvas = document.getElementById('view')
+const bar = document.getElementById('bar')
+const pauseButton = document.getElementById('pause')
 const scenes = document.getElementById('scenes')
+const homeButton = document.getElementById('home')
+const resetButton = document.getElementById('reset')
 const query = new URLSearchParams(location.search)
 const utf8 = new TextDecoder()
 const fail = (message) => {
@@ -126,12 +130,6 @@ const env = {
   host_draw: (vertices, instances, first) => pass.draw(vertices, instances, 0, first),
   host_draw_indexed: (count, instances, firstIndex, baseVertex, firstInstance) =>
     pass.drawIndexed(count, instances, firstIndex, baseVertex, firstInstance),
-  host_caption(ptr, length) {
-    const caption = document.getElementById('caption')
-    const line = text(ptr, length)
-    if (line) caption.textContent = line
-    caption.classList.toggle('shown', line !== '')
-  },
   host_sound: (distance, occlusion, dark, engines, horde, master, river, surf, gulls, wind) => {
     levels = { distance, occlusion, dark, engines, horde, master, river, surf, gulls, wind }
     sound?.port.postMessage({ type: 'params', ...levels })
@@ -185,7 +183,7 @@ let sound, song, levels
 let jumps = 0
 const jump = (message) => sound?.port.postMessage({ ...message, jump: ++jumps })
 function hear({ data }) {
-  if (data.type === 'beat' && data.jump === jumps) wasm.gm_music(game, data.beat, data.level)
+  if (!paused && data.type === 'beat' && data.jump === jumps) wasm.gm_music(game, data.beat, data.level)
 }
 async function startSound() {
   try {
@@ -226,20 +224,29 @@ commands(() => wasm.gm_start(game, canvas.width, canvas.height))
 addEventListener('resize', () => {
   fit()
   wasm.gm_resize(game, canvas.width, canvas.height)
+  if (paused) draw(0)
 })
 
 const input = (kind, x = 0, y = 0) => wasm.gm_input(game, kind, x, y)
 const INPUT = { drag: 1, zoom: 2, down: 3, up: 4, grab: 5, reset: 6 }
 canvas.addEventListener('pointerdown', (e) => {
+  if (paused) return
   canvas.setPointerCapture(e.pointerId)
   input(INPUT.grab)
 })
-canvas.addEventListener('pointermove', (e) => e.buttons && input(INPUT.drag, e.movementX / innerHeight, e.movementY / innerHeight))
-canvas.addEventListener('wheel', (e) => input(INPUT.zoom, Math.sign(e.deltaY)), { passive: true })
+canvas.addEventListener('pointermove', (e) => !paused && e.buttons && input(INPUT.drag, e.movementX / innerHeight, e.movementY / innerHeight))
+canvas.addEventListener('wheel', (e) => !paused && input(INPUT.zoom, Math.sign(e.deltaY)), { passive: true })
 const keys = { KeyW: 0, ArrowUp: 0, KeyS: 1, ArrowDown: 1, KeyA: 2, ArrowLeft: 2, KeyD: 3, ArrowRight: 3, KeyE: 4, KeyQ: 5, ShiftLeft: 6 }
-addEventListener('keydown', (e) => e.code in keys && !e.repeat && input(INPUT.down, keys[e.code]))
-addEventListener('keydown', (e) => e.code === 'Escape' && input(INPUT.reset))
-document.getElementById('reset').addEventListener('click', () => input(INPUT.reset))
+addEventListener('keydown', (e) => !paused && e.code in keys && !e.repeat && input(INPUT.down, keys[e.code]))
+addEventListener('keydown', (e) => !paused && e.code === 'Escape' && input(INPUT.reset))
+addEventListener('keydown', (e) => {
+  if (bar.inert || document.body.classList.contains('dark') || e.repeat) return
+  if (e.code === 'KeyP' || (e.code === 'Space' && e.target !== homeButton && e.target !== resetButton)) {
+    e.preventDefault()
+    setPaused(!paused)
+  }
+})
+resetButton.addEventListener('click', () => !paused && input(INPUT.reset))
 addEventListener('keyup', (e) => e.code in keys && input(INPUT.up, keys[e.code]))
 addEventListener('blur', () => Object.values(keys).forEach((key) => input(INPUT.up, key)))
 
@@ -248,15 +255,39 @@ const from = Number(query.get('t'))
 let last = performance.now()
 let frames = 0
 let cpu = 0
+let paused = false
+let raf = 0
+const draw = (dt) => commands(() => wasm.gm_frame(game, ground, GROUND, dt))
 const frame = (now) => {
-  const dt = query.has('hold') ? 0 : Math.min(0.1, (now - last) / 1000)
+  raf = 0
+  const dt = query.has('hold') || paused ? 0 : Math.min(0.1, (now - last) / 1000)
   last = now
   frames++
   const start = performance.now()
-  commands(() => wasm.gm_frame(game, ground, GROUND, dt))
+  draw(dt)
   cpu += (performance.now() - start - cpu) * 0.05
-  requestAnimationFrame(frame)
+  if (!paused) raf = requestAnimationFrame(frame)
 }
+function setPaused(on) {
+  if (paused === on) return
+  paused = on
+  document.body.classList.toggle('paused', paused)
+  pauseButton.ariaLabel = paused ? 'Resume' : 'Pause'
+  pauseButton.ariaPressed = String(paused)
+  if (paused) {
+    Object.values(keys).forEach((key) => input(INPUT.up, key))
+    sound?.context.suspend().catch(() => {})
+    if (raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+  } else {
+    sound?.context.resume().catch(() => {})
+    last = performance.now()
+    if (!raf) raf = requestAnimationFrame(frame)
+  }
+}
+pauseButton.addEventListener('click', () => setPaused(!paused))
 while (pending.size) await Promise.all(pending)
 loading.disabled = false
 loading.textContent = from ? `Jump in at ${Math.floor(from / 60)}:${String(Math.floor(from % 60)).padStart(2, '0')}` : 'Head for Stockton'
@@ -269,21 +300,27 @@ loading.addEventListener('click', async () => {
   await startSound()
   wasm.gm_ride(game)
   if (from) skip(from)
-  scenes.inert = false
+  bar.inert = false
 })
 scenes.addEventListener('click', ({ target }) => {
   if (target === scenes) return
   wasm.gm_go(game, ground, GROUND, [...scenes.children].indexOf(target))
   follow(0)
+  if (paused) draw(0)
 })
-document.getElementById('home').addEventListener('click', async () => {
+homeButton.addEventListener('click', async () => {
   document.body.classList.add('dark')
-  scenes.inert = true
+  bar.inert = true
   await new Promise((resolve) => setTimeout(resolve, 900))
   sound?.context.close()
   sound = null
   wasm.gm_reset(game, ground, GROUND)
-  document.body.classList.remove('riding', 'knock-off', 'taken', 'dark')
+  paused = false
+  pauseButton.ariaLabel = 'Pause'
+  pauseButton.ariaPressed = 'false'
+  document.body.classList.remove('riding', 'knock-off', 'taken', 'dark', 'paused')
+  last = performance.now()
+  if (!raf) raf = requestAnimationFrame(frame)
   loading.disabled = false
   loading.focus()
 })
@@ -302,7 +339,7 @@ function follow(seconds) {
 if (from && query.has('hold')) {
   document.body.classList.add('riding')
   skip(from)
-  scenes.inert = false
+  bar.inert = false
 }
-requestAnimationFrame(frame)
-globalThis.ride = { seek: (seconds) => wasm.gm_seek(game, ground, GROUND, seconds), draw: (dt) => commands(() => wasm.gm_frame(game, ground, GROUND, dt)), frames: () => frames, cpu: () => cpu, levels: () => levels, beat: () => wasm.gm_beat(game), eye: () => [0, 1, 2].map((i) => wasm.gm_camera(game, i)), sound: () => sound?.context.state, device, ready: true }
+raf = requestAnimationFrame(frame)
+globalThis.ride = { seek: (seconds) => wasm.gm_seek(game, ground, GROUND, seconds), draw: (dt) => draw(dt), frames: () => frames, cpu: () => cpu, levels: () => levels, beat: () => wasm.gm_beat(game), eye: () => [0, 1, 2].map((i) => wasm.gm_camera(game, i)), sound: () => sound?.context.state, paused: () => paused, device, ready: true }

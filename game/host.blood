@@ -26,7 +26,6 @@ pub extern service Host {
     fn indices(id: u32) = "host_indices";
     fn draw(vertices: u32, instances: u32, first: u32) = "host_draw";
     fn draw_indexed(count: u32, instances: u32, first_index: u32, base_vertex: u32, first_instance: u32) = "host_draw_indexed";
-    fn caption(line: [u8]) = "host_caption";
     fn sound(distance: f32, occlusion: f32, dark: f32, engines: f32, horde: f32, master: f32, river: f32, surf: f32, gulls: f32, wind: f32) = "host_sound";
     /// Shows or hides the way home.
     fn offer_home(on: u32) = "host_offer_home";

@@ -529,30 +529,8 @@ fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
     return b;
 }
 
-// phase counts cycles (0..1 for walk/run/attack/headbang/gaze/rave, continuous for flung/down).
-// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze, 7 rave.
-fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: f32) -> Posed {
-    let st = u32(state + 0.5);
-    let b = mdl_body(phase, st, seed);
-    let prop = mdl_prop(seed);
-    var q = Posed(pos, nrm);
-    var p = part;
-
-    let has_hat = fract(seed * 13.7 + 0.29) <= 0.48;
-    let has_vest = fract(seed * 29.3 + 0.61) <= 0.62;
-    let has_pack = fract(seed * 43.1 + 0.13) <= 0.45;
-    let has_stick = st == 7u && fract(seed * 11.9 + 0.17) <= 0.38;
-    let hide = (p == ${Z_HAT}u && !has_hat)
-            || (p == ${Z_HAIR}u && has_hat)
-            || (p == ${Z_VEST}u && !has_vest)
-            || (p == ${Z_PACK}u && !has_pack)
-            || (p == ${Z_STICK}u && !has_stick);
-    if hide {
-        q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0);
-        p = ${Z_TORSO}u;
-    }
-    if p == ${Z_STICK}u { p = ${Z_LARM_R}u; }
-
+fn mdl_pose_body(p: u32, q_in: Posed, b: mdl_Body, prop: vec3f) -> Posed {
+    var q = q_in;
     let is_leg = (p >= ${Z_ULEG_L}u && p <= ${Z_LLEG_R}u) || p == ${Z_FOOT_L}u || p == ${Z_FOOT_R}u;
     let left = p == ${Z_UARM_L}u || p == ${Z_LARM_L}u || p == ${Z_ULEG_L}u || p == ${Z_LLEG_L}u || p == ${Z_FOOT_L}u;
     let side = select(1.0, -1.0, left);
@@ -594,6 +572,32 @@ fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: 
     return q;
 }
 
+// phase counts cycles (0..1 for walk/run/attack/headbang/gaze/rave, continuous for flung/down).
+// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze, 7 rave.
+fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: f32) -> Posed {
+    let st = u32(state + 0.5);
+    let b = mdl_body(phase, st, seed);
+    let prop = mdl_prop(seed);
+    var q = Posed(pos, nrm);
+    var p = part;
+
+    let has_hat = fract(seed * 13.7 + 0.29) <= 0.48;
+    let has_vest = fract(seed * 29.3 + 0.61) <= 0.62;
+    let has_pack = fract(seed * 43.1 + 0.13) <= 0.45;
+    let has_stick = st == 7u && fract(seed * 11.9 + 0.17) <= 0.38;
+    let hide = (p == ${Z_HAT}u && !has_hat)
+            || (p == ${Z_HAIR}u && has_hat)
+            || (p == ${Z_VEST}u && !has_vest)
+            || (p == ${Z_PACK}u && !has_pack)
+            || (p == ${Z_STICK}u && !has_stick);
+    if hide {
+        q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0);
+        p = ${Z_TORSO}u;
+    }
+    if p == ${Z_STICK}u { p = ${Z_LARM_R}u; }
+    return mdl_pose_body(p, q, b, prop);
+}
+
 // kick runs 0..1 and throws the cones out and drops the great skull's jaw.
 fn speaker_pose(part: u32, pos: vec3f, nrm: vec3f, kick: f32) -> Posed {
     var q = Posed(pos, nrm);
@@ -617,11 +621,124 @@ fn mdl_stretch(q: Posed, pivot: vec3f, k: vec3f) -> Posed {
     return Posed(pivot + (q.pos - pivot) * k, normalize(q.nrm / k));
 }
 
+fn dj_weight(cyc: f32, center: f32) -> f32 {
+    let d = abs(fract(cyc - center + 0.5) - 0.5);
+    return 1.0 - smoothstep(0.08, 0.16, d);
+}
+
+fn dj_pose(p: u32, pos: vec3f, nrm: vec3f, kick: f32, beat: f32, open: f32) -> Posed {
+    let tau = 6.2831853;
+    let w = beat * tau;
+    let w2 = beat * tau * 0.5;
+    let t = fract(beat);
+    let near = min(t, 1.0 - t);
+    let crouch = pow(max(1.0 - smoothstep(0.0, 0.20, near), 0.0), 1.3);
+    let snap = 1.0 - smoothstep(0.0, 0.25, near);
+    let a = clamp((t - 0.10) / 0.78, 0.0, 1.0);
+    let air = 4.0 * a * (1.0 - a);
+    let sway = sin(w2);
+    let sway_c = cos(w2);
+    let live = smoothstep(0.55, 0.98, open);
+
+    // 8-bar (32-beat) DJ performance cycle: left deck scratch, center mix + hype, right deck scratch, big double hype.
+    let cyc = fract(beat / 32.0);
+    let wL0 = dj_weight(cyc, 0.125);
+    let wM0 = dj_weight(cyc, 0.375);
+    let wR0 = dj_weight(cyc, 0.625);
+    let wH0 = dj_weight(cyc, 0.875);
+    let wsum = max(wL0 + wM0 + wR0 + wH0, 0.001);
+    let wL = wL0 / wsum;
+    let wM = wM0 / wsum;
+    let wR = wR0 / wsum;
+    let wH = wH0 / wsum;
+
+    let scratch_l = sin(beat * tau * 2.0) * (0.5 + 0.5 * sin(beat * tau * 0.25));
+    let scratch_r = sin(beat * tau * 2.0 + 1.0) * (0.5 + 0.5 * cos(beat * tau * 0.25));
+
+    if p == ${DOOM_DECK_L}u || p == ${DOOM_DECK_R}u {
+        let is_l = p == ${DOOM_DECK_L}u;
+        let spin = beat * 1.85 + select(0.9, 0.0, is_l);
+        let scratch_ang = select(wR * 1.15 * scratch_r, wL * 1.15 * scratch_l, is_l) * live;
+        let c = vec3f(${DOOM_DECK_X}, ${DOOM_DECK_Y}, select(${DOOM_DECK_Z}, -${DOOM_DECK_Z}, is_l));
+        return mdl_about(Posed(pos, nrm), c, vec3f(0.0, 1.0, 0.0), spin + scratch_ang);
+    }
+
+    let dj_at = vec3f(${DOOM_DJ_X}, ${DOOM_DJ_Y}, ${DOOM_DJ_Z});
+    let dj_sc = ${DOOM_DJ_SCALE};
+    let q_local = Posed((pos - dj_at) / dj_sc, nrm);
+
+    let z_shift = (-0.35 * wL + 0.35 * wR) * live;
+    let x_shift = (0.05 * (1.0 - wH) - 0.08 * wH) * live;
+    let moving = 4.0 * (wL * wM + wM * wR + wR * wH + wH * wL);
+    let step_amp = 0.25 + 0.75 * min(moving, 1.0);
+    let step_l = max(sway, 0.0);
+    let step_r = max(-sway, 0.0);
+
+    var b: mdl_Body;
+    b.grounded = true;
+    b.root = vec3f(0.0);
+    b.splay = 0.14;
+    b.pelvis = vec3f(0.09 * sway * live, (0.16 * sway + 0.22 * (wL - wR)) * live, -0.06 * crouch * live);
+    b.hip_l = (0.20 + 0.30 * crouch + 0.26 * step_l * step_amp) * live;
+    b.hip_r = (0.20 + 0.30 * crouch + 0.26 * step_r * step_amp) * live;
+    b.knee_l = -(0.32 + 0.56 * crouch + 0.48 * step_l * step_amp) * live;
+    b.knee_r = -(0.32 + 0.56 * crouch + 0.48 * step_r * step_amp) * live;
+    b.ankle_l = (0.16 * crouch + 0.18 * step_l * step_amp) * live;
+    b.ankle_r = (0.16 * crouch + 0.18 * step_r * step_amp) * live;
+
+    b.waist = vec3f(0.11 * sway * live, (0.22 * (wL - wR) + 0.16 * sway) * live, mix(-0.15, -0.34 - 0.08 * crouch + 0.24 * wH * (1.0 - crouch), live));
+    b.head = vec3f((0.14 * sway + 0.14 * (wL - wR)) * live, (0.28 * (wL - wR) + 0.20 * sway) * live, (0.22 - 0.55 * snap - 0.35 * wH * snap) * live);
+    b.jaw = (0.22 + 0.24 * kick + 0.34 * wH * crouch) * live;
+    b.shoulder_l = (0.010 * crouch + 0.010 * sway) * live;
+    b.shoulder_r = (0.010 * crouch - 0.010 * sway) * live;
+
+    let cue = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(beat * tau * 0.125));
+    let pump_l = 0.5 - 0.5 * cos(w);
+    let pump_r = 0.5 - 0.5 * cos(w + 0.35);
+
+    let armL_L = vec3f(0.18, 0.0, 0.50 + 0.16 * scratch_l);
+    let elbL_L = 0.32 - 0.14 * scratch_l;
+    let armR_L = mix(vec3f(0.16, 0.0, 0.48 + 0.12 * sin(w)), vec3f(-0.45, 1.15, 0.95 + 0.06 * crouch), cue);
+    let elbR_L = mix(0.38 + 0.18 * sway_c, 2.08, cue);
+
+    let armL_M = vec3f(-0.18 + 0.10 * sway, 0.0, 0.50 + 0.10 * sin(w * 2.0));
+    let elbL_M = 0.42 + 0.16 * cos(w);
+    let armR_M = vec3f(-0.32 - 0.12 * sway, 0.0, 2.35 + 0.42 * pump_r);
+    let elbR_M = 0.55 - 0.30 * pump_r;
+
+    let armR_R = vec3f(-0.18, 0.0, 0.50 + 0.16 * scratch_r);
+    let elbR_R = 0.32 - 0.14 * scratch_r;
+    let armL_R = mix(vec3f(-0.16, 0.0, 0.48 + 0.12 * cos(w)), vec3f(0.45, -1.15, 0.95 + 0.06 * crouch), cue);
+    let elbL_R = mix(0.38 + 0.18 * sway, 2.08, cue);
+
+    let armL_H = vec3f(0.36 - 0.14 * sway, 0.0, 2.45 + 0.38 * pump_l);
+    let elbL_H = 0.48 - 0.28 * pump_l;
+    let armR_H = vec3f(-0.36 - 0.14 * sway, 0.0, 2.45 + 0.38 * pump_r);
+    let elbR_H = 0.48 - 0.28 * pump_r;
+
+    b.arm_l = mix(vec3f(0.10, 0.0, 0.30), armL_L * wL + armL_M * wM + armL_R * wR + armL_H * wH, live);
+    b.arm_r = mix(vec3f(-0.10, 0.0, 0.30), armR_L * wL + armR_M * wM + armR_R * wR + armR_H * wH, live);
+    b.elbow_l = mix(0.50, elbL_L * wL + elbL_M * wM + elbL_R * wR + elbL_H * wH, live);
+    b.elbow_r = mix(0.50, elbR_L * wL + elbR_M * wM + elbR_R * wR + elbR_H * wH, live);
+
+    let sole_l = mdl_sole(b.hip_l, b.knee_l, b.ankle_l, b.splay, b.pelvis, -1.0, 1.0);
+    let sole_r = mdl_sole(b.hip_r, b.knee_r, b.ankle_r, b.splay, b.pelvis, 1.0, 1.0);
+    b.lift = vec3f(x_shift, -min(sole_l, sole_r) + wH * air * 0.14 * live, z_shift);
+
+    let zp = select(p - ${DOOM_DJ_PELVIS}u, p - ${DOOM_DJ_PELVIS - 3}u, p >= ${DOOM_DJ_FOOT_L}u);
+    var q = mdl_pose_body(zp, q_local, b, vec3f(1.0));
+    q.pos = dj_at + q.pos * dj_sc;
+    return q;
+}
+
 // kick 0..1 pumps cones and jaw; beat counts beats and turns the rings; open 0..1
 // unfolds it from the falling capsule to the full stage.
 fn doom_pose(part: u32, pos: vec3f, nrm: vec3f, kick: f32, beat: f32, open: f32) -> Posed {
     var q = Posed(pos, nrm);
     let p = part & 63u;
+    if p >= ${DOOM_DJ_PELVIS}u && p <= ${DOOM_DECK_R}u {
+        return dj_pose(p, pos, nrm, kick, beat, open);
+    }
     if (part & ${DOOM_CONE}u) != 0u { q.pos.x += kick * ${DOOM_THROW}; }
     let o = clamp(open, 0.0, 1.0);
     let tick = floor(beat) + smoothstep(0.0, 0.35, fract(beat));

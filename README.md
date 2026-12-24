@@ -30,6 +30,7 @@ upload `web` to any static host with HTTPS.
 | Shift | faster |
 | Scroll | zoom |
 | Escape, or "Reset camera" | back to the show |
+| Space, P, or the pause button | pause or resume |
 | The dashes at the bottom | how far through each scene you are; click one to go to its start |
 
 Leave the controls alone for a few seconds and the camera goes back to cutting to the music.

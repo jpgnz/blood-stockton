@@ -165,12 +165,12 @@ pub fn march(mut w: World, ground: [f32], route: [[f32; 2]], arena: Arena) requi
     w.awake = 1
     lay_route(mut w, ground, route)
     let length = route_length(w)
-    // Where the road turns into the pad: the start of its last run down the middle of it.
+    // Where the road emerges through the conveyor underpass onto the wide-open SW pad.
     w.route_entry = length
     for n in 0..w.route_len.to_u64() {
         let k = w.route_len.to_u64() - 1 - n
         let p = to_stage(w, w.route[k][0], w.route[k][1])
-        if p[0] < 0.0 - 15.0 || absf(p[1]) > 25.0 { break }
+        if p[0] < 18.0 || p[1] > 0.0 - 30.0 { break }
         w.route_entry = k.to_f32() * w.route_step
     }
     w.truck_count = MAX_TRUCKS.to_u32()
@@ -178,17 +178,20 @@ pub fn march(mut w: World, ground: [f32], route: [[f32; 2]], arena: Arena) requi
         let prado = i % 5 == 4
         let kind: f32 = if prado { VEH_PRADO } else { VEH_HAUL }
         place_truck(mut w, ground, i, 0.0, 0.0, kind)
-        let along = length - 210.0 - i.to_f32() * 25.0 - between(mut w, 0.0, 6.0)
+        let along = length - 260.0 - i.to_f32() * 25.0 - between(mut w, 0.0, 6.0)
         let lane: f32 = if i % 2 == 0 { 3.6 } else { 0.0 - 3.6 }
         w.hauls[i].along = along
         w.hauls[i].lane = lane
         w.hauls[i].cruise = if prado { between(mut w, 10.0, 12.0) } else { between(mut w, 9.2, 10.8) }
         w.hauls[i].horn = between(mut w, 0.2, 7.0)
-        let goal = from_stage(w, between(mut w, 65.0, 175.0), between(mut w, 0.0 - 48.0, 0.0 - 8.0))
-        let pad = veh_half_wide(w.trucks[i]) + 4.5
+        // Spread goals cleanly across the obstacle-free SW pad (out 36..170, across -42..-86).
+        let col = (i % 6).to_f32()
+        let row = (i / 6).to_f32()
+        let goal = from_stage(w, 42.0 + col * 24.0 + between(mut w, 0.0 - 5.0, 5.0), 0.0 - 44.0 - row * 11.0 + between(mut w, 0.0 - 3.0, 3.0))
+        let pad = veh_half_wide(w.trucks[i]) + 5.5
         for _ in 0u64..16u64 {
             if obstacle_clearance(w, goal[0], goal[1], pad) <= 0.0 { break }
-            goal = from_stage(w, between(mut w, 65.0, 175.0), between(mut w, 0.0 - 48.0, 0.0 - 8.0))
+            goal = from_stage(w, between(mut w, 36.0, 175.0), between(mut w, 0.0 - 88.0, 0.0 - 42.0))
         }
         w.rigs[i].goal_x = goal[0]
         w.rigs[i].goal_z = goal[1]
@@ -444,9 +447,8 @@ priv fn march_truck(mut w: World, ground: [f32], i: u64, h: f32) {
         let d = len2(dx, dz)
         let pace = minf(if prado { 13.0 } else { 10.0 }, d * 0.5)
         let inv = pace / maxf(d, 0.1)
-        let p = w.trucks[i].pos
-        if climbs(ground, p[0], p[2], dx, dz) { inv = 0.0 }
-        glide(mut w, i, h, dx * inv, dz * inv, if prado { 9.0 } else { 6.0 })
+        let steered = steer_clear_velocity(w, i, dx * inv, dz * inv)
+        glide(mut w, i, h, steered[0], steered[1], if prado { 9.0 } else { 6.0 })
         forward = len2(w.rigs[i].vx, w.rigs[i].vz)
         if forward > 1.0 { face(mut w, i, h, heading_of(w.rigs[i].vx, w.rigs[i].vz), if prado { 2.0 } else { 1.2 }) }
     }
@@ -474,13 +476,14 @@ priv fn gaze_truck(mut w: World, ground: [f32], i: u64, h: f32) {
         want_z = dz / d * pace
     }
     if d > 70.0 && climbs(ground, x, z, want_x, want_z) {
-        let to = from_stage(w, 110.0, 0.0 - 20.0)
+        let to = from_stage(w, 95.0, 0.0 - 58.0)
         let n = maxf(1.0, len2(to[0] - x, to[1] - z))
         want_x = (to[0] - x) / n * pace
         want_z = (to[1] - z) / n * pace
     }
-    let brake: f32 = if d > 70.0 && climbs(ground, x, z, w.rigs[i].vx, w.rigs[i].vz) { 14.0 } else if prado { 8.0 } else { 4.5 }
-    glide(mut w, i, h, want_x, want_z, brake)
+    let steered = steer_clear_velocity(w, i, want_x, want_z)
+    let brake: f32 = if prado { 8.0 } else { 4.5 }
+    glide(mut w, i, h, steered[0], steered[1], brake)
     face(mut w, i, h, heading_of(0.0 - dx, 0.0 - dz), if prado { 1.8 } else { 1.1 })
     let c = std.f32.cos(w.trucks[i].heading)
     let s = 0.0 - std.f32.sin(w.trucks[i].heading)
