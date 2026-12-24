@@ -9,8 +9,10 @@ test "beats and marks go up together, and the acts start on bars" {
         let pace = (MARK[i][1] - MARK[i - 1][1]) / (MARK[i][0] - MARK[i - 1][0])
         assert pace > 2.4 && pace < 3.7
     }
-    let acts: [f32; 5] = [FALL_AT, BLAST_AT, RAVE_AT, LAST_HIT, LAP]
+    let acts: [f32; 7] = [FALL_AT, BLAST_AT, RAVE_AT, LAST_HIT, LOOP_FROM, LOOP_TO, LAP]
     for beat in acts { assert near(std.f32.fract(beat * 0.25), 0.0) }
+    // Going back round leaves the beat where it was.
+    assert near(LOOP_TO + LAP, LOOP_FROM) && LOOP_FROM > RAVE_AT && LOOP_FROM < LAST_HIT
 }
 
 test "frames and beats convert both ways" {
@@ -20,12 +22,12 @@ test "frames and beats convert both ways" {
         let beat = k.to_f32() * 4.0 - 304.0
         if beat < 528.0 { assert near(beat_at(frame_at(beat)), beat) }
     }
-    // The end of the recording is the start of the next lap.
-    assert near(beat_at(FRAMES), LAP + MARK[0][1])
+    // The end of the recording.
+    assert near(beat_at(FRAMES), END)
 }
 
 test "the lights go with the drums" {
-    assert hit_at(0.0) > 0.99 && hit_at(BLAST_AT) > 0.99 && hit_at(LAST_HIT) > 0.99
+    assert hit_at(0.0) > 0.99 && hit_at(BLAST_AT) > 0.99 && hit_at(LAST_HIT) > 0.99 && hit_at(LOOP_TO) > 0.99
     // Threes in the half-time parts, and nothing while the guitars are alone.
     assert hit_at(RAVE_AT + 3.0) > 0.99 && hit_at(RAVE_AT + 1.0) < 0.5
     assert hit_at(-12.0) == 0.0 && hit_at(BLAST_AT - 1.0) < 0.01
@@ -49,6 +51,8 @@ test "jumps go both ways over the drop" {
         let beat = bar.to_f32() * 4.0
         let to = after_drop(beat)
         assert to.dropped == 1 && to.wait == 0 && near(beat_at(to.pos) + LAP * to.lap.to_f32(), beat)
+        // The rave never gets to the slow ending.
+        assert to.pos < frame_at(LOOP_FROM) && (to.lap == 0 || to.pos >= frame_at(LOOP_TO))
     }
     // The start of the flight, with the song still to come, however far the ride had got.
     let start = before_drop(0.0)

@@ -14,7 +14,9 @@ pub extern service Host {
     fn write_particles(buffer: u32, offset: u32, data: [sim.Particle]) = "host_write_particles";
     fn write_heights(texture: u32, width: u32, height: u32, data: [u16]) = "host_write_heights";
     fn mips(texture: u32) = "host_mips";
+    fn mips_layer(texture: u32, layer: u32) = "host_mips_layer";
     fn image(id: u32, texture: u32, x: u32, y: u32, url: [u8]) = "host_image";
+    fn image_layer(id: u32, texture: u32, layer: u32, url: [u8]) = "host_image_layer";
     fn file(id: u32, url: [u8]) = "host_file";
     fn pass(id: u32) = "host_pass";
     fn end() = "host_end";
@@ -58,6 +60,10 @@ pub fn texture(width: u32, height: u32, mips: u32, format: str) -> u32 needs { H
     Host.create(TEXTURE, "{\"size\":[$width,$height],\"mipLevelCount\":$mips,\"format\":\"$format\",\"usage\":22}")
 }
 
+pub fn texture_array(width: u32, height: u32, layers: u32, mips: u32, format: str) -> u32 needs { Host } {
+    Host.create(TEXTURE, "{\"size\":[$width,$height,$layers],\"mipLevelCount\":$mips,\"format\":\"$format\",\"usage\":22}")
+}
+
 pub fn target(width: u32, height: u32, samples: u32, format: str) -> u32 needs { Host } {
     let usage: u32 = if samples > 1 { 16 } else { 20 }
     Host.create(TEXTURE, "{\"size\":[$width,$height],\"sampleCount\":$samples,\"format\":\"$format\",\"usage\":$usage}")
@@ -65,6 +71,10 @@ pub fn target(width: u32, height: u32, samples: u32, format: str) -> u32 needs {
 
 pub fn texture_view(texture: u32) -> u32 needs { Host } {
     Host.create(VIEW, "{\"texture\":\"#$texture\",\"view\":{}}")
+}
+
+pub fn texture_array_view(texture: u32) -> u32 needs { Host } {
+    Host.create(VIEW, "{\"texture\":\"#$texture\",\"view\":{\"dimension\":\"2d-array\"}}")
 }
 
 pub fn first_mip(texture: u32) -> u32 needs { Host } {

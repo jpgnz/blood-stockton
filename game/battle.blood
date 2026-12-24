@@ -2,7 +2,7 @@
 namespace game
 
 pub const BANGERS: u32 = 9000
-pub const TRUCKS: u32 = 18
+pub const TRUCKS: u32 = 24
 /// The whole crowd and everyone in the balloon.
 const WALKERS: u64 = sim.MAX_ZOMBIES + RIDERS
 const NEAR_LIMIT: u32 = 2200
@@ -15,18 +15,21 @@ pub const STACK_SCALE: f32 = 2.2
 
 const MESH_TRUCK: u64 = 0
 const MESH_WRECK: u64 = 1
-const MESH_ZOMBIE: u64 = 2
-const MESH_FAR: u64 = 3
-const MESH_STACK: u64 = 4
-const MESH_TOWER: u64 = 5
-const MESH_ROCK: u64 = 6
-const MESH_HUT: u64 = 7
-const MESH_GULL: u64 = 8
-const MESH_PLANT: u64 = 9
-const MESH_DOOM: u64 = 10
-const MESH_BALLOON: u64 = 11
-const GROUPS: u64 = 8
-const GULLS: u64 = 7
+const MESH_PRADO: u64 = 2
+const MESH_PRADO_WRECK: u64 = 3
+const MESH_ZOMBIE0: u64 = 4
+const MESH_FAR0: u64 = 8
+const MESH_STACK: u64 = 12
+const MESH_TOWER: u64 = 13
+const MESH_ROCK: u64 = 14
+const MESH_HUT: u64 = 15
+const MESH_GULL: u64 = 16
+const MESH_PLANT: u64 = 17
+const MESH_DOOM: u64 = 18
+const MESH_BALLOON: u64 = 19
+const GROUPS: u64 = 9
+const GULLS: u64 = 8
+pub const PARKED_PRADOS: u64 = 7
 const BALLOON: u64 = 6
 const DOOM: u64 = 5
 
@@ -102,19 +105,26 @@ pub struct Battle {
     cast_truck: u32
     cast_zombie: u32
     cast_prop: u32
-    ranges: [Range; 12]
-    groups: [Group; 8]
+    ranges: [Range; 20]
+    groups: [Group; 9]
     prop_count: u32
     /// How many gulls are within earshot, roughly.
     gull_noise: f32
-    live: u32
-    wrecks: u32
+    live_haul: u32
+    live_prado: u32
+    wreck_haul: u32
+    wreck_prado: u32
     near: u32
     far: u32
+    near_first: [u32; 4]
+    near_count: [u32; 4]
+    far_first: [u32; 4]
+    far_count: [u32; 4]
     flares: [Flare; 8]
     next_flare: u32
-    truck_list: [sim.Truck; 24]
+    truck_list: [sim.Truck; 30]
     walkers: [sim.Zombie; 16396]
+    tags: [u8; 16396]
     prop_list: [sim.Zombie; 192]
     /// Everyone in the balloon.
     riders: [sim.Zombie; 12]
@@ -178,8 +188,12 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32, post_layout: u32) needs { 
     fit(mut rig, models.truck_fire(), 4)
     b.pack(MESH_TRUCK, rig, mut vertices, mut indices)
     b.pack(MESH_WRECK, models.wreck(), mut vertices, mut indices)
-    b.pack(MESH_ZOMBIE, models.zombie(), mut vertices, mut indices)
-    b.pack(MESH_FAR, models.zombie_far(), mut vertices, mut indices)
+    b.pack(MESH_PRADO, models.prado(), mut vertices, mut indices)
+    b.pack(MESH_PRADO_WRECK, models.prado_wreck(), mut vertices, mut indices)
+    for v in 0..4u32 {
+        b.pack(MESH_ZOMBIE0 + v.to_u64(), models.zombie_variant(v), mut vertices, mut indices)
+        b.pack(MESH_FAR0 + v.to_u64(), models.zombie_far_variant(v), mut vertices, mut indices)
+    }
     b.pack(MESH_STACK, models.speaker_stack(), mut vertices, mut indices)
     b.pack(MESH_TOWER, models.light_tower(), mut vertices, mut indices)
     b.pack(MESH_ROCK, models.rock(7), mut vertices, mut indices)
@@ -264,6 +278,17 @@ pub fn Battle.dress(mut b: Battle, ground: [f32], arena: sim.Arena, stage: math.
     b.place(4, MESH_PLANT, plant_prop())
     b.place(DOOM, MESH_DOOM, still(0.0, -900.0, 0.0, doom_heading(), 1.0, 3.0, 0.4))
     b.place(BALLOON, MESH_BALLOON, still(0.0, -900.0, 0.0, 0.0, 1.0, 5.0, 0.6))
+    // Parked mine-spec white Prados: 2 beside North Pit site huts, 3 lined up on the CHPP office apron.
+    for i in 0..2u32 {
+        let a = start + 1.1 + i.to_f32() * 1.7 + 0.055
+        let x = arena.x + std.f32.cos(a) * (arena.radius + 15.5)
+        let z = arena.z + std.f32.sin(a) * (arena.radius + 15.5)
+        b.place(PARKED_PRADOS, MESH_PRADO, still(x, sim.ground_height(ground, x, z), z, sim.heading_of(arena.x - x, arena.z - z) + 0.25, 1.0, 6.0, 0.13 + i.to_f32() * 0.37))
+    }
+    let chpp_prados: [[f32; 3]; 3] = [[629.5, 325.8, 0.17], [633.7, 328.5, 0.53], [637.9, 331.3, 0.89]]
+    for p in chpp_prados {
+        b.place(PARKED_PRADOS, MESH_PRADO, still(p[0], sim.ground_height(ground, p[0], p[1]), p[1], 0.98, 1.0, 6.0, p[2]))
+    }
     b.aboard = 0
     for i in 0..FLARES { b.flares[i].power = 0.0 }
     for i in 0..130u32 { b.place(GULLS, MESH_GULL, still(0.0, -900.0, 0.0, 0.0, 1.0, 2.0, i.to_f32())) }
@@ -319,38 +344,102 @@ fn View.sees(v: View, at: math.Vec3) -> f32 {
 pub fn Battle.prepare(mut b: Battle, world: sim.World, view: View, gulls: bool, time: f32) needs { Host } {
     let eye = view.eye
     let forward = view.forward
-    b.live = 0
-    b.wrecks = 0
-    let top: u64 = sim.MAX_TRUCKS
-    for i in 0..world.truck_count.to_u64() {
+    // 4 contiguous vehicle buckets: live haul, live Prado, wrecked haul, wrecked Prado.
+    b.live_haul = 0
+    b.live_prado = 0
+    b.wreck_haul = 0
+    b.wreck_prado = 0
+    let tc = world.truck_count.to_u64()
+    let cursor: u64 = 0
+    for i in 0..tc {
         let t = world.trucks[i]
-        if t.wreck > 0.5 {
-            b.wrecks += 1
-            b.truck_list[top - b.wrecks.to_u64()] = t
-        } else {
-            b.truck_list[b.live.to_u64()] = t
-            b.live += 1
+        if t.wreck < 0.5 && t.kind < 0.5 {
+            b.truck_list[cursor] = t
+            cursor += 1
+            b.live_haul += 1
         }
     }
+    for i in 0..tc {
+        let t = world.trucks[i]
+        if t.wreck < 0.5 && t.kind >= 0.5 {
+            b.truck_list[cursor] = t
+            cursor += 1
+            b.live_prado += 1
+        }
+    }
+    for i in 0..tc {
+        let t = world.trucks[i]
+        if t.wreck >= 0.5 && t.kind < 0.5 {
+            b.truck_list[cursor] = t
+            cursor += 1
+            b.wreck_haul += 1
+        }
+    }
+    for i in 0..tc {
+        let t = world.trucks[i]
+        if t.wreck >= 0.5 && t.kind >= 0.5 {
+            b.truck_list[cursor] = t
+            cursor += 1
+            b.wreck_prado += 1
+        }
+    }
+    // 4-variant near/far walker bucketing via 2-pass counting sort; keeps far span contiguous for glowsticks.
     b.near = 0
     b.far = 0
+    for v in 0..4u64 {
+        b.near_count[v] = 0
+        b.far_count[v] = 0
+    }
     let wide = view.sides.length()
     let tall = view.ups.length()
     let side = view.sides.scale(1.0 / wide)
     let up = view.ups.scale(1.0 / tall)
     let crowd = world.zombie_count.to_u64()
-    for i in 0..crowd + b.aboard.to_u64() {
+    let total = crowd + b.aboard.to_u64()
+    for i in 0..total {
         let who = if i < crowd { world.zombies[i] } else { b.riders[i - crowd] }
         let p = who.pos
         let rel = math.Vec3.new(p[0] - eye.x, p[1] + 1.0 - eye.y, p[2] - eye.z)
         let depth = rel.dot(forward)
-        if depth < -6.0 || rel.dot(side).abs() > depth * wide + 9.0 || rel.dot(up).abs() > depth * tall + 9.0 { continue }
+        if depth < -6.0 || rel.dot(side).abs() > depth * wide + 9.0 || rel.dot(up).abs() > depth * tall + 9.0 {
+            b.tags[i] = 0
+            continue
+        }
+        let v = (who.seed * 4.0).to_u64() & 3
         if depth < NEAR && b.near < NEAR_LIMIT {
-            b.walkers[b.near.to_u64()] = who
+            b.tags[i] = (1 + v).to_u8()
+            b.near_count[v] += 1
             b.near += 1
         } else {
+            b.tags[i] = (5 + v).to_u8()
+            b.far_count[v] += 1
             b.far += 1
-            b.walkers[WALKERS - b.far.to_u64()] = who
+        }
+    }
+    let near_at: [u64; 4] = [0; 4]
+    let far_at: [u64; 4] = [0; 4]
+    let nf: u32 = 0
+    let ff: u32 = WALKERS.to_u32() - b.far
+    for v in 0..4u64 {
+        b.near_first[v] = nf
+        near_at[v] = nf.to_u64()
+        nf += b.near_count[v]
+        b.far_first[v] = ff
+        far_at[v] = ff.to_u64()
+        ff += b.far_count[v]
+    }
+    for i in 0..total {
+        let tag = b.tags[i]
+        if tag == 0 { continue }
+        let who = if i < crowd { world.zombies[i] } else { b.riders[i - crowd] }
+        if tag <= 4 {
+            let v = (tag - 1).to_u64()
+            b.walkers[near_at[v]] = who
+            near_at[v] += 1
+        } else {
+            let v = (tag - 5).to_u64()
+            b.walkers[far_at[v]] = who
+            far_at[v] += 1
         }
     }
     Host.write_trucks(b.trucks, 0, b.truck_list)
@@ -375,12 +464,18 @@ fn Battle.solids(b: Battle, truck: u32, zombie: u32, prop: u32, act: u32, detail
     Host.indices(b.indices)
     Host.pipeline(truck)
     Host.vertices(1, b.trucks)
-    draw(b.ranges[MESH_TRUCK], b.live, 0)
-    draw(b.ranges[MESH_WRECK], b.wrecks, sim.MAX_TRUCKS.to_u32() - b.wrecks)
+    draw(b.ranges[MESH_TRUCK], b.live_haul, 0)
+    draw(b.ranges[MESH_PRADO], b.live_prado, b.live_haul)
+    draw(b.ranges[MESH_WRECK], b.wreck_haul, b.live_haul + b.live_prado)
+    draw(b.ranges[MESH_PRADO_WRECK], b.wreck_prado, b.live_haul + b.live_prado + b.wreck_haul)
     Host.pipeline(zombie)
     Host.vertices(1, b.crowd)
-    draw(b.ranges[if detailed { MESH_ZOMBIE } else { MESH_FAR }], b.near, 0)
-    draw(b.ranges[MESH_FAR], b.far, WALKERS.to_u32() - b.far)
+    for v in 0..4u64 {
+        draw(b.ranges[if detailed { MESH_ZOMBIE0 + v } else { MESH_FAR0 + v }], b.near_count[v], b.near_first[v])
+    }
+    for v in 0..4u64 {
+        draw(b.ranges[MESH_FAR0 + v], b.far_count[v], b.far_first[v])
+    }
     Host.pipeline(prop)
     Host.vertices(1, b.props)
     for i in 0..GULLS {
@@ -545,13 +640,25 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
         let s = std.f32.sin(t.heading)
         let at = math.Vec3.new(t.pos[0], t.pos[1], t.pos[2])
         let ahead = math.Vec3.new(c, 0.0, -s)
+        let prado = t.kind > 0.5
         if t.wreck < 0.5 {
-            l.add(mut out, at.add(ahead.scale(5.6)).add(math.Vec3.new(0.0, 2.1, 0.0)), 75.0, math.Vec3.new(2.6, 2.25, 1.6), ahead.add(math.Vec3.new(0.0, -0.07, 0.0)).normalize_or_zero(), 0.86)
+            if prado {
+                // Crisp white LED headlights + pulsing amber roof lightbar strobe.
+                l.add(mut out, at.add(ahead.scale(2.55)).add(math.Vec3.new(0.0, 0.95, 0.0)), 58.0, math.Vec3.new(2.9, 3.0, 3.3), ahead.add(math.Vec3.new(0.0, -0.06, 0.0)).normalize_or_zero(), 0.84)
+                let cyc = std.f32.fract(time * 2.4 + t.seed * 7.0)
+                if cyc < 0.14 || cyc > 0.22 && cyc < 0.36 {
+                    l.add(mut out, at.add(math.Vec3.new(0.0, 2.20, 0.0)), 22.0, math.Vec3.new(3.8, 1.5, 0.12), all, -2.0)
+                }
+            } else {
+                l.add(mut out, at.add(ahead.scale(5.6)).add(math.Vec3.new(0.0, 2.1, 0.0)), 75.0, math.Vec3.new(2.6, 2.25, 1.6), ahead.add(math.Vec3.new(0.0, -0.07, 0.0)).normalize_or_zero(), 0.86)
+            }
         }
         let fire = t.fire
         if fire > 0.05 {
             let flicker = 0.75 + 0.25 * std.f32.sin(time * 13.0 + t.seed * 40.0) * std.f32.sin(time * 7.3)
-            l.add(mut out, at.add(math.Vec3.new(0.0, 6.0, 0.0)), 48.0, math.Vec3.new(3.4, 1.05, 0.18).scale(fire * flicker), all, -2.0)
+            let fy: f32 = if prado { 2.2 } else { 6.0 }
+            let fr: f32 = if prado { 28.0 } else { 48.0 }
+            l.add(mut out, at.add(math.Vec3.new(0.0, fy, 0.0)), fr, math.Vec3.new(3.4, 1.05, 0.18).scale(fire * flicker), all, -2.0)
         }
     }
     // The coal plant's floodlights, which join in.

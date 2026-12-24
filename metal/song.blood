@@ -12,8 +12,14 @@ pub const BLAST_AT: f32 = 392.0
 pub const RAVE_AT: f32 = 416.0
 /// The last chord.
 pub const LAST_HIT: f32 = 516.0
-/// Once through the recording. The rave plays it again from the top.
-pub const LAP: f32 = 832.0
+/// The end of the recording.
+pub const END: f32 = 528.0
+/// The rave never plays the slow ending. At the end of its last rest it goes back to the first drop, which the flight
+/// only heard from far away, and round again from there.
+pub const LOOP_FROM: f32 = 480.0
+pub const LOOP_TO: f32 = -192.0
+/// Beats once round the rave's loop.
+pub const LAP: f32 = 672.0
 
 const MARKS: u64 = 20
 
@@ -46,7 +52,7 @@ const MARK: [[f32; 3]; 20] = [
     [255.695, 516.0, 12.0],
 ]
 
-fn mark(i: u64) -> [f32; 3] { if i < MARKS { MARK[i] } else { [FRAMES.to_f32() / SR, LAP + MARK[0][1], 0.0] } }
+fn mark(i: u64) -> [f32; 3] { if i < MARKS { MARK[i] } else { [FRAMES.to_f32() / SR, END, 0.0] } }
 
 /// The beat at `frame` of the recording: -304 at its start, 0 at the drop.
 pub fn beat_at(frame: u32) -> f32 {

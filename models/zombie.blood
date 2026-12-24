@@ -12,167 +12,1418 @@ pub const Z_ULEG_L: u32 = 8
 pub const Z_LLEG_L: u32 = 9
 pub const Z_ULEG_R: u32 = 10
 pub const Z_LLEG_R: u32 = 11
-/// Worn by some: zombie_pose hides these by seed.
+/// Worn by some: zombie_pose hides headgear by seed.
 pub const Z_HAT: u32 = 12
 pub const Z_VEST: u32 = 13
-/// A glowstick in the right fist, shown to some ravers only. zombie() alone has it.
+/// A glowstick in the right fist, shown to some ravers only.
 pub const Z_STICK: u32 = 14
+/// Articulated left/right boots pivoting around the ankle.
+pub const Z_FOOT_L: u32 = 15
+pub const Z_FOOT_R: u32 = 16
+/// Sculpted hair / messy locks / ponytail; hidden when wearing headgear.
+pub const Z_HAIR: u32 = 17
+/// Optional mine belt self-rescuer / cap-lamp battery / tool pouch / daypack.
+pub const Z_PACK: u32 = 18
+pub const Z_MAX_PART: u32 = 18
 
-// Rest-pose joints: standing upright, arms hanging. Left is -z.
+pub const ZOMBIE_VARIANTS: u64 = 4
+
+/// Color-group tags packed into bits 16..23 via `tagged(part, group)`.
+pub const ZG_FIXED: u32 = 0
+pub const ZG_SKIN: u32 = 1
+pub const ZG_TOP: u32 = 2
+pub const ZG_BOTTOM: u32 = 3
+pub const ZG_HIVIS: u32 = 4
+pub const ZG_HAT: u32 = 5
+pub const ZG_HAIR: u32 = 6
+
+// Rest-pose joints: standing upright, facing +x, arms hanging. Left is -z, right is +z.
 pub const Z_HIP_Y: f32 = 0.94
-pub const Z_HIP_Z: f32 = 0.11
+pub const Z_HIP_Z: f32 = 0.105
 pub const Z_KNEE_Y: f32 = 0.51
-pub const Z_ANKLE_Y: f32 = 0.09
-pub const Z_HEEL_X: f32 = -0.08
-pub const Z_TOE_X: f32 = 0.19
+pub const Z_ANKLE_X: f32 = 0.0
+pub const Z_ANKLE_Y: f32 = 0.095
+pub const Z_HEEL_X: f32 = -0.075
+pub const Z_TOE_X: f32 = 0.185
 pub const Z_WAIST_Y: f32 = 1.03
-pub const Z_NECK_X: f32 = 0.0
+pub const Z_NECK_X: f32 = 0.005
 pub const Z_NECK_Y: f32 = 1.50
-pub const Z_JAW_X: f32 = 0.02
-pub const Z_JAW_Y: f32 = 1.59
-pub const Z_SHOULDER_Y: f32 = 1.43
-pub const Z_SHOULDER_Z: f32 = 0.23
-pub const Z_ELBOW_Y: f32 = 1.13
-pub const Z_ELBOW_Z: f32 = 0.27
+pub const Z_JAW_X: f32 = 0.025
+pub const Z_JAW_Y: f32 = 1.595
+pub const Z_SHOULDER_Y: f32 = 1.435
+pub const Z_SHOULDER_Z: f32 = 0.225
+pub const Z_ELBOW_Y: f32 = 1.135
+pub const Z_ELBOW_Z: f32 = 0.265
 
-const Z_SKIN: u32 = 0xff6c9482
-const Z_SKIN_DARK: u32 = 0xff4c6a5c
-const Z_GORE: u32 = 0xff1a1a6e
-const Z_BONE: u32 = 0xffa4c6d2
-const Z_PANTS: u32 = 0xff50403a
-const Z_SHIRT: u32 = 0xff46505c
-const Z_BOOT: u32 = 0xff1c2630
-const Z_HIVIS: u32 = 0xff1478ee
-const Z_STRIPE: u32 = 0xffd8dcd6
-const Z_HARDHAT: u32 = 0xffd4e0e6
-const Z_EYE: u32 = 0xff3cffd0
-const Z_MOUTH: u32 = 0xff14102c
+@derive(Copy)
+priv struct ZBuild {
+    kind: u32
+    hip_rx: f32
+    hip_rz: f32
+    waist_rx: f32
+    waist_rz: f32
+    chest_rx: f32
+    chest_rz: f32
+    shld_rx: f32
+    shld_rz: f32
+    arm_z: f32
+    elbow_z: f32
+    uarm_r: f32
+    larm_r: f32
+    thigh_r: f32
+    shin_r: f32
+    boot_w: f32
+    boot_h: f32
+    head_s: f32
+    brow: f32
+    bust: f32
+}
 
-fn mdl_skin(part: u32) -> Pen { Pen { color: Z_SKIN, mat: SKIN, part } }
-fn mdl_cloth(color: u32, part: u32) -> Pen { Pen { color, mat: MATTE, part } }
-
-fn mdl_eyes(mut m: Mesh, x: f32, size: f32) {
-    let eye: Pen = Pen { color: Z_EYE, mat: GLOW, part: Z_HEAD }
-    for k in [-1.0f32, 1.0] {
-        let z: f32 = k * 0.042
-        m.face(v3(x, 1.66 - size * 0.4, z + size), v3(x, 1.66 - size * 0.55, z - size), v3(x, 1.66 + size * 0.7, z + k * size * 0.5), eye)
+priv fn zmb_build(kind: u32) -> ZBuild {
+    let k: u32 = kind % 4
+    if k == 1 {
+        // Variant 1: Stocky heavy miner / mechanic — broad shoulders, deep chest, sturdy limbs.
+        return ZBuild {
+            kind: 1
+            hip_rx: 0.132
+            hip_rz: 0.188
+            waist_rx: 0.128
+            waist_rz: 0.176
+            chest_rx: 0.156
+            chest_rz: 0.226
+            shld_rx: 0.138
+            shld_rz: 0.244
+            arm_z: 0.238
+            elbow_z: 0.275
+            uarm_r: 0.062
+            larm_r: 0.052
+            thigh_r: 0.094
+            shin_r: 0.066
+            boot_w: 0.056
+            boot_h: 0.032
+            head_s: 1.04
+            brow: 0.015
+            bust: 0.004
+        }
+    }
+    if k == 2 {
+        // Variant 2: Lean / wiry pit worker — athletic V-taper, sinewy forearms, cargo shorts.
+        return ZBuild {
+            kind: 2
+            hip_rx: 0.104
+            hip_rz: 0.150
+            waist_rx: 0.092
+            waist_rz: 0.126
+            chest_rx: 0.124
+            chest_rz: 0.188
+            shld_rx: 0.112
+            shld_rz: 0.218
+            arm_z: 0.220
+            elbow_z: 0.260
+            uarm_r: 0.049
+            larm_r: 0.042
+            thigh_r: 0.078
+            shin_r: 0.054
+            boot_w: 0.048
+            boot_h: 0.026
+            head_s: 0.98
+            brow: 0.012
+            bust: 0.002
+        }
+    }
+    if k == 3 {
+        // Variant 3: Slimmer / female miner & raver — narrow shoulders, cinched waist, contoured hips & bust.
+        return ZBuild {
+            kind: 3
+            hip_rx: 0.118
+            hip_rz: 0.170
+            waist_rx: 0.088
+            waist_rz: 0.114
+            chest_rx: 0.116
+            chest_rz: 0.174
+            shld_rx: 0.102
+            shld_rz: 0.198
+            arm_z: 0.208
+            elbow_z: 0.252
+            uarm_r: 0.045
+            larm_r: 0.038
+            thigh_r: 0.076
+            shin_r: 0.052
+            boot_w: 0.046
+            boot_h: 0.025
+            head_s: 0.95
+            brow: 0.006
+            bust: 0.024
+        }
+    }
+    // Variant 0: Mine operator — balanced standard build.
+    ZBuild {
+        kind: 0
+        hip_rx: 0.116
+        hip_rz: 0.168
+        waist_rx: 0.104
+        waist_rz: 0.144
+        chest_rx: 0.136
+        chest_rz: 0.198
+        shld_rx: 0.122
+        shld_rz: 0.224
+        arm_z: 0.225
+        elbow_z: 0.265
+        uarm_r: 0.054
+        larm_r: 0.045
+        thigh_r: 0.085
+        shin_r: 0.060
+        boot_w: 0.051
+        boot_h: 0.028
+        head_s: 1.0
+        brow: 0.012
+        bust: 0.004
     }
 }
 
-/// About 1.8 m of hunched miner in rest pose; pose it with zombie_pose.
-pub fn zombie() -> Mesh {
-    let m: Mesh = Mesh.new()
-    m.loft([[0.0, 0.86, 0.08, 0.12, 0.0], [0.0, 0.96, 0.115, 0.17, 0.0], [0.0, 1.07, 0.10, 0.145, 0.0]], 8, 0, true, mdl_cloth(Z_PANTS, Z_PELVIS))
-    m.loft([
-        [0.0, 1.0, 0.095, 0.135, 0.0], [0.0, 1.16, 0.09, 0.125, 0.0], [0.015, 1.33, 0.135, 0.19, 0.0],
-        [0.0, 1.45, 0.115, 0.22, 0.0], [0.0, 1.53, 0.055, 0.08, 0.0],
-    ], 8, 0, false, mdl_cloth(Z_SHIRT, Z_TORSO))
-    // Torn open over the left ribs.
-    let gore: Pen = mdl_cloth(Z_GORE, Z_TORSO)
-    m.quad(v3(0.122, 1.15, 0.01), v3(0.118, 1.16, -0.085), v3(0.152, 1.37, -0.11), v3(0.156, 1.36, 0.03), gore)
-    let bone: Pen = mdl_cloth(Z_BONE, Z_TORSO)
-    for i in 0..3u32 {
-        let y: f32 = 1.2 + i.to_f32() * 0.055
-        let x: f32 = 0.142 + i.to_f32() * 0.01
-        m.quad(v3(x, y - 0.012, 0.015), v3(x - 0.012, y - 0.04, -0.095), v3(x - 0.012, y - 0.014, -0.095), v3(x, y + 0.012, 0.015), bone)
+// Default vertex colors use realistic neutral-ish base tones so raw renders (e.g. DJ on the doom stage)
+// look natural, while vs_zombie normalizes luminance per ZG_* group to apply rich per-instance palettes.
+priv fn zmb_c_skin() -> u32 { rgb(156, 166, 146) }
+priv fn zmb_c_top() -> u32 { rgb(142, 152, 162) }
+priv fn zmb_c_bottom() -> u32 { rgb(122, 118, 114) }
+priv fn zmb_c_hivis() -> u32 { rgb(232, 122, 24) }
+priv fn zmb_c_hat() -> u32 { rgb(218, 222, 212) }
+priv fn zmb_c_hair() -> u32 { rgb(128, 102, 80) }
+
+priv fn zmb_pen(color: u32, mat: u32, part: u32, group: u32) -> Pen {
+    Pen { color, mat, part: tagged(part, group) }
+}
+priv fn zmb_skin(part: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_skin(), k), SKIN, part, ZG_SKIN) }
+priv fn zmb_top(part: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_top(), k), CLOTH, part, ZG_TOP) }
+priv fn zmb_bottom(part: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_bottom(), k), CLOTH, part, ZG_BOTTOM) }
+priv fn zmb_hivis(part: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_hivis(), k), CLOTH, part, ZG_HIVIS) }
+priv fn zmb_reflect(part: u32) -> Pen { zmb_pen(rgb(232, 238, 244), REFLECT, part, ZG_FIXED) }
+priv fn zmb_hat_pen(part: u32, mat: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_hat(), k), mat, part, ZG_HAT) }
+priv fn zmb_hair_pen(part: u32, k: f32) -> Pen { zmb_pen(shade(zmb_c_hair(), k), CLOTH, part, ZG_HAIR) }
+priv fn zmb_fixed(color: u32, mat: u32, part: u32) -> Pen { zmb_pen(color, mat, part, ZG_FIXED) }
+
+/// Single flat triangle guaranteed to face `out`.
+priv fn zmb_tri_out(mut m: Mesh, a: V3, b: V3, c: V3, out: V3, pen: Pen) {
+    if b.sub(a).cross(c.sub(a)).dot(out) >= 0.0 {
+        m.face(a, b, c, pen)
+    } else {
+        m.face(a, c, b, pen)
     }
-    // Vest, open at the front, with a torn hem and a reflective band.
-    let vest: Pen = mdl_cloth(Z_HIVIS, Z_VEST)
-    m.loft([[0.0, 1.12, 0.115, 0.155, 0.0], [0.015, 1.34, 0.158, 0.215, 0.0], [0.0, 1.46, 0.132, 0.238, 0.0], [0.0, 1.52, 0.08, 0.13, 0.0]], 8, 1, false, vest)
-    m.loft([[0.003, 1.19, 0.127, 0.174, 0.0], [0.007, 1.24, 0.14, 0.188, 0.0]], 8, 1, false, mdl_cloth(Z_STRIPE, Z_VEST))
-    // Head, mouth and jaw.
-    m.loft([
-        [0.035, 1.555, 0.065, 0.06, 0.0], [0.02, 1.62, 0.105, 0.09, 0.0], [0.01, 1.69, 0.115, 0.10, 0.0],
-        [0.0, 1.745, 0.075, 0.07, 0.0],
-    ], 8, 0, true, mdl_skin(Z_HEAD))
-    m.quad(v3(0.107, 1.555, 0.042), v3(0.107, 1.555, -0.042), v3(0.119, 1.605, -0.05), v3(0.119, 1.605, 0.05), mdl_cloth(Z_MOUTH, Z_HEAD))
-    m.hexa([
-        v3(0.02, 1.50, -0.055), v3(0.125, 1.49, -0.04), v3(0.02, 1.57, -0.07), v3(0.125, 1.535, -0.052),
-        v3(0.02, 1.50, 0.055), v3(0.125, 1.49, 0.04), v3(0.02, 1.57, 0.07), v3(0.125, 1.535, 0.052),
-    ], 0.0, Pen { color: Z_SKIN_DARK, mat: SKIN, part: Z_JAW })
+}
+
+/// Sculpted stacked rings (`rows` x `n`) with per-vertex colors and smooth outward normals.
+/// Rings must run bottom-to-top in +y, and each ring winds from +x toward +z.
+priv fn zmb_grid(mut m: Mesh, pts: Vec<V3>, cols: Vec<u32>, rows: u32, n: u32, skip: u32, cap_bot: bool, cap_top: bool, bot_lift: f32, top_lift: f32, mat: u32, part_tag: u32) {
+    let base: u32 = m.verts.len().to_u32()
+    for r in 0..rows {
+        let r_lo: u32 = if r > 0 { r - 1 } else { 0 }
+        let r_hi: u32 = if r + 1 < rows { r + 1 } else { rows - 1 }
+        // Ring centroid for fallback outward normal on pinched rings.
+        let rc: V3 = v3(0.0, 0.0, 0.0)
+        for i in 0..n { rc = rc.add(pts[(r * n + i).to_u64()]) }
+        rc = rc.mul(1.0 / n.to_f32())
+        for i in 0..n {
+            let idx: u64 = (r * n + i).to_u64()
+            let prev_i: u32 = (i + n - 1) % n
+            let next_i: u32 = (i + 1) % n
+            let ring_t: V3 = pts[(r * n + next_i).to_u64()].sub(pts[(r * n + prev_i).to_u64()])
+            let up_t: V3 = pts[(r_hi * n + i).to_u64()].sub(pts[(r_lo * n + i).to_u64()])
+            let raw: V3 = up_t.cross(ring_t)
+            let nrm: V3 = if raw.dot(raw) > 0.0000000001 {
+                raw.unit()
+            } else {
+                pts[idx].sub(rc).unit()
+            }
+            let _ = m.vert(pts[idx], nrm, Pen { color: cols[idx], mat, part: part_tag })
+        }
+    }
+    for r in 0..(rows - 1) {
+        for i in 0..n {
+            if (skip >> i) & 1 == 1 { continue }
+            let p: u32 = base + r * n + i
+            let q: u32 = base + r * n + (i + 1) % n
+            m.quad_at(p, q, q + n, p + n)
+        }
+    }
+    if cap_bot {
+        let rc: V3 = v3(0.0, 0.0, 0.0)
+        for i in 0..n { rc = rc.add(pts[i.to_u64()]) }
+        rc = rc.mul(1.0 / n.to_f32())
+        let hub_p: V3 = v3(rc.x, rc.y + bot_lift, rc.z)
+        let hub_n: V3 = v3(0.0, -1.0, 0.0)
+        let hub_col: u32 = cols[0]
+        let hub: u32 = m.vert(hub_p, hub_n, Pen { color: hub_col, mat, part: part_tag })
+        let inner: V3 = v3(rc.x, rc.y + 0.055, rc.z)
+        for i in 0..n {
+            let p: V3 = pts[i.to_u64()]
+            let pn: V3 = if bot_lift < -0.001 { p.sub(inner).unit() } else { hub_n }
+            let _ = m.vert(p, pn, Pen { color: cols[i.to_u64()], mat, part: part_tag })
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+    if cap_top {
+        let top_r: u32 = rows - 1
+        let rc: V3 = v3(0.0, 0.0, 0.0)
+        for i in 0..n { rc = rc.add(pts[(top_r * n + i).to_u64()]) }
+        rc = rc.mul(1.0 / n.to_f32())
+        let hub_p: V3 = v3(rc.x, rc.y + top_lift, rc.z)
+        let hub_n: V3 = v3(0.0, 1.0, 0.0)
+        let hub_col: u32 = cols[(top_r * n).to_u64()]
+        let hub: u32 = m.vert(hub_p, hub_n, Pen { color: hub_col, mat, part: part_tag })
+        let inner: V3 = v3(rc.x, rc.y - 0.055, rc.z)
+        for i in 0..n {
+            let p: V3 = pts[(top_r * n + i).to_u64()]
+            let pn: V3 = if top_lift > 0.001 { p.sub(inner).unit() } else { hub_n }
+            let _ = m.vert(p, pn, Pen { color: cols[(top_r * n + i).to_u64()], mat, part: part_tag })
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+}
+
+/// Elliptical stacked rings with independent bottom/top caps and optional rounded dome lift.
+priv fn zmb_loft(mut m: Mesh, rings: [[f32; 5]], n: u32, skip: u32, half_shift: bool, cap_bot: bool, cap_top: bool, bot_lift: f32, top_lift: f32, pen: Pen) {
+    let rows: u32 = rings.len().to_u32()
+    let pts: Vec<V3> = []
+    let cols: Vec<u32> = []
+    let shift: f32 = if half_shift { -0.5 } else { 0.0 }
+    for r in 0..rows {
+        let ring: [f32; 5] = rings[r.to_u64()]
+        for i in 0..n {
+            let t: f32 = (i.to_f32() + shift) / n.to_f32() * std.f32.TAU
+            pts.push(v3(ring[0] + ring[2] * t.cos(), ring[1], ring[4] + ring[3] * t.sin()))
+            cols.push(pen.color)
+        }
+    }
+    zmb_grid(mut m, pts, cols, rows, n, skip, cap_bot, cap_top, bot_lift, top_lift, pen.mat, pen.part)
+}
+
+/// Smooth curved tube along `path` with independent start/end caps.
+priv fn zmb_tube(mut m: Mesh, path: [V3], radii: [f32], n: u32, side: V3, cap_a: bool, cap_b: bool, pen: Pen) {
+    let base: u32 = m.verts.len().to_u32()
+    let last: u64 = path.len() - 1
+    for k in 0..path.len() {
+        let from: u64 = if k > 0 { k - 1 } else { 0 }
+        let to: u64 = if k < last { k + 1 } else { last }
+        let along: V3 = path[to].sub(path[from])
+        let d: V3 = along.unit()
+        let len: f32 = along.length()
+        let slope: f32 = if len > 0.0001 { (radii[from] - radii[to]) / len } else { 0.0 }
+        let u: V3 = side.sub(d.mul(side.dot(d))).unit()
+        let v: V3 = d.cross(u)
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let out: V3 = u.mul(t.cos()).add(v.mul(t.sin()))
+            let _ = m.vert(path[k].add(out.mul(radii[k])), out.add(d.mul(slope)).unit(), pen)
+        }
+    }
+    for k in 0..last.to_u32() {
+        for i in 0..n {
+            let p: u32 = base + k * n + i
+            let q: u32 = base + k * n + (i + 1) % n
+            m.quad_at(p, q, q + n, p + n)
+        }
+    }
+    if cap_a {
+        let d0: V3 = path[1].sub(path[0]).unit().mul(-1.0)
+        let hub: u32 = m.vert(path[0], d0, pen)
+        for i in 0..n {
+            let p: V3 = vpos(m.verts[(base + i).to_u64()])
+            let _ = m.vert(p, d0, pen)
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+    if cap_b {
+        let d1: V3 = path[last].sub(path[last - 1]).unit()
+        let tip: V3 = path[last].add(d1.mul(radii[last] * 0.55))
+        let hub: u32 = m.vert(tip, d1, pen)
+        let ring0: u32 = base + last.to_u32() * n
+        for i in 0..n {
+            let p: V3 = vpos(m.verts[(ring0 + i).to_u64()])
+            let _ = m.vert(p, d1, pen)
+        }
+        for i in 0..n { m.tri(hub, hub + 1 + i, hub + 1 + (i + 1) % n) }
+    }
+}
+
+// ---- Part builders ----
+
+priv fn zmb_pelvis(mut m: Mesh, b: ZBuild) {
+    // Sculpted pelvis overlapping lower torso waist.
+    let pants: Pen = zmb_bottom(Z_PELVIS, 0.96)
+    zmb_loft(mut m, [
+        [0.0 - 0.005, 0.855, b.hip_rx * 0.72, b.hip_rz * 0.72, 0.0],
+        [0.0 - 0.008, 0.945, b.hip_rx, b.hip_rz, 0.0],
+        [0.0, 1.055, b.waist_rx * 1.02, b.waist_rz * 1.02, 0.0],
+    ], 8, 0, true, true, false, -0.012, 0.0, pants)
+    // Heavy leather utility work belt + metallic buckle.
+    let belt: Pen = zmb_fixed(rgb(36, 30, 26), RUBBER, Z_PELVIS)
+    let bx: f32 = b.waist_rx * 1.08 + 0.004
+    let bz: f32 = b.waist_rz * 1.07 + 0.004
+    zmb_loft(mut m, [
+        [0.0, 0.992, bx, bz, 0.0],
+        [0.0, 1.040, bx, bz, 0.0],
+    ], 8, 0, true, false, false, 0.0, 0.0, belt)
+    let buckle: Pen = zmb_fixed(rgb(172, 168, 156), METAL, Z_PELVIS)
+    m.block(bx - 0.008, 0.990, -0.032, bx + 0.012, 1.042, 0.032, 0.0, buckle)
+}
+
+priv fn zmb_torso(mut m: Mesh, b: ZBuild) {
+    // 12-sided sculpted anatomical torso: sternum dip, pecs/bust, spine furrow, shoulder shelf.
+    let n: u32 = 12
+    let ys: [f32; 5] = [0.990, 1.135, 1.305, 1.438, 1.518]
+    let cxs: [f32; 5] = [0.0, 0.002, 0.014, 0.004, 0.004]
+    let rxs: [f32; 5] = [b.waist_rx * 0.98, b.waist_rx * 0.95, b.chest_rx, b.shld_rx, 0.068]
+    let rzs: [f32; 5] = [b.waist_rz * 0.98, b.waist_rz * 0.94, b.chest_rz, b.shld_rz, 0.094]
+    let base_c: u32 = zmb_c_top()
+    let pts: Vec<V3> = []
+    let cols: Vec<u32> = []
+    for r in 0..5u32 {
+        let ru: u64 = r.to_u64()
+        let y: f32 = ys[ru]
+        let cx: f32 = cxs[ru]
+        let rx: f32 = rxs[ru]
+        let rz: f32 = rzs[ru]
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let ct: f32 = t.cos()
+            let st: f32 = t.sin()
+            let dx: f32 = rx * ct
+            let dz: f32 = rz * st
+            let shade_k: f32 = 1.0
+            if r == 0 { shade_k = 0.80 }
+            if r == 1 {
+                shade_k = 0.88
+                if i == 6 {
+                    dx += 0.008
+                    shade_k = 0.78
+                }
+            }
+            if r == 2 {
+                // Chest / pecs / bust contour & back spine furrow.
+                if i == 0 {
+                    dx -= 0.008 + b.bust * 0.35
+                    shade_k = 0.85
+                }
+                if i == 1 || i == 11 {
+                    dx += 0.011 + b.bust
+                    shade_k = 1.08
+                }
+                if i == 5 || i == 7 {
+                    dx -= 0.008
+                    shade_k = 1.02
+                }
+                if i == 6 {
+                    dx += 0.010
+                    shade_k = 0.76
+                }
+            }
+            if r == 3 {
+                // Upper chest & shoulder blades.
+                if i == 1 || i == 11 {
+                    dx += 0.007
+                    shade_k = 1.06
+                }
+                if i == 5 || i == 7 {
+                    dx -= 0.008
+                    shade_k = 1.02
+                }
+                if i == 6 {
+                    dx += 0.008
+                    shade_k = 0.80
+                }
+            }
+            if r == 4 { shade_k = 0.78 }
+            pts.push(v3(cx + dx, y, dz))
+            cols.push(shade(base_c, shade_k))
+        }
+    }
+    zmb_grid(mut m, pts, cols, 5, n, 0, false, false, 0.0, 0.0, CLOTH, tagged(Z_TORSO, ZG_TOP))
+
+    // Cylindrical sculpted neck joining torso into head base cleanly.
+    let neck_r: f32 = 0.052 * b.head_s
+    zmb_loft(mut m, [
+        [Z_NECK_X, 1.470, neck_r * 1.12, neck_r * 1.08, 0.0],
+        [Z_NECK_X + 0.006, 1.582, neck_r * 0.94, neck_r * 0.92, 0.0],
+    ], 8, 0, false, false, true, 0.0, 0.012, zmb_skin(Z_TORSO, 0.84))
+
+    // Variant-specific collar, hoodie, pockets & battle wear.
+    let fx: f32 = cxs[2] + rxs[2]
+    if b.kind == 0 {
+        // Folded work-shirt collar, left breast pocket, torn left-rib wound with ribs.
+        zmb_loft(mut m, [
+            [0.004, 1.495, 0.072, 0.096, 0.0],
+            [0.004, 1.534, 0.064, 0.082, 0.0],
+        ], 8, 0, true, false, false, 0.0, 0.0, zmb_top(Z_TORSO, 0.78))
+        m.block(fx - 0.016, 1.295, 0.036, fx + 0.016, 1.375, 0.102, 0.0, zmb_top(Z_TORSO, 0.86))
+        let gore: Pen = zmb_fixed(rgb(96, 18, 18), SKIN, Z_TORSO)
+        m.quad_out(
+            v3(0.112, 1.160, -0.010), v3(0.098, 1.170, -0.085),
+            v3(0.154, 1.335, -0.095), v3(0.149, 1.330, -0.010),
+            v3(1.0, 0.0, -0.35), gore
+        )
+        let bone: Pen = zmb_fixed(rgb(206, 198, 176), MATTE, Z_TORSO)
+        for ri in 0..3u32 {
+            let f: f32 = ri.to_f32()
+            let ry: f32 = 1.195 + f * 0.044
+            let x_in: f32 = 0.123 + f * 0.013
+            let x_out: f32 = 0.110 + f * 0.017
+            m.quad_out(
+                v3(x_in, ry - 0.009, -0.014), v3(x_out, ry - 0.022, -0.086),
+                v3(x_out, ry - 0.004, -0.086), v3(x_in, ry + 0.009, -0.014),
+                v3(1.0, 0.0, -0.35), bone
+            )
+        }
+    } else if b.kind == 1 {
+        // Heavy zip-up work jacket: bunched hoodie hood behind neck, front zip placket, torn patch.
+        zmb_loft(mut m, [
+            [-0.025, 1.460, 0.095, 0.132, 0.0],
+            [-0.068, 1.525, 0.092, 0.128, 0.0],
+            [-0.055, 1.565, 0.064, 0.088, 0.0],
+        ], 8, 0, true, false, true, 0.0, 0.010, zmb_top(Z_TORSO, 0.74))
+        let zip: Pen = zmb_fixed(rgb(64, 66, 70), METAL, Z_TORSO)
+        m.quad_out(
+            v3(b.waist_rx + 0.004, 1.035, -0.012), v3(b.waist_rx + 0.004, 1.035, 0.012),
+            v3(fx - 0.002, 1.305, 0.012), v3(fx - 0.002, 1.305, -0.012),
+            v3(1.0, 0.0, 0.0), zip
+        )
+        m.quad_out(
+            v3(fx - 0.002, 1.305, -0.012), v3(fx - 0.002, 1.305, 0.012),
+            v3(b.shld_rx + 0.008, 1.445, 0.012), v3(b.shld_rx + 0.008, 1.445, -0.012),
+            v3(1.0, 0.1, 0.0), zip
+        )
+        let rip: Pen = zmb_fixed(rgb(68, 28, 28), CLOTH, Z_TORSO)
+        m.quad_out(
+            v3(0.148, 1.210, 0.045), v3(0.134, 1.215, 0.125),
+            v3(0.154, 1.310, 0.130), v3(0.168, 1.305, 0.048),
+            v3(1.0, 0.0, 0.45), rip
+        )
+    } else if b.kind == 2 {
+        // Torn open-neck flannel / singlet: open V collar, exposed skin sternum V, front pocket, scuff.
+        zmb_loft(mut m, [
+            [0.004, 1.490, 0.068, 0.090, 0.0],
+            [0.004, 1.528, 0.060, 0.078, 0.0],
+        ], 8, 1, true, false, false, 0.0, 0.0, zmb_top(Z_TORSO, 0.78))
+        m.quad_out(
+            v3(0.132, 1.355, -0.008), v3(0.132, 1.355, 0.008),
+            v3(0.104, 1.478, 0.036), v3(0.104, 1.478, -0.036),
+            v3(1.0, 0.25, 0.0), zmb_skin(Z_TORSO, 0.92)
+        )
+        m.block(fx - 0.022, 1.275, -0.092, fx + 0.006, 1.345, -0.030, 0.0, zmb_top(Z_TORSO, 0.85))
+        let scuff: Pen = zmb_fixed(rgb(88, 22, 22), SKIN, Z_TORSO)
+        m.quad_out(
+            v3(0.108, 1.185, 0.028), v3(0.098, 1.195, 0.090),
+            v3(0.122, 1.268, 0.094), v3(0.134, 1.260, 0.030),
+            v3(1.0, 0.0, 0.4), scuff
+        )
+    } else {
+        // Variant 3: Fitted utility jacket with tailored collar, lapels, zip seam, and neat waist hem.
+        zmb_loft(mut m, [
+            [0.004, 1.488, 0.064, 0.086, 0.0],
+            [0.004, 1.526, 0.056, 0.074, 0.0],
+        ], 8, 1, true, false, false, 0.0, 0.0, zmb_top(Z_TORSO, 0.76))
+        for side in [-1.0f32, 1.0] {
+            m.quad_out(
+                v3(0.120, 1.365, side * 0.008), v3(0.130, 1.410, side * 0.052),
+                v3(0.112, 1.474, side * 0.058), v3(0.108, 1.470, side * 0.020),
+                v3(1.0, 0.18, side * 0.25), zmb_top(Z_TORSO, 1.10)
+            )
+        }
+        let zip: Pen = zmb_fixed(rgb(86, 90, 96), METAL, Z_TORSO)
+        m.quad_out(
+            v3(0.092, 1.038, -0.008), v3(0.092, 1.038, 0.008),
+            v3(0.122, 1.305, 0.008), v3(0.122, 1.305, -0.008),
+            v3(1.0, 0.0, 0.0), zip
+        )
+        zmb_loft(mut m, [
+            [0.0, 1.032, b.waist_rx * 1.05, b.waist_rz * 1.06, 0.0],
+            [0.0, 1.072, b.waist_rx * 1.03, b.waist_rz * 1.04, 0.0],
+        ], 8, 0, true, false, false, 0.0, 0.0, zmb_top(Z_TORSO, 0.80))
+    }
+}
+
+priv fn zmb_head_jaw(mut m: Mesh, b: ZBuild) {
+    let s: f32 = b.head_s
+    // 12-sided sculpted anatomical head: nose bridge/tip, sunken orbital sockets, brow ridge,
+    // prominent cheekbones, hollow cheeks, rounded cranium.
+    let n: u32 = 12
+    let ys: [f32; 6] = [1.555, 1.594, 1.628, 1.658, 1.688, 1.736]
+    let cxs: [f32; 6] = [0.012, 0.010, 0.008, 0.005, 0.002, -0.006]
+    let rxs: [f32; 6] = [0.068 * s, 0.094 * s, 0.102 * s, 0.105 * s, 0.108 * s, 0.084 * s]
+    let rzs: [f32; 6] = [0.062 * s, 0.080 * s, 0.090 * s, 0.092 * s, 0.094 * s, 0.078 * s]
+    let base_c: u32 = zmb_c_skin()
+    let pts: Vec<V3> = []
+    let cols: Vec<u32> = []
+    for r in 0..6u32 {
+        let ru: u64 = r.to_u64()
+        let y: f32 = ys[ru]
+        let cx: f32 = cxs[ru]
+        let rx: f32 = rxs[ru]
+        let rz: f32 = rzs[ru]
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let ct: f32 = t.cos()
+            let st: f32 = t.sin()
+            let px: f32 = cx + rx * ct
+            let py: f32 = y
+            let pz: f32 = rz * st
+            let shade_k: f32 = 1.0
+            if r == 0 {
+                shade_k = 0.72
+                if i == 0 { px -= 0.008 * s }
+            }
+            if r == 1 {
+                // Upper lip / sunken cheeks.
+                if i == 0 {
+                    px += 0.011 * s
+                    shade_k = 0.94
+                }
+                if i == 1 || i == 11 {
+                    px -= 0.008 * s
+                    shade_k = 0.78
+                }
+                if i == 2 || i == 10 { shade_k = 0.88 }
+            }
+            if r == 2 {
+                // Sculpted nose tip & cheekbones.
+                if i == 0 {
+                    px += 0.025 * s
+                    py -= 0.004
+                    shade_k = 1.06
+                }
+                if i == 1 || i == 11 {
+                    px -= 0.006 * s
+                    shade_k = 0.74
+                }
+                if i == 2 || i == 10 {
+                    px += 0.005 * s
+                    pz += if i == 2 { 0.008 * s } else { -0.008 * s }
+                    shade_k = 1.08
+                }
+            }
+            if r == 3 {
+                // Recessed orbital eye sockets & sculpted nose bridge.
+                if i == 0 {
+                    px += 0.016 * s
+                    shade_k = 1.04
+                }
+                if i == 1 || i == 11 {
+                    px -= 0.018 * s
+                    pz -= if i == 1 { 0.006 * s } else { -0.006 * s }
+                    shade_k = 0.42
+                }
+                if i == 2 || i == 10 {
+                    px -= 0.004 * s
+                    shade_k = 0.86
+                }
+            }
+            if r == 4 {
+                // Overhanging brow ridge.
+                if i == 0 {
+                    px += (0.004 + b.brow) * s
+                    shade_k = 1.06
+                }
+                if i == 1 || i == 11 {
+                    px += b.brow * s
+                    shade_k = 1.08
+                }
+                if i == 2 || i == 10 { shade_k = 0.96 }
+            }
+            if r == 5 { shade_k = 0.94 }
+            pts.push(v3(px, py, pz))
+            cols.push(shade(base_c, shade_k))
+        }
+    }
+    zmb_grid(mut m, pts, cols, 6, n, 0, true, true, -0.010, 0.026 * s, SKIN, tagged(Z_HEAD, ZG_SKIN))
+
+    // Sculpted ears.
+    let ear_pen: Pen = zmb_skin(Z_HEAD, 0.88)
+    for k in [-1.0f32, 1.0] {
+        let z0: f32 = k * 0.084 * s
+        let z1: f32 = k * 0.106 * s
+        let lo_z: f32 = std.f32.min(z0, z1)
+        let hi_z: f32 = std.f32.max(z0, z1)
+        m.hexa([
+            v3(-0.018 * s, 1.618, lo_z), v3(0.016 * s, 1.622, lo_z),
+            v3(-0.024 * s, 1.674, lo_z), v3(0.014 * s, 1.670, lo_z),
+            v3(-0.018 * s, 1.618, hi_z), v3(0.016 * s, 1.622, hi_z),
+            v3(-0.024 * s, 1.674, hi_z), v3(0.014 * s, 1.670, hi_z),
+        ], 0.0, ear_pen)
+    }
+
+    // Dark recessed orbital liners + smaller menacing deeply-set glowing eyes.
+    let liner: Pen = zmb_fixed(rgb(32, 34, 32), MATTE, Z_HEAD)
+    let eye_pen: Pen = zmb_fixed(rgb(176, 255, 214), GLOW, Z_HEAD)
+    for k in [-1.0f32, 1.0] {
+        let ez: f32 = k * 0.039 * s
+        let ex: f32 = 0.095 * s
+        m.quad_out(
+            v3(ex - 0.008, 1.644, ez - 0.020 * s), v3(ex - 0.008, 1.644, ez + 0.020 * s),
+            v3(ex - 0.004, 1.672, ez + 0.018 * s), v3(ex - 0.004, 1.672, ez - 0.018 * s),
+            v3(1.0, 0.0, k * 0.25), liner
+        )
+        m.ball(v3(ex + 0.002, 1.658, ez), v3(0.011 * s, 0.0085 * s, 0.012 * s), 4, 2, true, eye_pen)
+    }
+
+    // Dark upper mouth interior & upper teeth (on Z_HEAD).
+    let mouth_pen: Pen = zmb_fixed(rgb(34, 16, 20), MATTE, Z_HEAD)
+    let tooth_pen: Pen = zmb_fixed(rgb(214, 206, 182), MATTE, Z_HEAD)
+    m.quad_out(
+        v3(0.098 * s, 1.560, -0.038 * s), v3(0.098 * s, 1.560, 0.038 * s),
+        v3(0.106 * s, 1.596, 0.042 * s), v3(0.106 * s, 1.596, -0.042 * s),
+        v3(1.0, 0.0, 0.0), mouth_pen
+    )
     for k in 0..3u32 {
-        let z: f32 = -0.03 + k.to_f32() * 0.03
-        m.face(v3(0.128, 1.533, z + 0.011), v3(0.128, 1.533, z - 0.011), v3(0.128, 1.562, z), mdl_cloth(Z_BONE, Z_JAW))
+        let tz: f32 = (-0.022 + k.to_f32() * 0.022) * s
+        zmb_tri_out(mut m,
+            v3(0.111 * s, 1.594, tz - 0.008 * s),
+            v3(0.111 * s, 1.594, tz + 0.008 * s),
+            v3(0.112 * s, 1.573, tz),
+            v3(1.0, 0.0, 0.0), tooth_pen
+        )
     }
-    for k in [-1.0f32, 1.0] {
-        let z: f32 = k * 0.042
-        m.quad(v3(0.126, 1.632, z + 0.033), v3(0.126, 1.632, z - 0.033), v3(0.123, 1.686, z - 0.03 + k * 0.008), v3(0.123, 1.686, z + 0.03 + k * 0.008), mdl_cloth(shade(Z_SKIN_DARK, 0.4), Z_HEAD))
+
+    // Articulated sculpted U-shaped jaw (Z_JAW) pivoting around (Z_JAW_X, Z_JAW_Y, 0).
+    let jpts: Vec<V3> = []
+    let jcols: Vec<u32> = []
+    let jn: u32 = 8
+    let jys: [f32; 3] = [1.518, 1.548, 1.584]
+    let jcxs: [f32; 3] = [0.056 * s, 0.050 * s, 0.042 * s]
+    let jrxs: [f32; 3] = [0.052 * s, 0.068 * s, 0.066 * s]
+    let jrzs: [f32; 3] = [0.040 * s, 0.058 * s, 0.066 * s]
+    for r in 0..3u32 {
+        let ru: u64 = r.to_u64()
+        for i in 0..jn {
+            let t: f32 = i.to_f32() / jn.to_f32() * std.f32.TAU
+            let ct: f32 = t.cos()
+            let st: f32 = t.sin()
+            let px: f32 = jcxs[ru] + jrxs[ru] * ct
+            let pz: f32 = jrzs[ru] * st
+            // Chin projects slightly forward on i == 0; taper cheeks softly on Variant 3.
+            if i == 0 && r == 0 { px += 0.010 * s }
+            if b.kind == 3 { pz *= 0.88 }
+            let sk: f32 = if r == 0 { 0.72 } else if r == 1 { 0.84 } else { 0.78 }
+            jpts.push(v3(px, jys[ru], pz))
+            jcols.push(shade(base_c, sk))
+        }
     }
-    mdl_eyes(mut m, 0.13, 0.027)
-    // Hard hat.
-    let hat: Pen = Pen { color: Z_HARDHAT, mat: METAL, part: Z_HAT }
-    m.loft([[0.025, 1.70, 0.16, 0.135, 0.0], [0.01, 1.712, 0.128, 0.114, 0.0], [0.005, 1.775, 0.105, 0.095, 0.0], [0.0, 1.805, 0.05, 0.048, 0.0]], 8, 0, true, hat)
+    zmb_grid(mut m, jpts, jcols, 3, jn, 0, true, false, -0.008, 0.0, SKIN, tagged(Z_JAW, ZG_SKIN))
+
+    // Lower mouth floor & jagged lower teeth (on Z_JAW).
+    m.quad_out(
+        v3(0.050 * s, 1.564, -0.036 * s), v3(0.050 * s, 1.564, 0.036 * s),
+        v3(0.104 * s, 1.562, 0.032 * s), v3(0.104 * s, 1.562, -0.032 * s),
+        v3(0.0, 1.0, 0.0), zmb_fixed(rgb(36, 16, 20), MATTE, Z_JAW)
+    )
+    let ltooth: Pen = zmb_fixed(rgb(214, 206, 182), MATTE, Z_JAW)
+    for k in 0..3u32 {
+        let tz: f32 = (-0.022 + k.to_f32() * 0.022) * s
+        zmb_tri_out(mut m,
+            v3(0.112 * s, 1.554, tz + 0.008 * s),
+            v3(0.112 * s, 1.554, tz - 0.008 * s),
+            v3(0.113 * s, 1.576, tz),
+            v3(1.0, 0.0, 0.0), ltooth
+        )
+    }
+
+    // Jaw facial hair (moves cleanly with Z_JAW and matches ZG_HAIR color even when wearing headgear!).
+    if b.kind == 0 {
+        // Scruffy chin goatee.
+        m.hexa([
+            v3(0.068 * s, 1.504, -0.024 * s), v3(0.118 * s, 1.502, -0.020 * s),
+            v3(0.072 * s, 1.546, -0.032 * s), v3(0.122 * s, 1.546, -0.026 * s),
+            v3(0.068 * s, 1.504, 0.024 * s), v3(0.118 * s, 1.502, 0.020 * s),
+            v3(0.072 * s, 1.546, 0.032 * s), v3(0.122 * s, 1.546, 0.026 * s),
+        ], 0.0, zmb_hair_pen(Z_JAW, 0.86))
+    } else if b.kind == 1 {
+        // Full thick sculpted miner beard on Variant 1.
+        zmb_loft(mut m, [
+            [0.068 * s, 1.482, 0.044 * s, 0.042 * s, 0.0],
+            [0.060 * s, 1.524, 0.068 * s, 0.066 * s, 0.0],
+            [0.046 * s, 1.574, 0.066 * s, 0.070 * s, 0.0],
+        ], 8, 0, false, true, false, -0.012, 0.0, zmb_hair_pen(Z_JAW, 0.84))
+    }
+}
+
+priv fn zmb_arms(mut m: Mesh, b: ZBuild) {
     for s in 0..2u32 {
         let k: f32 = if s == 0 { -1.0 } else { 1.0 }
         let uarm: u32 = if s == 0 { Z_UARM_L } else { Z_UARM_R }
         let larm: u32 = if s == 0 { Z_LARM_L } else { Z_LARM_R }
+        let sz: f32 = k * b.arm_z
+        let ez: f32 = k * b.elbow_z
+        let wz: f32 = k * (b.elbow_z + 0.015)
+
+        // Sleeve configuration per variant:
+        // V0: left torn bare arm, right work-shirt sleeve rolled to mid-forearm.
+        // V1: both heavy long jacket sleeves down to cuffs.
+        // V2: short torn flannel sleeves on upper arm only, bare muscular forearms.
+        // V3: fitted jacket sleeves (left full length, right rolled slightly above wrist).
+        let uarm_sleeved: bool = !(b.kind == 0 && s == 0)
+        let larm_sleeved: bool = b.kind == 1 || (b.kind == 3 && s == 0)
+        let upen: Pen = if uarm_sleeved { zmb_top(uarm, 0.96) } else { zmb_skin(uarm, 0.96) }
+        let lpen: Pen = if larm_sleeved { zmb_top(larm, 0.92) } else { zmb_skin(larm, 0.94) }
+
+        // Upper arm with rounded deltoid cap tucking cleanly into shoulder socket.
+        zmb_loft(mut m, [
+            [0.0, 1.105, b.uarm_r * 0.80, b.uarm_r * 0.78, ez],
+            [0.004, 1.285, b.uarm_r * 1.02, b.uarm_r * 0.96, k * (b.arm_z + b.elbow_z) * 0.5],
+            [0.0, 1.430, b.uarm_r * 1.08, b.uarm_r * 1.04, sz],
+        ], 8, 0, false, false, true, 0.0, 0.048, upen)
+
+        // Forearm with elbow ball overlap & muscular brachioradialis taper to wrist.
+        zmb_loft(mut m, [
+            [0.004, 0.852, b.larm_r * 0.64, b.larm_r * 0.60, wz],
+            [0.008, 1.025, b.larm_r * 1.04, b.larm_r * 0.96, k * (b.elbow_z + 0.008)],
+            [0.0, 1.148, b.larm_r * 0.94, b.larm_r * 0.90, ez],
+        ], 8, 0, false, false, true, 0.0, 0.022, lpen)
+
+        // Rolled / hemmed sleeve cuff detail.
+        if b.kind == 0 && s == 1 {
+            // Rolled cuff near upper forearm.
+            zmb_loft(mut m, [
+                [0.008, 1.055, b.larm_r * 1.14, b.larm_r * 1.10, k * (b.elbow_z + 0.006)],
+                [0.004, 1.132, b.larm_r * 1.12, b.larm_r * 1.08, ez],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_top(larm, 0.82))
+        } else if b.kind == 1 {
+            // Heavy jacket wrist cuffs.
+            zmb_loft(mut m, [
+                [0.004, 0.858, b.larm_r * 0.82, b.larm_r * 0.78, wz],
+                [0.006, 0.905, b.larm_r * 0.88, b.larm_r * 0.84, wz],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_top(larm, 0.76))
+        } else if b.kind == 2 {
+            // Torn short-sleeve hems mid-bicep.
+            zmb_loft(mut m, [
+                [0.004, 1.245, b.uarm_r * 1.14, b.uarm_r * 1.10, k * (b.arm_z + b.elbow_z) * 0.5],
+                [0.004, 1.288, b.uarm_r * 1.12, b.uarm_r * 1.08, k * (b.arm_z + b.elbow_z) * 0.5],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_top(uarm, 0.82))
+        } else if b.kind == 3 {
+            let cy: f32 = if s == 0 { 0.865 } else { 0.945 }
+            let cr: f32 = if s == 0 { b.larm_r * 0.84 } else { b.larm_r * 1.02 }
+            zmb_loft(mut m, [
+                [0.005, cy, cr, cr * 0.96, wz],
+                [0.006, cy + 0.044, cr * 1.04, cr, wz],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_top(larm, 0.80))
+        }
+
+        // Sculpted hand: palm, curled finger grip, and distinct opposable thumb.
+        let hs: f32 = b.larm_r / 0.045
+        let hpen: Pen = zmb_skin(larm, 0.92)
+        let fpen: Pen = zmb_skin(larm, 0.80)
+        let pw: f32 = 0.022 * hs
+        // Palm block.
+        m.hexa([
+            v3(-0.022 * hs, 0.775, wz - pw), v3(0.036 * hs, 0.780, wz - pw),
+            v3(-0.024 * hs, 0.860, wz - pw * 0.85), v3(0.028 * hs, 0.860, wz - pw * 0.85),
+            v3(-0.022 * hs, 0.775, wz + pw), v3(0.036 * hs, 0.780, wz + pw),
+            v3(-0.024 * hs, 0.860, wz + pw * 0.85), v3(0.028 * hs, 0.860, wz + pw * 0.85),
+        ], 0.0, hpen)
+        // Curled fingers angled forward/inward to form a natural fist/claw.
+        let fg_in: f32 = k * (-0.010 * hs)
+        m.hexa([
+            v3(0.004 * hs, 0.722, wz + fg_in - pw * 0.92), v3(0.048 * hs, 0.732, wz + fg_in - pw * 0.92),
+            v3(-0.014 * hs, 0.782, wz - pw * 0.95), v3(0.036 * hs, 0.785, wz - pw * 0.95),
+            v3(0.004 * hs, 0.722, wz + fg_in + pw * 0.92), v3(0.048 * hs, 0.732, wz + fg_in + pw * 0.92),
+            v3(-0.014 * hs, 0.782, wz + pw * 0.95), v3(0.036 * hs, 0.785, wz + pw * 0.95),
+        ], 0.0, fpen)
+        // Opposable thumb on the medial (-k) side, locking forward over the grip.
+        let tz0: f32 = wz - k * pw * 0.45
+        let tz1: f32 = wz - k * pw * 1.45
+        let t_lo: f32 = std.f32.min(tz0, tz1)
+        let t_hi: f32 = std.f32.max(tz0, tz1)
+        m.hexa([
+            v3(0.014 * hs, 0.766, t_lo), v3(0.056 * hs, 0.770, t_lo),
+            v3(0.008 * hs, 0.822, t_lo), v3(0.044 * hs, 0.818, t_lo),
+            v3(0.014 * hs, 0.766, t_hi), v3(0.056 * hs, 0.770, t_hi),
+            v3(0.008 * hs, 0.822, t_hi), v3(0.044 * hs, 0.818, t_hi),
+        ], 0.0, fpen)
+
+        // Glowstick (Z_STICK) gripped cleanly inside the right fist!
+        if s == 1 {
+            m.cyl(
+                v3(0.028 * hs, 0.855, wz),
+                v3(0.044 * hs, 0.455, wz + 0.012),
+                0.018, 0.018, 6, true,
+                zmb_fixed(rgb(255, 255, 255), GLOW, Z_STICK)
+            )
+        }
+    }
+}
+
+priv fn zmb_legs_boots(mut m: Mesh, b: ZBuild) {
+    let sole_pen_l: Pen = zmb_fixed(rgb(26, 24, 24), RUBBER, Z_FOOT_L)
+    let sole_pen_r: Pen = zmb_fixed(rgb(26, 24, 24), RUBBER, Z_FOOT_R)
+    for s in 0..2u32 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
         let uleg: u32 = if s == 0 { Z_ULEG_L } else { Z_ULEG_R }
         let lleg: u32 = if s == 0 { Z_LLEG_L } else { Z_LLEG_R }
-        // One sleeve torn away.
-        let sleeve: Pen = if s == 0 { mdl_skin(uarm) } else { mdl_cloth(Z_SHIRT, uarm) }
-        m.loft([
-            [0.0, 1.11, 0.042, 0.042, k * 0.27], [0.0, 1.30, 0.054, 0.052, k * 0.258], [0.0, 1.48, 0.025, 0.03, k * 0.2],
-        ], 5, 0, false, sleeve)
-        m.loft([[0.0, 0.85, 0.028, 0.028, k * 0.285], [0.005, 1.02, 0.048, 0.044, k * 0.278], [0.0, 1.16, 0.042, 0.042, k * 0.268]], 5, 0, false, mdl_skin(larm))
-        // Long clawed hands.
+        let foot: u32 = if s == 0 { Z_FOOT_L } else { Z_FOOT_R }
+        let hz: f32 = k * Z_HIP_Z
+
+        // 8-sided sculpted thigh with rounded hip cap overlapping pelvis.
+        zmb_loft(mut m, [
+            [0.0, 0.478, b.thigh_r * 0.74, b.thigh_r * 0.72, hz],
+            [0.006, 0.720, b.thigh_r * 0.90, b.thigh_r * 0.88, hz],
+            [0.0, 0.955, b.thigh_r * 1.04, b.thigh_r * 1.00, k * (Z_HIP_Z - 0.008)],
+        ], 8, 0, false, false, true, 0.0, 0.025, zmb_bottom(uleg, 0.95))
+
+        // Variant 2 cargo shorts: hem cuff above knee + side cargo pockets.
+        if b.kind == 2 {
+            zmb_loft(mut m, [
+                [0.0, 0.545, b.thigh_r * 0.86, b.thigh_r * 0.84, hz],
+                [0.0, 0.585, b.thigh_r * 0.88, b.thigh_r * 0.86, hz],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_bottom(uleg, 0.78))
+            let pz0: f32 = hz + k * (b.thigh_r * 0.76)
+            let pz1: f32 = hz + k * (b.thigh_r * 1.06)
+            m.block(-0.036, 0.645, std.f32.min(pz0, pz1), 0.038, 0.775, std.f32.max(pz0, pz1), 0.0, zmb_bottom(uleg, 0.84))
+        }
+
+        // 8-sided sculpted lower leg / calf with gastrocnemius swell at back (-x) and knee cap.
+        let bare_shin: bool = b.kind == 2 || (b.kind == 0 && s == 1)
+        let shin_pen: Pen = if bare_shin { zmb_skin(lleg, 0.90) } else { zmb_bottom(lleg, 0.90) }
+        zmb_loft(mut m, [
+            [0.0, 0.088, b.shin_r * 0.76, b.shin_r * 0.74, hz],
+            [-0.012, 0.345, b.shin_r * 1.08, b.shin_r * 0.98, hz],
+            [0.004, 0.525, b.shin_r * 0.96, b.shin_r * 0.94, hz],
+        ], 8, 0, false, false, true, 0.0, 0.022, shin_pen)
+
+        // Per-variant lower-leg details: hi-vis ankle bands, knee pads, sock cuffs, or torn shin bone.
+        if b.kind == 0 {
+            if s == 0 {
+                // Intact left work trouser leg with crisp retro-reflective ankle band.
+                zmb_loft(mut m, [
+                    [-0.004, 0.175, b.shin_r * 0.96, b.shin_r * 0.92, hz],
+                    [-0.008, 0.228, b.shin_r * 1.02, b.shin_r * 0.97, hz],
+                ], 8, 0, false, false, false, 0.0, 0.0, zmb_reflect(lleg))
+            } else {
+                // Ripped right pant cuff at knee + subtle exposed bone patch on shin.
+                zmb_loft(mut m, [
+                    [0.0, 0.455, b.shin_r * 1.06, b.shin_r * 1.04, hz],
+                    [0.004, 0.515, b.shin_r * 1.05, b.shin_r * 1.03, hz],
+                ], 8, 0, false, false, false, 0.0, 0.0, zmb_bottom(lleg, 0.80))
+                m.quad_out(
+                    v3(b.shin_r * 0.98, 0.225, hz - 0.016), v3(b.shin_r * 1.00, 0.225, hz + 0.016),
+                    v3(b.shin_r * 1.02, 0.395, hz + 0.018), v3(b.shin_r * 1.00, 0.395, hz - 0.018),
+                    v3(1.0, 0.0, 0.0), zmb_fixed(rgb(206, 198, 176), MATTE, lleg)
+                )
+            }
+        } else if b.kind == 1 {
+            // Heavy miner knee pads + wide retro-reflective trouser bands.
+            m.block(0.032, 0.445, hz - 0.044, b.shin_r * 1.18, 0.548, hz + 0.044, 0.0, zmb_fixed(rgb(36, 38, 42), RUBBER, lleg))
+            zmb_loft(mut m, [
+                [-0.004, 0.180, b.shin_r * 0.98, b.shin_r * 0.94, hz],
+                [-0.009, 0.240, b.shin_r * 1.05, b.shin_r * 1.00, hz],
+            ], 8, 0, false, false, false, 0.0, 0.0, zmb_reflect(lleg))
+        } else if b.kind == 2 {
+            // Thick ribbed work socks above boots on bare-calved pit worker.
+            zmb_loft(mut m, [
+                [0.0, 0.130, b.shin_r * 0.86, b.shin_r * 0.84, hz],
+                [-0.004, 0.195, b.shin_r * 0.92, b.shin_r * 0.90, hz],
+            ], 6, 0, false, false, false, 0.0, 0.0, zmb_fixed(rgb(176, 172, 162), CLOTH, lleg))
+        } else {
+            // Variant 3: crisp sleek reflective ankle/calf bands on fitted trousers.
+            zmb_loft(mut m, [
+                [-0.004, 0.175, b.shin_r * 0.96, b.shin_r * 0.92, hz],
+                [-0.008, 0.224, b.shin_r * 1.02, b.shin_r * 0.97, hz],
+            ], 8, 0, false, false, false, 0.0, 0.0, zmb_reflect(lleg))
+        }
+
+        // Articulated steel-cap work boot (Z_FOOT_L / Z_FOOT_R), standing cleanly on y = 0.0
+        // and pivoting smoothly around (Z_ANKLE_X, Z_ANKLE_Y, ±Z_HIP_Z).
+        let sole_pen: Pen = if s == 0 { sole_pen_l } else { sole_pen_r }
+        let boot_pen: Pen = zmb_fixed(rgb(44, 36, 32), CLOTH, foot)
+        let cap_pen: Pen = zmb_fixed(rgb(60, 54, 50), METAL, foot)
+        let collar_pen: Pen = zmb_fixed(rgb(34, 28, 26), CLOTH, foot)
+        let bw: f32 = b.boot_w
+        let bh: f32 = b.boot_h
+        // Thick lugged rubber outsole touching y = 0.0.
         m.hexa([
-            v3(-0.02, 0.75, k * 0.287 - 0.028), v3(0.045, 0.76, k * 0.287 - 0.028), v3(-0.028, 0.86, k * 0.285 - 0.02), v3(0.028, 0.86, k * 0.285 - 0.02),
-            v3(-0.02, 0.75, k * 0.287 + 0.028), v3(0.045, 0.76, k * 0.287 + 0.028), v3(-0.028, 0.86, k * 0.285 + 0.02), v3(0.028, 0.86, k * 0.285 + 0.02),
-        ], 0.0, mdl_skin(larm))
-        let claw: Pen = mdl_cloth(Z_SKIN_DARK, larm)
-        for c in 0..2u32 {
-            let z: f32 = k * 0.287 + if c == 0 { -0.022 } else { 0.022 }
-            m.face(v3(0.01, 0.765, z - 0.014), v3(0.075, 0.68, z), v3(0.04, 0.775, z + 0.014), claw)
-            m.face(v3(0.04, 0.775, z + 0.014), v3(0.075, 0.68, z), v3(0.01, 0.765, z - 0.014), claw)
-        }
-        if s == 1 {
-            m.cyl(v3(0.02, 0.86, 0.287), v3(0.03, 0.47, 0.3), 0.022, 0.022, 4, false, Pen { color: 0xffffffff, mat: GLOW, part: Z_STICK })
-        }
-        m.loft([
-            [0.0, 0.48, 0.062, 0.062, k * Z_HIP_Z], [0.0, 0.72, 0.072, 0.072, k * Z_HIP_Z], [0.0, 0.97, 0.088, 0.085, k * 0.095],
-        ], 6, 0, false, mdl_cloth(Z_PANTS, uleg))
-        // The right trouser leg is ripped to the shin.
-        let shin: Pen = if s == 1 { mdl_skin(lleg) } else { mdl_cloth(Z_PANTS, lleg) }
-        m.loft([[0.0, 0.14, 0.052, 0.052, k * Z_HIP_Z], [-0.012, 0.38, 0.064, 0.058, k * Z_HIP_Z], [0.0, 0.54, 0.06, 0.06, k * Z_HIP_Z]], 6, 0, true, shin)
-        if s == 1 {
-            m.quad(v3(0.062, 0.24, 0.092), v3(0.064, 0.24, 0.128), v3(0.064, 0.42, 0.132), v3(0.062, 0.42, 0.088), mdl_cloth(Z_BONE, lleg))
-        }
-        let z: f32 = k * Z_HIP_Z
+            v3(Z_HEEL_X, 0.0, hz - bw), v3(Z_TOE_X, 0.0, hz - bw * 0.88),
+            v3(Z_HEEL_X - 0.003, bh, hz - bw * 1.02), v3(Z_TOE_X + 0.002, bh, hz - bw * 0.90),
+            v3(Z_HEEL_X, 0.0, hz + bw), v3(Z_TOE_X, 0.0, hz + bw * 0.88),
+            v3(Z_HEEL_X - 0.003, bh, hz + bw * 1.02), v3(Z_TOE_X + 0.002, bh, hz + bw * 0.90),
+        ], 0.0, sole_pen)
+        // Boot vamp / midfoot leather body.
         m.hexa([
-            v3(Z_HEEL_X, 0.0, z - 0.052), v3(Z_TOE_X, 0.0, z - 0.045), v3(-0.058, 0.16, z - 0.056), v3(0.055, 0.14, z - 0.056),
-            v3(Z_HEEL_X, 0.0, z + 0.052), v3(Z_TOE_X, 0.0, z + 0.045), v3(-0.058, 0.16, z + 0.056), v3(0.055, 0.14, z + 0.056),
-        ], 0.0, mdl_cloth(Z_BOOT, lleg))
+            v3(Z_HEEL_X + 0.004, bh, hz - bw * 0.96), v3(0.095, bh, hz - bw * 0.92),
+            v3(-0.062, 0.098, hz - bw * 0.94), v3(0.072, 0.082, hz - bw * 0.84),
+            v3(Z_HEEL_X + 0.004, bh, hz + bw * 0.96), v3(0.095, bh, hz + bw * 0.92),
+            v3(-0.062, 0.098, hz + bw * 0.94), v3(0.072, 0.082, hz + bw * 0.84),
+        ], 0.0, boot_pen)
+        // Bulbous steel toe cap.
+        m.hexa([
+            v3(0.085, bh, hz - bw * 0.90), v3(Z_TOE_X - 0.002, bh, hz - bw * 0.78),
+            v3(0.068, 0.082, hz - bw * 0.82), v3(Z_TOE_X - 0.018, 0.064, hz - bw * 0.64),
+            v3(0.085, bh, hz + bw * 0.90), v3(Z_TOE_X - 0.002, bh, hz + bw * 0.78),
+            v3(0.068, 0.082, hz + bw * 0.82), v3(Z_TOE_X - 0.018, 0.064, hz + bw * 0.64),
+        ], 0.0, cap_pen)
+        // Padded ankle collar & front laced tongue overlapping lower shin cuff cleanly.
+        let cw: f32 = b.shin_r * 0.92
+        m.hexa([
+            v3(-0.056, 0.088, hz - cw), v3(0.054, 0.076, hz - cw * 0.94),
+            v3(-0.050, 0.145, hz - cw * 0.96), v3(0.048, 0.138, hz - cw * 0.92),
+            v3(-0.056, 0.088, hz + cw), v3(0.054, 0.076, hz + cw * 0.94),
+            v3(-0.050, 0.145, hz + cw * 0.96), v3(0.048, 0.138, hz + cw * 0.92),
+        ], 0.0, collar_pen)
+        // Subtle reflective heel strip on work boot.
+        m.quad_out(
+            v3(Z_HEEL_X + 0.002, bh + 0.010, hz - 0.016), v3(Z_HEEL_X + 0.002, bh + 0.010, hz + 0.016),
+            v3(-0.064, 0.086, hz + 0.016), v3(-0.064, 0.086, hz - 0.016),
+            v3(-1.0, 0.0, 0.0), zmb_reflect(foot)
+        )
+    }
+}
+
+priv fn zmb_vest(mut m: Mesh, b: ZBuild) {
+    let hv: Pen = zmb_hivis(Z_VEST, 1.0)
+    let rf: Pen = zmb_reflect(Z_VEST)
+    let wx: f32 = b.waist_rx + 0.016
+    let wz: f32 = b.waist_rz + 0.018
+    let cx: f32 = b.chest_rx + 0.026 + b.bust * 1.15
+    let cz: f32 = b.chest_rz + 0.022
+    let sx: f32 = b.shld_rx + 0.018
+    let sz: f32 = b.shld_rz + 0.018
+
+    if b.kind == 0 || b.kind == 3 {
+        // Classic open-front mine hi-vis safety vest (tailored & cinched on Variant 3).
+        zmb_loft(mut m, [
+            [0.002, 1.095, wx, wz, 0.0],
+            [0.014, 1.315, cx, cz, 0.0],
+            [0.004, 1.462, sx, sz, 0.0],
+        ], 10, 1, true, false, false, 0.0, 0.0, hv)
+        // Dual horizontal retro-reflective safety bands wrapping waist & mid-torso.
+        let r1x: f32 = std.f32.lerp(wx, cx, 0.25) + 0.004
+        let r1z: f32 = std.f32.lerp(wz, cz, 0.25) + 0.004
+        let r2x: f32 = std.f32.lerp(wx, cx, 0.68) + 0.004
+        let r2z: f32 = std.f32.lerp(wz, cz, 0.68) + 0.004
+        zmb_loft(mut m, [
+            [0.005, 1.135, r1x, r1z, 0.0],
+            [0.008, 1.178, r1x + 0.005, r1z + 0.005, 0.0],
+        ], 10, 1, true, false, false, 0.0, 0.0, rf)
+        zmb_loft(mut m, [
+            [0.010, 1.240, r2x, r2z, 0.0],
+            [0.013, 1.283, r2x + 0.005, r2z + 0.004, 0.0],
+        ], 10, 1, true, false, false, 0.0, 0.0, rf)
+        // Vertical front & back shoulder reflective strips offset cleanly outside the vest surface.
+        let fx_lo: f32 = 0.013 + r2x * 0.88 + 0.009
+        let fx_hi: f32 = 0.004 + sx * 0.90 + 0.009
+        let bx_lo: f32 = 0.013 - r2x * 0.88 - 0.009
+        let bx_hi: f32 = 0.004 - sx * 0.90 - 0.009
+        for side in [-1.0f32, 1.0] {
+            let fz: f32 = side * (cz * 0.46)
+            let sz_s: f32 = side * (sz * 0.42)
+            m.quad_out(
+                v3(fx_lo, 1.280, fz - 0.020), v3(fx_lo, 1.280, fz + 0.020),
+                v3(fx_hi, 1.458, sz_s + 0.020), v3(fx_hi, 1.458, sz_s - 0.020),
+                v3(1.0, 0.25, side * 0.3), rf
+            )
+            m.quad_out(
+                v3(bx_lo, 1.280, fz - 0.020), v3(bx_lo, 1.280, fz + 0.020),
+                v3(bx_hi, 1.458, sz_s + 0.020), v3(bx_hi, 1.458, sz_s - 0.020),
+                v3(-1.0, 0.25, side * 0.3), rf
+            )
+        }
+    } else if b.kind == 1 {
+        // Variant 1: Heavy hi-vis jacket yoke & lower waist safety wrap with full-circumference reflective bands.
+        zmb_loft(mut m, [
+            [0.006, 1.075, wx, wz, 0.0],
+            [0.012, 1.200, std.f32.lerp(wx, cx, 0.52), std.f32.lerp(wz, cz, 0.52), 0.0],
+        ], 10, 0, true, false, false, 0.0, 0.0, hv)
+        zmb_loft(mut m, [
+            [0.014, 1.320, cx, cz, 0.0],
+            [0.004, 1.468, sx, sz, 0.0],
+        ], 10, 0, true, false, false, 0.0, 0.0, hv)
+        zmb_loft(mut m, [
+            [0.008, 1.115, wx + 0.008, wz + 0.008, 0.0],
+            [0.010, 1.168, wx + 0.012, wz + 0.011, 0.0],
+        ], 10, 0, true, false, false, 0.0, 0.0, rf)
+        zmb_loft(mut m, [
+            [0.012, 1.345, cx + 0.005, cz + 0.005, 0.0],
+            [0.009, 1.396, std.f32.lerp(cx, sx, 0.45) + 0.006, std.f32.lerp(cz, sz, 0.45) + 0.005, 0.0],
+        ], 10, 0, true, false, false, 0.0, 0.0, rf)
+    } else {
+        // Variant 2: Lightweight hi-vis X-back / H-front pit safety harness hugging chest & back cleanly!
+        zmb_loft(mut m, [
+            [0.002, 1.090, wx + 0.004, wz + 0.004, 0.0],
+            [0.004, 1.148, wx + 0.006, wz + 0.006, 0.0],
+        ], 8, 0, true, false, false, 0.0, 0.0, hv)
+        zmb_loft(mut m, [
+            [0.003, 1.106, wx + 0.009, wz + 0.009, 0.0],
+            [0.004, 1.136, wx + 0.010, wz + 0.010, 0.0],
+        ], 8, 0, true, false, false, 0.0, 0.0, rf)
+        // 2-segment contoured front H-straps and diagonal X-back straps clearing chest & spine.
+        let mid_fx: f32 = b.chest_rx + 0.028
+        let mid_bx: f32 = 0.0 - b.chest_rx - 0.016
+        for side in [-1.0f32, 1.0] {
+            let fz: f32 = side * 0.092
+            let sz_s: f32 = side * 0.106
+            m.beam(v3(wx + 0.010, 1.132, fz), v3(mid_fx, 1.308, fz * 1.04), 0.042, 0.014, 0.0, hv)
+            m.beam(v3(mid_fx, 1.308, fz * 1.04), v3(sx + 0.008, 1.474, sz_s), 0.042, 0.014, 0.0, hv)
+            m.quad_out(
+                v3(mid_fx + 0.009, 1.308, fz * 1.04 - 0.014), v3(mid_fx + 0.009, 1.308, fz * 1.04 + 0.014),
+                v3(sx + 0.017, 1.470, sz_s + 0.014), v3(sx + 0.017, 1.470, sz_s - 0.014),
+                v3(1.0, 0.15, 0.0), rf
+            )
+            // Back diagonal X-straps crossing center spine.
+            m.beam(v3(0.0 - wx - 0.010, 1.135, 0.0 - fz), v3(mid_bx, 1.305, 0.0), 0.040, 0.014, 0.0, hv)
+            m.beam(v3(mid_bx, 1.305, 0.0), v3(0.0 - sx - 0.006, 1.472, sz_s), 0.040, 0.014, 0.0, hv)
+            m.quad_out(
+                v3(mid_bx - 0.009, 1.305, -0.014), v3(mid_bx - 0.009, 1.305, 0.014),
+                v3(0.0 - sx - 0.015, 1.468, sz_s + 0.014), v3(0.0 - sx - 0.015, 1.468, sz_s - 0.014),
+                v3(-1.0, 0.15, 0.0), rf
+            )
+        }
+    }
+}
+
+priv fn zmb_hat(mut m: Mesh, b: ZBuild) {
+    let s: f32 = b.head_s
+    if b.kind == 0 || b.kind == 3 {
+        // Mine hard hat with brim peak, central stiffening crest, and front cap-lamp LED.
+        let shell: Pen = zmb_hat_pen(Z_HAT, METAL, 1.0)
+        let crest: Pen = zmb_hat_pen(Z_HAT, METAL, 0.90)
+        zmb_loft(mut m, [
+            [0.022 * s, 1.694, 0.156 * s, 0.128 * s, 0.0],
+            [0.006 * s, 1.712, 0.122 * s, 0.108 * s, 0.0],
+            [0.002 * s, 1.772, 0.102 * s, 0.092 * s, 0.0],
+            [0.0, 1.806, 0.056 * s, 0.052 * s, 0.0],
+        ], 10, 0, false, true, true, 0.0, 0.016 * s, shell)
+        // Top stiffening ridge.
+        m.hexa([
+            v3(-0.088 * s, 1.788, -0.016 * s), v3(0.096 * s, 1.784, -0.016 * s),
+            v3(-0.072 * s, 1.832, -0.011 * s), v3(0.076 * s, 1.826, -0.011 * s),
+            v3(-0.088 * s, 1.788, 0.016 * s), v3(0.096 * s, 1.784, 0.016 * s),
+            v3(-0.072 * s, 1.832, 0.011 * s), v3(0.076 * s, 1.826, 0.011 * s),
+        ], 0.0, crest)
+        // Front cap-lamp bracket + glowing LED lens.
+        m.block(0.106 * s, 1.724, -0.024 * s, 0.146 * s, 1.766, 0.024 * s, 0.0, zmb_fixed(rgb(42, 46, 52), METAL, Z_HAT))
+        m.quad_out(
+            v3(0.148 * s, 1.732, -0.016 * s), v3(0.148 * s, 1.732, 0.016 * s),
+            v3(0.148 * s, 1.758, 0.016 * s), v3(0.148 * s, 1.758, -0.016 * s),
+            v3(1.0, 0.0, 0.0), zmb_fixed(rgb(255, 244, 206), GLOW, Z_HAT)
+        )
+    } else if b.kind == 1 {
+        // Variant 1: Chunky ribbed cuffed mine beanie + elastic headlamp strap & glowing LED.
+        let beanie: Pen = zmb_hat_pen(Z_HAT, CLOTH, 0.94)
+        zmb_loft(mut m, [
+            [0.002 * s, 1.696, 0.122 * s, 0.110 * s, 0.0],
+            [0.000 * s, 1.732, 0.124 * s, 0.112 * s, 0.0],
+            [-0.004 * s, 1.776, 0.104 * s, 0.095 * s, 0.0],
+            [-0.010 * s, 1.814, 0.054 * s, 0.052 * s, 0.0],
+        ], 10, 0, false, false, true, 0.0, 0.018 * s, beanie)
+        // Elastic headlamp band around cuff + front LED housing.
+        zmb_loft(mut m, [
+            [0.002 * s, 1.706, 0.127 * s, 0.114 * s, 0.0],
+            [0.001 * s, 1.726, 0.127 * s, 0.114 * s, 0.0],
+        ], 10, 0, false, false, false, 0.0, 0.0, zmb_fixed(rgb(36, 38, 42), CLOTH, Z_HAT))
+        m.block(0.116 * s, 1.700, -0.026 * s, 0.148 * s, 1.736, 0.026 * s, 0.0, zmb_fixed(rgb(48, 52, 58), METAL, Z_HAT))
+        m.quad_out(
+            v3(0.150 * s, 1.708, -0.016 * s), v3(0.150 * s, 1.708, 0.016 * s),
+            v3(0.150 * s, 1.730, 0.016 * s), v3(0.150 * s, 1.730, -0.016 * s),
+            v3(1.0, 0.0, 0.0), zmb_fixed(rgb(255, 240, 198), GLOW, Z_HAT)
+        )
+    } else {
+        // Variant 2: Peaked work cap with sculpted curved visor & top button.
+        let cap: Pen = zmb_hat_pen(Z_HAT, CLOTH, 0.96)
+        let peak: Pen = zmb_hat_pen(Z_HAT, CLOTH, 0.80)
+        zmb_loft(mut m, [
+            [0.004 * s, 1.696, 0.118 * s, 0.104 * s, 0.0],
+            [0.000 * s, 1.752, 0.104 * s, 0.094 * s, 0.0],
+            [-0.006 * s, 1.786, 0.060 * s, 0.056 * s, 0.0],
+        ], 10, 0, false, false, true, 0.0, 0.014 * s, cap)
+        // Curved forward visor peak (2 angled segments).
+        m.hexa([
+            v3(0.088 * s, 1.698, -0.096 * s), v3(0.168 * s, 1.692, -0.084 * s),
+            v3(0.088 * s, 1.712, -0.096 * s), v3(0.168 * s, 1.704, -0.084 * s),
+            v3(0.088 * s, 1.698, 0.096 * s), v3(0.168 * s, 1.692, 0.084 * s),
+            v3(0.088 * s, 1.712, 0.096 * s), v3(0.168 * s, 1.704, 0.084 * s),
+        ], 0.0, peak)
+        m.hexa([
+            v3(0.162 * s, 1.692, -0.084 * s), v3(0.214 * s, 1.680, -0.052 * s),
+            v3(0.162 * s, 1.704, -0.084 * s), v3(0.214 * s, 1.690, -0.052 * s),
+            v3(0.162 * s, 1.692, 0.084 * s), v3(0.214 * s, 1.680, 0.052 * s),
+            v3(0.162 * s, 1.704, 0.084 * s), v3(0.214 * s, 1.690, 0.052 * s),
+        ], 0.0, peak)
+        m.block(-0.014 * s, 1.792, -0.012 * s, 0.008 * s, 1.808, 0.012 * s, 0.0, peak)
+    }
+}
+
+/// Hair cap with realistic anatomical hairline: high over forehead/brow (y >= 1.716),
+/// dipping cleanly down over the occiput/nape in back (y ~ 1.625).
+priv fn zmb_hair_cap(mut m: Mesh, s: f32, bulk: f32, crown_lift: f32) {
+    let n: u32 = 8
+    let base_c: u32 = zmb_c_hair()
+    let pts: Vec<V3> = []
+    let cols: Vec<u32> = []
+    for r in 0..3u32 {
+        for i in 0..n {
+            let t: f32 = i.to_f32() / n.to_f32() * std.f32.TAU
+            let ct: f32 = t.cos()
+            let st: f32 = t.sin()
+            let y: f32 = if r == 0 {
+                1.672 + 0.046 * ct
+            } else if r == 1 {
+                1.738 + 0.008 * ct
+            } else {
+                1.772
+            }
+            let cx: f32 = if r == 0 { -0.010 * s } else if r == 1 { -0.006 * s } else { -0.008 * s }
+            let rx: f32 = (if r == 0 { 0.114 } else if r == 1 { 0.110 } else { 0.068 }) * s * bulk
+            let rz: f32 = (if r == 0 { 0.102 } else if r == 1 { 0.098 } else { 0.064 }) * s * bulk
+            let sk: f32 = if r == 0 { 0.78 } else if r == 1 { 1.0 } else { 1.10 }
+            pts.push(v3(cx + rx * ct, y, rz * st))
+            cols.push(shade(base_c, sk))
+        }
+    }
+    zmb_grid(mut m, pts, cols, 3, n, 0, false, true, 0.0, crown_lift * s, CLOTH, tagged(Z_HAIR, ZG_HAIR))
+}
+
+priv fn zmb_hair(mut m: Mesh, b: ZBuild) {
+    let s: f32 = b.head_s
+    let hp: Pen = zmb_hair_pen(Z_HAIR, 1.0)
+    let hl: Pen = zmb_hair_pen(Z_HAIR, 1.14)
+
+    if b.kind == 0 {
+        // Variant 0: Messy short windblown hair + sweeping crown locks (keeps brow/eyes crisp).
+        zmb_hair_cap(mut m, s, 1.0, 0.018)
+        m.hexa([
+            v3(0.032 * s, 1.746, -0.058 * s), v3(0.116 * s, 1.714, -0.042 * s),
+            v3(0.024 * s, 1.786, -0.046 * s), v3(0.106 * s, 1.758, -0.024 * s),
+            v3(0.032 * s, 1.746, 0.018 * s), v3(0.116 * s, 1.714, 0.028 * s),
+            v3(0.024 * s, 1.786, 0.026 * s), v3(0.106 * s, 1.758, 0.040 * s),
+        ], 0.0, hl)
+        m.hexa([
+            v3(-0.045 * s, 1.756, 0.010 * s), v3(0.072 * s, 1.752, 0.016 * s),
+            v3(-0.040 * s, 1.798, 0.018 * s), v3(0.064 * s, 1.794, 0.030 * s),
+            v3(-0.045 * s, 1.756, 0.088 * s), v3(0.072 * s, 1.752, 0.078 * s),
+            v3(-0.040 * s, 1.798, 0.076 * s), v3(0.064 * s, 1.794, 0.068 * s),
+        ], 0.0, hp)
+    } else if b.kind == 1 {
+        // Variant 1: Short cropped miner hair (pairs with full jaw beard).
+        zmb_hair_cap(mut m, s, 0.99, 0.014)
+        m.hexa([
+            v3(0.018 * s, 1.742, -0.066 * s), v3(0.112 * s, 1.728, -0.054 * s),
+            v3(0.014 * s, 1.776, -0.058 * s), v3(0.100 * s, 1.762, -0.044 * s),
+            v3(0.018 * s, 1.742, 0.066 * s), v3(0.112 * s, 1.728, 0.054 * s),
+            v3(0.014 * s, 1.776, 0.058 * s), v3(0.100 * s, 1.762, 0.044 * s),
+        ], 0.0, hl)
+    } else if b.kind == 2 {
+        // Variant 2: Wild shaggy / spiky pit-worker hair.
+        zmb_hair_cap(mut m, s, 1.02, 0.018)
+        for ti in 0..5u32 {
+            let f: f32 = ti.to_f32()
+            let tx: f32 = (0.062 - f * 0.040) * s
+            let tz: f32 = (if ti % 2 == 0 { -0.032 } else { 0.032 }) * s
+            let h: f32 = (0.050 + (if ti == 1 || ti == 2 { 0.022 } else { 0.0 })) * s
+            m.hexa([
+                v3(tx - 0.026 * s, 1.758, tz - 0.032 * s), v3(tx + 0.032 * s, 1.756, tz - 0.032 * s),
+                v3(tx - 0.044 * s, 1.758 + h, tz - 0.014 * s), v3(tx + 0.014 * s, 1.762 + h, tz - 0.014 * s),
+                v3(tx - 0.026 * s, 1.758, tz + 0.032 * s), v3(tx + 0.032 * s, 1.756, tz + 0.032 * s),
+                v3(tx - 0.044 * s, 1.758 + h, tz + 0.014 * s), v3(tx + 0.014 * s, 1.762 + h, tz + 0.014 * s),
+            ], 0.0, if ti % 2 == 0 { hl } else { hp })
+        }
+    } else {
+        // Variant 3: Sculpted crown + side/back bob curtain (open -67.5..+67.5 over face!) + high ponytail!
+        zmb_hair_cap(mut m, s, 1.02, 0.018)
+        zmb_loft(mut m, [
+            [-0.018 * s, 1.602, 0.114 * s, 0.104 * s, 0.0],
+            [-0.014 * s, 1.672, 0.118 * s, 0.108 * s, 0.0],
+            [-0.010 * s, 1.724, 0.115 * s, 0.105 * s, 0.0],
+        ], 8, 131, true, false, false, 0.0, 0.0, hp)
+        // Hair tie band at back-top of crown.
+        zmb_tube(mut m, [
+            v3(-0.096 * s, 1.724, 0.0),
+            v3(-0.120 * s, 1.728, 0.0),
+        ], [0.034 * s, 0.032 * s], 6, v3(0.0, 1.0, 0.0), false, false, zmb_fixed(rgb(218, 62, 74), CLOTH, Z_HAIR))
+        // Sweeping sculpted ponytail curving back and down behind the neck.
+        zmb_tube(mut m, [
+            v3(-0.114 * s, 1.726, 0.0),
+            v3(-0.188 * s, 1.716, 0.0),
+            v3(-0.232 * s, 1.625, 0.0),
+            v3(-0.220 * s, 1.500, 0.0),
+        ], [0.026 * s, 0.044 * s, 0.036 * s, 0.014 * s], 6, v3(0.0, 0.0, 1.0), false, true, hl)
+    }
+}
+
+priv fn zmb_pack(mut m: Mesh, b: ZBuild) {
+    // Parented to Z_TORSO at y >= 1.04 so it follows torso twist cleanly without thigh clipping.
+    let casing: Pen = zmb_fixed(rgb(54, 58, 64), METAL, Z_PACK)
+    let pouch: Pen = zmb_fixed(rgb(44, 46, 48), CLOTH, Z_PACK)
+    let accent: Pen = zmb_fixed(rgb(184, 96, 26), METAL, Z_PACK)
+    let ant: Pen = zmb_fixed(rgb(30, 32, 34), RUBBER, Z_PACK)
+    let bx: f32 = 0.0 - b.waist_rx - 0.012
+    let cz: f32 = b.waist_rz + 0.010
+
+    if b.kind == 0 {
+        // Mine self-rescuer steel canister (right lower back) + cap-lamp battery (left) + radio antenna.
+        m.block(bx - 0.075, 1.055, 0.028, bx + 0.010, 1.195, 0.132, 0.0, accent)
+        m.block(bx - 0.068, 1.060, -0.128, bx + 0.010, 1.185, -0.030, 0.0, casing)
+        m.block(-0.040, 1.075, cz - 0.012, 0.038, 1.190, cz + 0.042, 0.0, pouch)
+        m.cyl(v3(0.0, 1.190, cz + 0.018), v3(-0.008, 1.355, cz + 0.024), 0.006, 0.004, 4, true, ant)
+    } else if b.kind == 1 {
+        // Heavy mechanic kidney tool pouch slung across lower back + steel wrench sticking out.
+        m.block(bx - 0.082, 1.055, -0.135, bx + 0.012, 1.195, 0.135, 0.0, pouch)
+        m.block(bx - 0.094, 1.080, -0.075, bx - 0.070, 1.165, 0.075, 0.0, casing)
+        m.beam(v3(bx - 0.040, 1.165, 0.065), v3(bx - 0.055, 1.330, 0.115), 0.024, 0.012, 0.0, zmb_fixed(rgb(168, 172, 176), METAL, Z_PACK))
+    } else if b.kind == 2 {
+        // Compact rugged daypack / hydration backpack + twin straps.
+        let px: f32 = 0.0 - b.chest_rx - 0.010
+        m.hexa([
+            v3(px - 0.105, 1.095, -0.115), v3(px + 0.018, 1.095, -0.115),
+            v3(px - 0.090, 1.430, -0.102), v3(px + 0.014, 1.430, -0.102),
+            v3(px - 0.105, 1.095, 0.115), v3(px + 0.018, 1.095, 0.115),
+            v3(px - 0.090, 1.430, 0.102), v3(px + 0.014, 1.430, 0.102),
+        ], 0.0, pouch)
+        m.block(px - 0.135, 1.125, -0.082, px - 0.098, 1.280, 0.082, 0.0, accent)
+        for side in [-1.0f32, 1.0] {
+            m.quad_out(
+                v3(b.chest_rx + 0.032, 1.180, side * 0.102 - 0.018), v3(b.chest_rx + 0.032, 1.180, side * 0.102 + 0.018),
+                v3(b.shld_rx + 0.024, 1.462, side * 0.108 + 0.018), v3(b.shld_rx + 0.024, 1.462, side * 0.108 - 0.018),
+                v3(1.0, 0.12, 0.0), pouch
+            )
+        }
+    } else {
+        // Variant 3: Compact mine battery pack + hip radio + shoulder mic clip.
+        m.block(bx - 0.068, 1.058, -0.088, bx + 0.008, 1.182, 0.088, 0.0, casing)
+        m.block(-0.032, 1.072, cz - 0.010, 0.034, 1.178, cz + 0.036, 0.0, accent)
+        m.cyl(v3(0.0, 1.178, cz + 0.014), v3(-0.006, 1.325, cz + 0.018), 0.005, 0.003, 4, true, ant)
+        m.block(b.shld_rx - 0.004, 1.375, -0.108, b.shld_rx + 0.028, 1.425, -0.066, 0.0, pouch)
+    }
+}
+
+/// One of 4 distinct sculpted human/zombie archetypes (`kind` 0..3) standing on y = 0, facing +x.
+/// Pose it in the vertex shader with `zombie_pose`.
+pub fn zombie_variant(kind: u32) -> Mesh {
+    let b: ZBuild = zmb_build(kind)
+    let m: Mesh = Mesh.new()
+    zmb_pelvis(mut m, b)
+    zmb_torso(mut m, b)
+    zmb_head_jaw(mut m, b)
+    zmb_arms(mut m, b)
+    zmb_legs_boots(mut m, b)
+    zmb_vest(mut m, b)
+    zmb_hat(mut m, b)
+    zmb_hair(mut m, b)
+    zmb_pack(mut m, b)
+    m
+}
+
+/// Default mine-operator archetype (variant 0).
+pub fn zombie() -> Mesh { zombie_variant(0) }
+
+/// Distant crowd LOD matching each of the 4 builds, silhouettes, reflective bands, and color groups.
+pub fn zombie_far_variant(kind: u32) -> Mesh {
+    let b: ZBuild = zmb_build(kind)
+    let m: Mesh = Mesh.new()
+
+    // Pelvis (12 tris).
+    m.hexa([
+        v3(0.0 - b.hip_rx * 0.85, 0.86, 0.0 - b.hip_rz * 0.85), v3(b.hip_rx * 0.85, 0.86, 0.0 - b.hip_rz * 0.85),
+        v3(0.0 - b.waist_rx, 1.05, 0.0 - b.waist_rz), v3(b.waist_rx, 1.05, 0.0 - b.waist_rz),
+        v3(0.0 - b.hip_rx * 0.85, 0.86, b.hip_rz * 0.85), v3(b.hip_rx * 0.85, 0.86, b.hip_rz * 0.85),
+        v3(0.0 - b.waist_rx, 1.05, b.waist_rz), v3(b.waist_rx, 1.05, b.waist_rz),
+    ], 0.0, zmb_bottom(Z_PELVIS, 0.94))
+
+    // Torso (12 tris).
+    m.hexa([
+        v3(0.0 - b.waist_rx, 1.00, 0.0 - b.waist_rz), v3(b.waist_rx, 1.00, 0.0 - b.waist_rz),
+        v3(0.0 - b.shld_rx, 1.50, 0.0 - b.shld_rz), v3(b.shld_rx + b.bust * 0.5, 1.50, 0.0 - b.shld_rz),
+        v3(0.0 - b.waist_rx, 1.00, b.waist_rz), v3(b.waist_rx, 1.00, b.waist_rz),
+        v3(0.0 - b.shld_rx, 1.50, b.shld_rz), v3(b.shld_rx + b.bust * 0.5, 1.50, b.shld_rz),
+    ], 0.0, zmb_top(Z_TORSO, 0.96))
+
+    // Hi-vis vest + front & back reflective bands (16 tris).
+    let vx0: f32 = b.waist_rx + 0.016
+    let vz0: f32 = b.waist_rz + 0.018
+    let vx1: f32 = b.shld_rx + 0.020 + b.bust * 0.5
+    let vz1: f32 = b.shld_rz + 0.018
+    m.hexa([
+        v3(0.0 - vx0, 1.11, 0.0 - vz0), v3(vx0, 1.11, 0.0 - vz0),
+        v3(0.0 - vx1, 1.48, 0.0 - vz1), v3(vx1, 1.48, 0.0 - vz1),
+        v3(0.0 - vx0, 1.11, vz0), v3(vx0, 1.11, vz0),
+        v3(0.0 - vx1, 1.48, vz1), v3(vx1, 1.48, vz1),
+    ], 0.0, zmb_hivis(Z_VEST, 1.0))
+    let rfx: f32 = std.f32.lerp(vx0, vx1, 0.35) + 0.008
+    let rfz: f32 = std.f32.lerp(vz0, vz1, 0.35)
+    m.quad_out(
+        v3(rfx, 1.18, 0.0 - rfz), v3(rfx, 1.18, rfz),
+        v3(rfx + 0.004, 1.26, rfz), v3(rfx + 0.004, 1.26, 0.0 - rfz),
+        v3(1.0, 0.0, 0.0), zmb_reflect(Z_VEST)
+    )
+    m.quad_out(
+        v3(0.0 - rfx, 1.18, 0.0 - rfz), v3(0.0 - rfx, 1.18, rfz),
+        v3(0.0 - rfx - 0.004, 1.26, rfz), v3(0.0 - rfx - 0.004, 1.26, 0.0 - rfz),
+        v3(-1.0, 0.0, 0.0), zmb_reflect(Z_VEST)
+    )
+
+    // Head octahedron + glowing eyes (10 tris).
+    let s: f32 = b.head_s
+    let head_mark: u64 = m.mark()
+    m.ball(v3(0.015, 1.645, 0.0), v3(0.122 * s, 0.128 * s, 0.114 * s), 4, 2, true, zmb_skin(Z_HEAD, 0.96))
+    m.turn_since(head_mark, 1, std.f32.PI * 0.25, v3(0.015, 1.645, 0.0))
+    let eye_pen: Pen = zmb_fixed(rgb(176, 255, 214), GLOW, Z_HEAD)
+    for k in [-1.0f32, 1.0] {
+        let ez: f32 = k * 0.040 * s
+        zmb_tri_out(mut m,
+            v3(0.108 * s, 1.646, ez + 0.018 * s),
+            v3(0.108 * s, 1.646, ez - 0.018 * s),
+            v3(0.108 * s, 1.674, ez),
+            v3(1.0, 0.0, 0.0), eye_pen
+        )
+    }
+
+    // Headgear matching variant (12 tris).
+    let hat_mat: u32 = if b.kind == 0 || b.kind == 3 { METAL } else { CLOTH }
+    let hat_x: f32 = if b.kind == 2 { 0.032 * s } else { 0.010 * s }
+    let hat_r: f32 = if b.kind == 1 { 0.135 * s } else { 0.158 * s }
+    m.cyl(v3(hat_x, 1.695, 0.0), v3(0.0, 1.815, 0.0), hat_r, 0.025, 6, false, zmb_hat_pen(Z_HAT, hat_mat, 0.96))
+
+    // Hair matching variant (12 tris).
+    if b.kind == 3 {
+        // Bob crown + ponytail silhouette.
+        m.cyl(v3(-0.014, 1.692, 0.0), v3(-0.010, 1.798, 0.0), 0.124 * s, 0.030, 3, false, zmb_hair_pen(Z_HAIR, 1.0))
+        m.cyl(v3(-0.105 * s, 1.720, 0.0), v3(-0.225 * s, 1.525, 0.0), 0.042 * s, 0.016 * s, 3, false, zmb_hair_pen(Z_HAIR, 1.08))
+    } else {
+        m.cyl(v3(-0.014, 1.692, 0.0), v3(-0.008, 1.798, 0.0), 0.126 * s, 0.032, 6, false, zmb_hair_pen(Z_HAIR, 0.96))
+    }
+
+    // Limbs + articulated boots (72 tris + optional 4 reflective leg tris).
+    for s_i in 0..2u32 {
+        let k: f32 = if s_i == 0 { -1.0 } else { 1.0 }
+        let uarm: u32 = if s_i == 0 { Z_UARM_L } else { Z_UARM_R }
+        let larm: u32 = if s_i == 0 { Z_LARM_L } else { Z_LARM_R }
+        let uleg: u32 = if s_i == 0 { Z_ULEG_L } else { Z_ULEG_R }
+        let lleg: u32 = if s_i == 0 { Z_LLEG_L } else { Z_LLEG_R }
+        let foot: u32 = if s_i == 0 { Z_FOOT_L } else { Z_FOOT_R }
+        let hz: f32 = k * Z_HIP_Z
+
+        let upen: Pen = if b.kind == 0 && s_i == 0 { zmb_skin(uarm, 0.94) } else { zmb_top(uarm, 0.94) }
+        let lpen: Pen = if b.kind == 1 || (b.kind == 3 && s_i == 0) { zmb_top(larm, 0.90) } else { zmb_skin(larm, 0.92) }
+        let shin_pen: Pen = if b.kind == 2 || (b.kind == 0 && s_i == 1) { zmb_skin(lleg, 0.90) } else { zmb_bottom(lleg, 0.90) }
+
+        m.cyl(v3(0.0, 1.45, k * b.arm_z), v3(0.0, 1.11, k * b.elbow_z), b.uarm_r * 1.18, b.uarm_r * 0.94, 3, false, upen)
+        m.cyl(v3(0.0, 1.15, k * b.elbow_z), v3(0.02, 0.75, k * (b.elbow_z + 0.018)), b.larm_r * 1.18, b.larm_r * 0.72, 3, false, lpen)
+        m.cyl(v3(0.0, 0.96, hz), v3(0.0, 0.49, hz), b.thigh_r * 1.16, b.thigh_r * 0.88, 3, false, zmb_bottom(uleg, 0.92))
+        m.cyl(v3(0.0, 0.53, hz), v3(0.0, 0.09, hz), b.shin_r * 1.12, b.shin_r * 0.96, 3, false, shin_pen)
+
+        if b.kind != 2 {
+            m.quad_out(
+                v3(b.shin_r * 1.05, 0.17, hz - 0.042), v3(b.shin_r * 1.05, 0.17, hz + 0.042),
+                v3(b.shin_r * 1.05, 0.24, hz + 0.042), v3(b.shin_r * 1.05, 0.24, hz - 0.042),
+                v3(1.0, 0.0, 0.0), zmb_reflect(lleg)
+            )
+        }
+
+        // Articulated far boot standing cleanly on y = 0.0 (12 tris each).
+        let bw: f32 = b.boot_w
+        m.hexa([
+            v3(Z_HEEL_X, 0.0, hz - bw), v3(Z_TOE_X, 0.0, hz - bw * 0.86),
+            v3(-0.056, 0.135, hz - bw), v3(0.056, 0.110, hz - bw * 0.90),
+            v3(Z_HEEL_X, 0.0, hz + bw), v3(Z_TOE_X, 0.0, hz + bw * 0.86),
+            v3(-0.056, 0.135, hz + bw), v3(0.056, 0.110, hz + bw * 0.90),
+        ], 0.0, zmb_fixed(rgb(40, 34, 30), CLOTH, foot))
     }
     m
 }
 
-/// The same figure in a handful of triangles, for distance.
-pub fn zombie_far() -> Mesh {
-    let m: Mesh = Mesh.new()
-    m.hexa([
-        v3(-0.09, 0.9, -0.14), v3(0.09, 0.9, -0.14), v3(-0.11, 1.5, -0.22), v3(0.11, 1.5, -0.22),
-        v3(-0.09, 0.9, 0.14), v3(0.09, 0.9, 0.14), v3(-0.11, 1.5, 0.22), v3(0.11, 1.5, 0.22),
-    ], 0.0, mdl_cloth(Z_SHIRT, Z_TORSO))
-    m.hexa([
-        v3(-0.11, 1.12, -0.17), v3(0.115, 1.12, -0.17), v3(-0.125, 1.49, -0.235), v3(0.13, 1.49, -0.235),
-        v3(-0.11, 1.12, 0.17), v3(0.115, 1.12, 0.17), v3(-0.125, 1.49, 0.235), v3(0.13, 1.49, 0.235),
-    ], 0.0, mdl_cloth(Z_HIVIS, Z_VEST))
-    // Octahedron turned so a facet looks forward for the eyes to sit on.
-    let head: u64 = m.mark()
-    m.ball(v3(0.02, 1.64, 0.0), v3(0.13, 0.13, 0.13), 4, 2, true, mdl_skin(Z_HEAD))
-    m.turn_since(head, 1, std.f32.PI * 0.25, v3(0.02, 1.64, 0.0))
-    mdl_eyes(mut m, 0.11, 0.035)
-    m.cyl(v3(0.01, 1.70, 0.0), v3(0.0, 1.81, 0.0), 0.16, 0.02, 6, false, Pen { color: Z_HARDHAT, mat: METAL, part: Z_HAT })
-    for s in 0..2u32 {
-        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
-        let uarm: u32 = if s == 0 { Z_UARM_L } else { Z_UARM_R }
-        let larm: u32 = if s == 0 { Z_LARM_L } else { Z_LARM_R }
-        let uleg: u32 = if s == 0 { Z_ULEG_L } else { Z_ULEG_R }
-        let lleg: u32 = if s == 0 { Z_LLEG_L } else { Z_LLEG_R }
-        m.cyl(v3(0.0, 1.45, k * Z_SHOULDER_Z), v3(0.0, 1.11, k * Z_ELBOW_Z), 0.07, 0.055, 3, false, mdl_cloth(Z_SHIRT, uarm))
-        m.cyl(v3(0.0, 1.15, k * Z_ELBOW_Z), v3(0.02, 0.74, k * 0.29), 0.06, 0.035, 3, false, mdl_skin(larm))
-        m.cyl(v3(0.0, 0.96, k * Z_HIP_Z), v3(0.0, 0.49, k * Z_HIP_Z), 0.11, 0.08, 3, false, mdl_cloth(Z_PANTS, uleg))
-        m.cyl(v3(0.0, 0.53, k * Z_HIP_Z), v3(0.03, 0.0, k * Z_HIP_Z), 0.08, 0.085, 3, false, mdl_cloth(Z_PANTS, lleg))
-    }
-    m
-}
+/// Default distant crowd LOD (variant 0).
+pub fn zombie_far() -> Mesh { zombie_far_variant(0) }

@@ -20,12 +20,27 @@ priv const KICK: f32 = 2.0
 
 priv fn dead(mode: u32) -> bool { mode == WRECK || mode == TIPPED }
 
-priv const HALF_LONG: f32 = 5.5
-priv const HALF_WIDE: f32 = 3.5
+priv const HALF_LONG: f32 = 5.35
+priv const HALF_WIDE: f32 = 3.25
 priv const WHEELBASE: f32 = 6.0
-priv const WHEEL_RADIUS: f32 = 1.7
+priv const WHEEL_RADIUS: f32 = 1.66
 priv const MAX_STEER: f32 = 0.55
 priv const TOP_SPEED: f32 = 21.0
+
+priv fn is_prado(t: Truck) -> bool { t.kind > 0.5 }
+priv fn veh_half_long(t: Truck) -> f32 { if is_prado(t) { 2.45 } else { HALF_LONG } }
+priv fn veh_half_wide(t: Truck) -> f32 { if is_prado(t) { 0.96 } else { HALF_WIDE } }
+priv fn veh_height(t: Truck) -> f32 { if is_prado(t) { 1.90 } else { 6.0 } }
+priv fn veh_wheelbase(t: Truck) -> f32 { if is_prado(t) { 2.79 } else { WHEELBASE } }
+priv fn veh_wheel_r(t: Truck) -> f32 { if is_prado(t) { 0.39 } else { WHEEL_RADIUS } }
+priv fn veh_max_steer(t: Truck) -> f32 { if is_prado(t) { 0.68 } else { MAX_STEER } }
+priv fn veh_top_speed(t: Truck) -> f32 { if is_prado(t) { 27.0 } else { TOP_SPEED } }
+priv fn veh_inv_mass(t: Truck, mode: u32) -> f32 {
+    if is_prado(t) { if dead(mode) { 3.2 } else { 5.5 } } else { if dead(mode) { 0.6 } else { 1.0 } }
+}
+priv fn veh_gyration2(t: Truck) -> f32 { if is_prado(t) { 2.31 } else { 14.2 } }
+priv fn veh_sample_long(t: Truck) -> f32 { if is_prado(t) { 1.40 } else { 3.8 } }
+priv fn veh_sample_wide(t: Truck) -> f32 { if is_prado(t) { 0.84 } else { 2.8 } }
 
 priv fn motion(r: Rig) -> Motion {
     Motion {
@@ -43,7 +58,7 @@ priv fn motion(r: Rig) -> Motion {
     }
 }
 
-priv fn place_truck(mut w: World, ground: [f32], i: u64, angle: f32, reach: f32) {
+priv fn place_truck(mut w: World, ground: [f32], i: u64, angle: f32, reach: f32, kind: f32 = VEH_HAUL) {
     let x = w.arena.x + std.f32.cos(angle) * reach
     let z = w.arena.z - std.f32.sin(angle) * reach
     let heading = wrap_angle(angle + PI)
@@ -62,7 +77,7 @@ priv fn place_truck(mut w: World, ground: [f32], i: u64, angle: f32, reach: f32)
         seed
         speed: 0.0
         wreck: 0.0
-        spare: 0.0
+        kind
     }
     w.rigs[i] = Rig {
         vx: 0.0
@@ -117,8 +132,10 @@ priv fn init_trucks(mut w: World, ground: [f32]) {
     let n = w.truck_count.to_u64()
     for i in 0..n {
         let angle = TAU * i.to_f32() / n.to_f32()
-        let reach = w.arena.radius * (if i % 2 == 0 { 0.72 } else { 0.5 })
-        place_truck(mut w, ground, i, angle, reach)
+        let prado = (i % 4 == 3) && (i / 4 < 6)
+        let kind: f32 = if prado { VEH_PRADO } else { VEH_HAUL }
+        let reach = w.arena.radius * (if prado { 0.62 } else if i % 2 == 0 { 0.72 } else { 0.5 })
+        place_truck(mut w, ground, i, angle, reach, kind)
     }
 }
 
@@ -141,10 +158,11 @@ priv fn post_horn(mut w: World, i: u64) {
 priv fn choose_rival(mut w: World, i: u64) -> u32 {
     let best: u64 = i
     let score: f32 = 1000000.0
+    let pref: f32 = if is_prado(w.trucks[i]) { 32.0 } else { 45.0 }
     for j in 0..w.truck_count.to_u64() {
         if j == i || dead(w.rigs[j].mode) { continue }
         let d = len2(w.trucks[j].pos[0] - w.trucks[i].pos[0], w.trucks[j].pos[2] - w.trucks[i].pos[2])
-        let s = absf(d - 45.0) + roll(mut w) * 70.0 + w.rigs[j].crowd.to_f32() * 30.0
+        let s = absf(d - pref) + roll(mut w) * 70.0 + w.rigs[j].crowd.to_f32() * 30.0
         if s < score {
             score = s
             best = j
@@ -153,28 +171,31 @@ priv fn choose_rival(mut w: World, i: u64) -> u32 {
     best.to_u32()
 }
 
-/// How far outside the safe ground a point is: beyond the arena or up too steep a slope.
-priv fn hazard(w: World, ground: [f32], x: f32, z: f32, from_y: f32, reach: f32) -> f32 {
+/// How far outside safe ground a point is: beyond the arena, up too steep a slope, or inside a solid obstacle.
+priv fn hazard(w: World, ground: [f32], x: f32, z: f32, from_y: f32, reach: f32, pad: f32) -> f32 {
     let out = len2(x - w.arena.x, z - w.arena.z) - (w.arena.radius - 9.0)
     let climb = absf(ground_height(ground, x, z) - from_y) - reach * 0.3
-    maxf(out, 0.0) + maxf(climb, 0.0) * 6.0
+    let obs = obstacle_clearance(w, x, z, pad)
+    maxf(out, 0.0) + maxf(climb, 0.0) * 6.0 + obs * 5.0
 }
 
-/// Sends a truck off to the emptiest of a few spots ahead, to make room for its next run.
+/// Sends a vehicle off to the emptiest obstacle-free spot ahead, to make room for its next run.
 priv fn peel(mut w: World, i: u64) {
     let x = w.trucks[i].pos[0]
     let z = w.trucks[i].pos[2]
     let ahead = w.trucks[i].heading
     let reach = w.arena.radius - 18.0
+    let pad = veh_half_wide(w.trucks[i]) + 3.0
     let best = 0.0 - 1.0
     let gx = w.arena.x
     let gz = w.arena.z
-    for _ in 0u64..5u64 {
+    for _ in 0u64..6u64 {
         let a = ahead + between(mut w, 0.0 - 1.6, 1.6)
-        let d = between(mut w, 35.0, 70.0)
+        let d = between(mut w, 30.0, 68.0)
         let px = x + std.f32.cos(a) * d
         let pz = z - std.f32.sin(a) * d
         if len2(px - w.arena.x, pz - w.arena.z) >= reach { continue }
+        if obstacle_clearance(w, px, pz, pad) > 0.0 { continue }
         let room: f32 = 60.0
         for j in 0..w.truck_count.to_u64() {
             if j != i { room = minf(room, len2(w.trucks[j].pos[0] - px, w.trucks[j].pos[2] - pz)) }
@@ -195,6 +216,8 @@ priv fn peel(mut w: World, i: u64) {
 priv fn escape_scrum(mut w: World, i: u64, h: f32) {
     let x = w.trucks[i].pos[0]
     let z = w.trucks[i].pos[2]
+    let prado = is_prado(w.trucks[i])
+    let max_r: f32 = if prado { 9.0 } else { 15.0 }
     let crowd: u32 = 0
     let ax: f32 = 0.0
     let az: f32 = 0.0
@@ -203,7 +226,7 @@ priv fn escape_scrum(mut w: World, i: u64, h: f32) {
         let dx = x - w.trucks[j].pos[0]
         let dz = z - w.trucks[j].pos[2]
         let d = len2(dx, dz)
-        if d > 15.0 || d < 0.1 { continue }
+        if d > max_r || d < 0.1 { continue }
         crowd += 1
         ax += dx / d
         az += dz / d
@@ -220,6 +243,7 @@ priv fn escape_scrum(mut w: World, i: u64, h: f32) {
         az = z - w.arena.z
     }
     let off = wrap_angle(heading_of(ax, az) - w.trucks[i].heading)
+    let msteer = veh_max_steer(w.trucks[i])
     if absf(off) < 1.5 {
         let n = maxf(0.1, len2(ax, az))
         w.rigs[i].goal_x = x + ax / n * 45.0
@@ -229,13 +253,17 @@ priv fn escape_scrum(mut w: World, i: u64, h: f32) {
     } else {
         w.rigs[i].mode = BACKOFF
         w.rigs[i].timer = between(mut w, 1.4, 2.4)
-        w.rigs[i].reverse_steer = if off > 0.0 { 0.0 - MAX_STEER } else { MAX_STEER }
+        w.rigs[i].reverse_steer = if off > 0.0 { 0.0 - msteer } else { msteer }
     }
 }
 
 priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
     let t = w.trucks[i]
     let r = motion(w.rigs[i])
+    let prado = is_prado(t)
+    let msteer = veh_max_steer(t)
+    let wb = veh_wheelbase(t)
+    let top = veh_top_speed(t)
     let fx = std.f32.cos(t.heading)
     let fz = 0.0 - std.f32.sin(t.heading)
     let forward = r.vx * fx + r.vz * fz
@@ -260,27 +288,28 @@ priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
         let aim_x = dx + w.rigs[j].vx * lead
         let aim_z = dz + w.rigs[j].vz * lead
         let off = wrap_angle(heading_of(aim_x, aim_z) - t.heading)
+        let close_peel: f32 = if prado { 16.0 } else { 24.0 }
         if j == i {
             peel(mut w, i)
         } else if r.mode == CHARGE {
-            want_speed = TOP_SPEED * (0.92 + t.seed * 0.12)
+            want_speed = top * (0.92 + t.seed * 0.12)
             want_steer = off * 1.8
-            if w.rigs[i].timer <= 0.0 || (dist < 22.0 && absf(off) > 1.4) { peel(mut w, i) }
+            if w.rigs[i].timer <= 0.0 || (dist < close_peel && absf(off) > 1.4) { peel(mut w, i) }
         } else {
-            want_speed = 17.0
+            want_speed = if prado { 22.0 } else { 17.0 }
             want_steer = off * 1.8
-            if absf(off) < 0.6 && dist > 18.0 {
+            if absf(off) < 0.6 && dist > (if prado { 14.0 } else { 18.0 }) {
                 w.rigs[i].mode = CHARGE
                 w.rigs[i].timer = 6.0
                 if roll(mut w) < 0.3 { post_horn(mut w, i) }
-            } else if dist < 24.0 || w.rigs[i].timer <= 0.0 {
+            } else if dist < close_peel || w.rigs[i].timer <= 0.0 {
                 peel(mut w, i)
             }
         }
     } else if r.mode == PEEL {
         let dx = r.goal_x - t.pos[0]
         let dz = r.goal_z - t.pos[2]
-        want_speed = 18.0
+        want_speed = if prado { 23.0 } else { 18.0 }
         want_steer = wrap_angle(heading_of(dx, dz) - t.heading) * 1.5
         if w.rigs[i].timer <= 0.0 || dx * dx + dz * dz < 144.0 {
             w.rigs[i].mode = SEEK
@@ -288,7 +317,7 @@ priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
             w.rigs[i].target = choose_rival(mut w, i)
         }
     } else if r.mode == BACKOFF {
-        want_speed = 0.0 - 9.0
+        want_speed = if prado { 0.0 - 11.0 } else { 0.0 - 9.0 }
         want_steer = r.reverse_steer
         if r.strikes >= 2 && r.strikes % 2 == 0 { want_speed = 10.0 }
         if w.rigs[i].timer <= 0.0 { peel(mut w, i) }
@@ -296,8 +325,16 @@ priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
 
     if r.mode != IDLE && !dead(r.mode) && r.bold <= 0.0 {
         let way: f32 = if want_speed < 0.0 { 0.0 - 1.0 } else { 1.0 }
-        let reach = 9.0 + absf(forward) * 1.1
-        let ahead = hazard(w, ground, t.pos[0] + fx * way * reach, t.pos[2] + fz * way * reach, t.pos[1], reach)
+        let reach = (if prado { 6.5 } else { 9.0 }) + absf(forward) * 1.1
+        let pad = veh_half_wide(t) + 2.2
+        // Multi-probe catches thin walls so fast vehicles never skip over a 0.55 m wall.
+        let ahead = maxf(
+            hazard(w, ground, t.pos[0] + fx * way * reach * 0.35, t.pos[2] + fz * way * reach * 0.35, t.pos[1], reach * 0.35, pad),
+            maxf(
+                hazard(w, ground, t.pos[0] + fx * way * reach * 0.68, t.pos[2] + fz * way * reach * 0.68, t.pos[1], reach * 0.68, pad),
+                hazard(w, ground, t.pos[0] + fx * way * reach, t.pos[2] + fz * way * reach, t.pos[1], reach, pad),
+            ),
+        )
         if ahead > 0.0 {
             if way < 0.0 {
                 peel(mut w, i)
@@ -307,37 +344,48 @@ priv fn drive(mut w: World, ground: [f32], i: u64, h: f32) {
                 let lz = 0.0 - std.f32.sin(t.heading + 0.9)
                 let rx = std.f32.cos(t.heading - 0.9)
                 let rz = 0.0 - std.f32.sin(t.heading - 0.9)
-                let left = hazard(w, ground, t.pos[0] + lx * reach, t.pos[2] + lz * reach, t.pos[1], reach)
-                let right = hazard(w, ground, t.pos[0] + rx * reach, t.pos[2] + rz * reach, t.pos[1], reach)
-                want_steer = if left <= right { MAX_STEER } else { 0.0 - MAX_STEER }
-                want_speed = minf(want_speed, 9.0)
+                let left = maxf(
+                    hazard(w, ground, t.pos[0] + lx * reach * 0.55, t.pos[2] + lz * reach * 0.55, t.pos[1], reach * 0.55, pad),
+                    hazard(w, ground, t.pos[0] + lx * reach, t.pos[2] + lz * reach, t.pos[1], reach, pad),
+                )
+                let right = maxf(
+                    hazard(w, ground, t.pos[0] + rx * reach * 0.55, t.pos[2] + rz * reach * 0.55, t.pos[1], reach * 0.55, pad),
+                    hazard(w, ground, t.pos[0] + rx * reach, t.pos[2] + rz * reach, t.pos[1], reach, pad),
+                )
+                want_steer = if left <= right { msteer } else { 0.0 - msteer }
+                want_speed = minf(want_speed, if prado { 11.0 } else { 9.0 })
                 if r.mode == CHARGE && ahead > 6.0 { peel(mut w, i) }
             }
         }
     }
 
-    let steer_gap = limit(want_steer, 0.0 - MAX_STEER, MAX_STEER) - t.steer
-    let steer = t.steer + limit(steer_gap, 0.0 - 1.8 * h, 1.8 * h)
+    let slew: f32 = if prado { 3.4 } else { 1.8 }
+    let steer_gap = limit(want_steer, 0.0 - msteer, msteer) - t.steer
+    let steer = t.steer + limit(steer_gap, 0.0 - slew * h, slew * h)
     w.trucks[i].steer = steer
 
     let gap = want_speed - forward
-    let rate: f32 = if want_speed * forward < 0.0 || absf(want_speed) < absf(forward) { 11.0 } else { 9.5 }
+    let brake_r: f32 = if prado { 18.0 } else { 11.0 }
+    let accel_r: f32 = if prado { 16.0 } else { 9.5 }
+    let rate: f32 = if want_speed * forward < 0.0 || absf(want_speed) < absf(forward) { brake_r } else { accel_r }
     if dead(r.mode) { rate = 5.0 }
     if r.mode == IDLE { rate = 8.0 }
     let speed = forward + limit(gap, 0.0 - rate * h, rate * h)
-    let grip: f32 = if dead(r.mode) { 1.5 } else { 3.5 }
+    let grip: f32 = if dead(r.mode) { 1.5 } else if prado { 5.5 } else { 3.5 }
     let slide = side * maxf(0.0, 1.0 - grip * h)
     w.rigs[i].vx = fx * speed - fz * slide
     w.rigs[i].vz = fz * speed + fx * slide
-    let turn = speed * std.f32.sin(steer) / (std.f32.cos(steer) * WHEELBASE)
-    let follow: f32 = if dead(r.mode) { 1.2 } else { 3.0 }
+    let turn = speed * std.f32.sin(steer) / (std.f32.cos(steer) * wb)
+    let follow: f32 = if dead(r.mode) { 1.2 } else if prado { 5.5 } else { 3.0 }
     let turn_goal: f32 = if dead(r.mode) { 0.0 } else { turn }
     w.rigs[i].yaw = r.yaw + (turn_goal - r.yaw) * minf(1.0, follow * h)
 
     let jerk = (speed - forward) / h
     let lateral = speed * w.rigs[i].yaw
-    w.rigs[i].pitch_vel += (jerk * 0.3 - w.rigs[i].pitch_off * 40.0 - w.rigs[i].pitch_vel * 5.0) * h
-    w.rigs[i].roll_vel += (lateral * 0.22 - w.rigs[i].roll_off * 35.0 - w.rigs[i].roll_vel * 4.0) * h
+    let pg: f32 = if prado { 0.18 } else { 0.3 }
+    let rg: f32 = if prado { 0.15 } else { 0.22 }
+    w.rigs[i].pitch_vel += (jerk * pg - w.rigs[i].pitch_off * 40.0 - w.rigs[i].pitch_vel * 5.0) * h
+    w.rigs[i].roll_vel += (lateral * rg - w.rigs[i].roll_off * 35.0 - w.rigs[i].roll_vel * 4.0) * h
     w.rigs[i].pitch_off = limit(w.rigs[i].pitch_off + w.rigs[i].pitch_vel * h, 0.0 - 0.3, 0.3)
     w.rigs[i].roll_off = limit(w.rigs[i].roll_off + w.rigs[i].roll_vel * h, 0.0 - 0.45, 0.45)
 }
@@ -385,15 +433,18 @@ priv fn unstick(mut w: World, ground: [f32], i: u64, h: f32) {
     w.rigs[i].reverse_steer = between(mut w, 0.0 - MAX_STEER, MAX_STEER)
 }
 
-/// Replaces truck `i` with a fresh one driving in from the clearest point of the edge.
+/// Replaces vehicle `i` with a fresh one of the same kind driving in from the clearest obstacle-free edge.
 priv fn arrive(mut w: World, ground: [f32], i: u64) {
+    let kind = w.trucks[i].kind
+    let pad = veh_half_wide(w.trucks[i]) + 4.0
     let best_angle: f32 = 0.0
     let best_room: f32 = 0.0 - 1.0
     let reach = w.arena.radius - 10.0
-    for _ in 0u64..8u64 {
+    for _ in 0u64..10u64 {
         let angle = between(mut w, 0.0, TAU)
         let x = w.arena.x + std.f32.cos(angle) * reach
         let z = w.arena.z - std.f32.sin(angle) * reach
+        if obstacle_clearance(w, x, z, pad) > 0.0 { continue }
         let room: f32 = 100000.0
         for j in 0..w.truck_count.to_u64() {
             if j != i { room = minf(room, len2(w.trucks[j].pos[0] - x, w.trucks[j].pos[2] - z)) }
@@ -403,7 +454,7 @@ priv fn arrive(mut w: World, ground: [f32], i: u64) {
             best_angle = angle
         }
     }
-    place_truck(mut w, ground, i, best_angle, reach)
+    place_truck(mut w, ground, i, best_angle, reach, kind)
     w.replacements += 1
     let heading = w.trucks[i].heading
     w.rigs[i].vx = std.f32.cos(heading) * 12.0
@@ -432,20 +483,22 @@ priv fn tip(mut w: World, i: u64) {
 
 /// Advances a flip and the settling of contact impulses.
 priv fn settle_blows(mut w: World, i: u64, h: f32) {
+    let prado = is_prado(w.trucks[i])
     let a = minf(1.0, h * 8.0)
     let px = w.hauls[i].push_x * a
     let pz = w.hauls[i].push_z * a
-    // Ordinary contact is fed in gently over many frames; only a big hit may jolt.
-    let most = CALM * h
+    // Ordinary contact is fed in gently over many frames; lighter Prados react more crisply.
+    let most = (if prado { CALM * 2.2 } else { CALM }) * h
     let got = len2(px, pz)
     if got > most {
         px *= most / got
         pz *= most / got
     }
     let py = w.hauls[i].push_yaw * a
+    let max_yaw: f32 = if prado { 4.5 } else { 3.0 }
     w.rigs[i].vx += px
     w.rigs[i].vz += pz
-    w.rigs[i].yaw = limit(w.rigs[i].yaw + py, 0.0 - 3.0, 3.0)
+    w.rigs[i].yaw = limit(w.rigs[i].yaw + py, 0.0 - max_yaw, max_yaw)
     w.hauls[i].push_x -= px
     w.hauls[i].push_z -= pz
     w.hauls[i].push_yaw -= py
@@ -462,15 +515,16 @@ priv fn settle_blows(mut w: World, i: u64, h: f32) {
     w.hauls[i].flip = turned
 }
 
-/// How far a truck rolled by `angle` must be raised to stay on top of the ground.
-priv fn flip_lift(angle: f32) -> f32 {
-    absf(std.f32.sin(angle)) * HALF_WIDE - minf(0.0, std.f32.cos(angle) * 6.0)
+/// How far a vehicle rolled by `angle` must be raised to stay on top of the ground.
+priv fn flip_lift(t: Truck, angle: f32) -> f32 {
+    absf(std.f32.sin(angle)) * veh_half_wide(t) - minf(0.0, std.f32.cos(angle) * veh_height(t))
 }
 
 priv fn explode(mut w: World, i: u64) {
     let x = w.trucks[i].pos[0]
     let y = w.trucks[i].pos[1]
     let z = w.trucks[i].pos[2]
+    let prado = is_prado(w.trucks[i])
     w.explosions += 1
     w.rigs[i].mode = WRECK
     w.rigs[i].timer = between(mut w, 9.0, 16.0)
@@ -482,27 +536,34 @@ priv fn explode(mut w: World, i: u64) {
     w.trucks[i].fire = 1.0
     w.trucks[i].wreck = 1.0
     w.trucks[i].flash = 1.0
-    post(mut w, EVENT_EXPLOSION, 1.0, x, y + 3.0, z)
-    spray(mut w, FIRE, 70, x, y + 3.5, z, 11.0, 13.0, 2.4, 1.1)
-    spray(mut w, SPARK, 60, x, y + 4.0, z, 22.0, 22.0, 0.3, 1.4)
-    spray(mut w, SMOKE, 35, x, y + 4.0, z, 6.0, 8.0, 2.5, 3.5)
-    spray(mut w, COAL, 50, x, y + 5.0, z, 14.0, 17.0, 0.7, 3.0)
+    let blast_r: f32 = if prado { 14.0 } else { 22.0 }
+    let cy = y + (if prado { 1.2 } else { 3.0 })
+    post(mut w, EVENT_EXPLOSION, if prado { 0.7 } else { 1.0 }, x, cy, z)
+    spray(mut w, FIRE, if prado { 35 } else { 70 }, x, cy + 0.3, z, if prado { 7.0 } else { 11.0 }, if prado { 9.0 } else { 13.0 }, if prado { 1.6 } else { 2.4 }, 1.1)
+    spray(mut w, SPARK, if prado { 35 } else { 60 }, x, cy + 0.6, z, 18.0, 18.0, 0.25, 1.3)
+    spray(mut w, SMOKE, if prado { 20 } else { 35 }, x, cy + 0.8, z, 5.0, 7.0, if prado { 1.7 } else { 2.5 }, 3.2)
+    if !prado { spray(mut w, COAL, 50, x, y + 5.0, z, 14.0, 17.0, 0.7, 3.0) }
     for j in 0..w.truck_count.to_u64() {
         if j == i { continue }
         let dx = w.trucks[j].pos[0] - x
         let dz = w.trucks[j].pos[2] - z
         let d = len2(dx, dz)
-        if d > 22.0 || d < 0.1 { continue }
-        let force = (22.0 - d) / 22.0
-        w.hauls[j].push_x += dx / d * force * 9.0
-        w.hauls[j].push_z += dz / d * force * 9.0
-        w.rigs[j].roll_vel += between(mut w, 0.0 - 2.0, 2.0) * force
+        if d > blast_r || d < 0.1 { continue }
+        let force = (blast_r - d) / blast_r
+        let k = minf(veh_inv_mass(w.trucks[j], w.rigs[j].mode), 2.5)
+        w.hauls[j].push_x += dx / d * force * 9.0 * k
+        w.hauls[j].push_z += dz / d * force * 9.0 * k
+        w.rigs[j].roll_vel += between(mut w, 0.0 - 2.0, 2.0) * force * k
         w.trucks[j].hp = maxf(0.03, w.trucks[j].hp - force * 0.12)
     }
-    blast_zombies(mut w, x, z, 22.0)
+    blast_zombies(mut w, x, z, blast_r)
 }
 
 priv fn work_tray(mut w: World, i: u64, h: f32) {
+    if is_prado(w.trucks[i]) {
+        w.trucks[i].tray = 0.0
+        return
+    }
     let mode = w.rigs[i].mode
     w.rigs[i].tray_cool -= h
     w.rigs[i].tray_time -= h
@@ -550,6 +611,7 @@ priv fn work_tray(mut w: World, i: u64, h: f32) {
 
 priv fn smoke_truck(mut w: World, i: u64, h: f32) {
     let t = w.trucks[i]
+    let prado = is_prado(t)
     w.rigs[i].emit += h
     if w.rigs[i].emit < 0.06 { return }
     w.rigs[i].emit -= 0.06
@@ -557,26 +619,37 @@ priv fn smoke_truck(mut w: World, i: u64, h: f32) {
     let fz = 0.0 - std.f32.sin(t.heading)
     if w.rigs[i].mode == WRECK {
         if t.fire <= 0.05 { return }
-        spray(mut w, FIRE, 2, t.pos[0] + between(mut w, 0.0 - 3.0, 3.0), t.pos[1] + 4.0, t.pos[2] + between(mut w, 0.0 - 3.0, 3.0), 1.0, 3.5, 1.7, 0.7)
-        spray(mut w, SMOKE, 1, t.pos[0], t.pos[1] + 6.0, t.pos[2], 1.2, 4.0, 2.4, 4.5)
+        let spread: f32 = if prado { 1.2 } else { 3.0 }
+        let fy = t.pos[1] + (if prado { 1.1 } else { 4.0 })
+        let sy = t.pos[1] + (if prado { 2.0 } else { 6.0 })
+        spray(mut w, FIRE, if prado { 1 } else { 2 }, t.pos[0] + between(mut w, 0.0 - spread, spread), fy, t.pos[2] + between(mut w, 0.0 - spread, spread), 1.0, 3.0, if prado { 1.0 } else { 1.7 }, 0.7)
+        spray(mut w, SMOKE, 1, t.pos[0], sy, t.pos[2], 1.0, 3.5, if prado { 1.4 } else { 2.4 }, 4.0)
         return
     }
     if t.hp < 0.4 && roll(mut w) < 0.6 {
-        spray(mut w, SMOKE, 1, t.pos[0] + fx * 3.5, t.pos[1] + 5.0, t.pos[2] + fz * 3.5, 0.8, 3.0, 1.3, 2.5)
-        if t.hp < 0.18 { spray(mut w, FIRE, 1, t.pos[0] + fx * 3.5, t.pos[1] + 4.2, t.pos[2] + fz * 3.5, 0.6, 2.0, 1.0, 0.5) }
+        let ex: f32 = if prado { 1.6 } else { 3.5 }
+        let ey: f32 = if prado { 1.35 } else { 5.0 }
+        spray(mut w, SMOKE, 1, t.pos[0] + fx * ex, t.pos[1] + ey, t.pos[2] + fz * ex, 0.8, 3.0, if prado { 0.7 } else { 1.3 }, 2.5)
+        if t.hp < 0.18 { spray(mut w, FIRE, 1, t.pos[0] + fx * ex, t.pos[1] + ey - 0.3, t.pos[2] + fz * ex, 0.6, 2.0, if prado { 0.6 } else { 1.0 }, 0.5) }
     }
     let pace = absf(t.speed)
     if pace > 2.5 {
         for k in 0u64..2u64 {
             if roll(mut w) > pace / 14.0 { continue }
-            let across: f32 = if k == 0 { 2.9 } else { 0.0 - 2.9 }
-            let back: f32 = if t.speed > 0.0 { 0.0 - 4.2 } else { 4.2 }
+            let aw: f32 = if prado { 0.85 } else { 2.9 }
+            let bl: f32 = if prado { 1.7 } else { 4.2 }
+            let across: f32 = if k == 0 { aw } else { 0.0 - aw }
+            let back: f32 = if t.speed > 0.0 { 0.0 - bl } else { bl }
             let x = t.pos[0] + fx * back - fz * across
             let z = t.pos[2] + fz * back + fx * across
-            spray(mut w, DUST, 1, x, t.pos[1] + 0.6, z, 2.0, 2.0, 2.2, 2.0)
+            spray(mut w, DUST, 1, x, t.pos[1] + (if prado { 0.3 } else { 0.6 }), z, 2.0, 1.8, if prado { 1.1 } else { 2.2 }, if prado { 1.4 } else { 2.0 })
         }
     } else if roll(mut w) < 0.15 {
-        spray(mut w, SMOKE, 1, t.pos[0] + fx * 2.0, t.pos[1] + 6.0, t.pos[2] + fz * 2.0, 0.3, 1.5, 0.6, 1.5)
+        if prado {
+            spray(mut w, SMOKE, 1, t.pos[0] - fx * 2.3 + fz * 0.55, t.pos[1] + 0.45, t.pos[2] - fz * 2.3 - fx * 0.55, 0.2, 0.8, 0.25, 1.0)
+        } else {
+            spray(mut w, SMOKE, 1, t.pos[0] + fx * 2.0, t.pos[1] + 6.0, t.pos[2] + fz * 2.0, 0.3, 1.5, 0.6, 1.5)
+        }
     }
 }
 
@@ -611,14 +684,20 @@ priv struct Touch {
     pz: f32
 }
 
-/// Separating axis test of two truck footprints. The normal points from `a` to `b`.
+/// Separating axis test of two vehicle footprints (handles mixed haul trucks and Prados).
+/// The normal points from `a` to `b`.
 priv fn touching(a: Truck, b: Truck, grow: f32 = 0.0) -> Touch {
-    let long = HALF_LONG + grow
-    let wide = HALF_WIDE + grow
+    let ga: f32 = if is_prado(a) { grow * 0.25 } else { grow * 0.65 }
+    let gb: f32 = if is_prado(b) { grow * 0.25 } else { grow * 0.65 }
+    let al = veh_half_long(a) + ga
+    let aw = veh_half_wide(a) + ga
+    let bl = veh_half_long(b) + gb
+    let bw = veh_half_wide(b) + gb
     let none = Touch { hit: false, nx: 0.0, nz: 0.0, depth: 0.0, px: 0.0, pz: 0.0 }
     let dx = b.pos[0] - a.pos[0]
     let dz = b.pos[2] - a.pos[2]
-    if dx * dx + dz * dz > (14.5 + grow * 2.4) * (14.5 + grow * 2.4) { return none }
+    let max_r = len2(al, aw) + len2(bl, bw)
+    if dx * dx + dz * dz > max_r * max_r { return none }
     let ac = std.f32.cos(a.heading)
     let as_ = 0.0 - std.f32.sin(a.heading)
     let bc = std.f32.cos(b.heading)
@@ -630,8 +709,8 @@ priv fn touching(a: Truck, b: Truck, grow: f32 = 0.0) -> Touch {
     for k in 0u64..4u64 {
         let x = axes[k * 2]
         let z = axes[k * 2 + 1]
-        let ra = long * absf(x * ac + z * as_) + wide * absf(z * ac - x * as_)
-        let rb = long * absf(x * bc + z * bs) + wide * absf(z * bc - x * bs)
+        let ra = al * absf(x * ac + z * as_) + aw * absf(z * ac - x * as_)
+        let rb = bl * absf(x * bc + z * bs) + bw * absf(z * bc - x * bs)
         let along = dx * x + dz * z
         let over = ra + rb - absf(along)
         if over <= 0.0 { return none }
@@ -651,13 +730,17 @@ priv fn touching(a: Truck, b: Truck, grow: f32 = 0.0) -> Touch {
         let s = if k < 4 { as_ } else { bs }
         let oc = if k < 4 { bc } else { ac }
         let os = if k < 4 { bs } else { as_ }
-        let l = if k % 4 < 2 { long } else { 0.0 - long }
-        let m = if k % 2 == 0 { wide } else { 0.0 - wide }
+        let own_l = if k < 4 { al } else { bl }
+        let own_w = if k < 4 { aw } else { bw }
+        let oth_l = if k < 4 { bl } else { al }
+        let oth_w = if k < 4 { bw } else { aw }
+        let l = if k % 4 < 2 { own_l } else { 0.0 - own_l }
+        let m = if k % 2 == 0 { own_w } else { 0.0 - own_w }
         let cx = own.pos[0] + c * l - s * m
         let cz = own.pos[2] + s * l + c * m
         let rx = cx - other.pos[0]
         let rz = cz - other.pos[2]
-        if absf(rx * oc + rz * os) <= long + 0.05 && absf(rz * oc - rx * os) <= wide + 0.05 {
+        if absf(rx * oc + rz * os) <= oth_l + 0.05 && absf(rz * oc - rx * os) <= oth_w + 0.05 {
             px += cx
             pz += cz
             count += 1.0
@@ -674,8 +757,12 @@ priv fn touching(a: Truck, b: Truck, grow: f32 = 0.0) -> Touch {
 }
 
 priv fn bounce(mut w: World, i: u64, j: u64, c: Touch, h: f32) {
-    let mi: f32 = if dead(w.rigs[i].mode) { 0.6 } else { 1.0 }
-    let mj: f32 = if dead(w.rigs[j].mode) { 0.6 } else { 1.0 }
+    let pi = is_prado(w.trucks[i])
+    let pj = is_prado(w.trucks[j])
+    let mi = veh_inv_mass(w.trucks[i], w.rigs[i].mode)
+    let mj = veh_inv_mass(w.trucks[j], w.rigs[j].mode)
+    let gi = veh_gyration2(w.trucks[i])
+    let gj = veh_gyration2(w.trucks[j])
     let deep = (SHALLOW + DEEP * minf(2.0, maxf(0.0, c.depth - KNEE))) * h
     let push = minf(maxf(0.0, c.depth - 0.05) * 0.4, deep) / (mi + mj)
     w.trucks[i].pos[0] -= c.nx * push * mi
@@ -683,12 +770,12 @@ priv fn bounce(mut w: World, i: u64, j: u64, c: Touch, h: f32) {
     w.trucks[j].pos[0] += c.nx * push * mj
     w.trucks[j].pos[2] += c.nz * push * mj
 
-    // A stiff spring through the settling velocity does the rest of the separating.
-    let spring = minf(c.depth, 3.0) * STEEP * h
-    w.hauls[i].push_x -= c.nx * spring
-    w.hauls[i].push_z -= c.nz * spring
-    w.hauls[j].push_x += c.nx * spring
-    w.hauls[j].push_z += c.nz * spring
+    // Mass-weighted spring so a Prado never shoves a 200-tonne haul truck backwards.
+    let spring = minf(c.depth, 3.0) * STEEP * h * 2.0 / (mi + mj)
+    w.hauls[i].push_x -= c.nx * spring * mi
+    w.hauls[i].push_z -= c.nz * spring * mi
+    w.hauls[j].push_x += c.nx * spring * mj
+    w.hauls[j].push_z += c.nz * spring * mj
 
     let ax = c.px - w.trucks[i].pos[0]
     let az = c.pz - w.trucks[i].pos[2]
@@ -704,12 +791,13 @@ priv fn bounce(mut w: World, i: u64, j: u64, c: Touch, h: f32) {
     if closing <= 0.0 { return }
     let ca = az * c.nx - ax * c.nz
     let cb = bz * c.nx - bx * c.nz
-    let inv = mi + mj + ca * ca * mi / 14.2 + cb * cb * mj / 14.2
+    let inv = mi * (1.0 + ca * ca / gi) + mj * (1.0 + cb * cb / gj)
     let bounciness: f32 = if closing > 3.0 { 0.45 } else { 0.0 }
     let force = (1.0 + bounciness) * closing / inv
-    // A real ram is felt at once, but no more than KICK m/s of it in one substep.
+    // A real ram is felt at once; haul trucks punt lighter Prados dramatically.
     if closing > HARD {
-        let now = minf(force, KICK)
+        let cap: f32 = if pi != pj { 6.0 / maxf(mi, mj) } else { KICK * 2.0 / (mi + mj) }
+        let now = minf(force, cap)
         w.rigs[i].vx -= c.nx * now * mi
         w.rigs[i].vz -= c.nz * now * mi
         w.rigs[j].vx += c.nx * now * mj
@@ -720,17 +808,17 @@ priv fn bounce(mut w: World, i: u64, j: u64, c: Touch, h: f32) {
     w.hauls[i].push_z -= c.nz * force * mi
     w.hauls[j].push_x += c.nx * force * mj
     w.hauls[j].push_z += c.nz * force * mj
-    w.hauls[i].push_yaw -= ca * force * mi / 14.2 * 1.2
-    w.hauls[j].push_yaw += cb * force * mj / 14.2 * 1.2
+    w.hauls[i].push_yaw -= ca * force * mi / gi * 1.2
+    w.hauls[j].push_yaw += cb * force * mj / gj * 1.2
 
     if closing < 4.0 || (a.crash_cool > 0.0 && b.crash_cool > 0.0) { return }
     w.rams += 1
     let strength = limit((closing - 4.0) / 20.0, 0.0, 1.0)
-    let y = w.trucks[i].pos[1] + 2.5
+    let y = w.trucks[i].pos[1] + (if pi || pj { 1.1 } else { 2.5 })
     post(mut w, EVENT_CRASH, 0.2 + strength, c.px, y, c.pz)
     spray(mut w, SPARK, (12.0 + strength * 50.0).to_u64(), c.px, y, c.pz, 12.0, 11.0, 0.25, 0.8)
-    spray(mut w, DUST, 8, c.px, y - 1.5, c.pz, 5.0, 4.0, 3.0, 2.2)
-    spray(mut w, COAL, (strength * 20.0).to_u64(), c.px, y + 2.0, c.pz, 8.0, 10.0, 0.6, 2.0)
+    spray(mut w, DUST, 8, c.px, y - 0.8, c.pz, 5.0, 4.0, if pi && pj { 1.6 } else { 3.0 }, 2.2)
+    if !pi || !pj { spray(mut w, COAL, (strength * 20.0).to_u64(), c.px, y + 2.0, c.pz, 8.0, 10.0, 0.6, 2.0) }
     for k in 0u64..2u64 {
         let v = if k == 0 { i } else { j }
         let other = if k == 0 { j } else { i }
@@ -744,17 +832,22 @@ priv fn bounce(mut w: World, i: u64, j: u64, c: Touch, h: f32) {
         w.rigs[v].roll_vel += sign * (c.nz * fx - c.nx * fz) * strength * 4.0
         if dead(w.rigs[v].mode) { continue }
         let armour: f32 = if absf(into) > 0.8 && into > 0.0 { 0.55 } else { 1.35 }
-        let weapon: f32 = 1.0 + w.trucks[other].tray * 0.5
+        let vp = is_prado(w.trucks[v])
+        let op = is_prado(w.trucks[other])
+        let mass_w: f32 = if vp && !op { 1.8 } else if !vp && op { 0.35 } else { 1.0 }
+        let weapon: f32 = (1.0 + w.trucks[other].tray * 0.5) * mass_w
         w.trucks[v].hp -= (0.0015 + strength * 0.04) * armour * weapon
         if w.rigs[v].mode == IDLE { continue }
-        if w.trucks[other].tray > 0.5 && closing > 7.0 && roll(mut w) < 0.18 {
+        if (w.trucks[other].tray > 0.5 && closing > 7.0 && roll(mut w) < 0.18) || (vp && !op && closing > 11.0 && roll(mut w) < 0.28) {
             tip(mut w, v)
+            if vp { w.hauls[v].vy = maxf(w.hauls[v].vy, 4.0) }
             continue
         }
+        let msteer = veh_max_steer(w.trucks[v])
         if into > 0.6 && closing > 10.0 {
             w.rigs[v].mode = BACKOFF
             w.rigs[v].timer = between(mut w, 0.7, 1.3)
-            w.rigs[v].reverse_steer = between(mut w, 0.0 - MAX_STEER, MAX_STEER)
+            w.rigs[v].reverse_steer = between(mut w, 0.0 - msteer, msteer)
         } else if w.rigs[v].mode == CHARGE {
             peel(mut w, v)
         }
@@ -779,13 +872,14 @@ priv fn collide_trucks(mut w: World, h: f32) {
     }
 }
 
-/// Keeps trucks inside the arena and sits them on the ground.
+/// Keeps vehicles inside the arena and sits them on the ground.
 priv fn settle_trucks(mut w: World, ground: [f32], h: f32) {
     for i in 0..w.truck_count.to_u64() {
+        let prado = is_prado(w.trucks[i])
         let dx = w.trucks[i].pos[0] - w.arena.x
         let dz = w.trucks[i].pos[2] - w.arena.z
         let d = len2(dx, dz)
-        let edge = w.arena.radius - 6.0
+        let edge = w.arena.radius - (if prado { 3.5 } else { 6.0 })
         // Ease off before the rim rather than stopping dead on it.
         if d > edge - 6.0 {
             let out = w.rigs[i].vx * dx / d + w.rigs[i].vz * dz / d
@@ -809,23 +903,32 @@ priv fn settle_trucks(mut w: World, ground: [f32], h: f32) {
         let fz = 0.0 - std.f32.sin(t.heading)
         let x = t.pos[0]
         let z = t.pos[2]
-        let fl = ground_height(ground, x + fx * 3.8 + fz * 2.8, z + fz * 3.8 - fx * 2.8)
-        let fr = ground_height(ground, x + fx * 3.8 - fz * 2.8, z + fz * 3.8 + fx * 2.8)
-        let bl = ground_height(ground, x - fx * 3.8 + fz * 2.8, z - fz * 3.8 - fx * 2.8)
-        let br = ground_height(ground, x - fx * 3.8 - fz * 2.8, z - fz * 3.8 + fx * 2.8)
+        let sl = veh_sample_long(t)
+        let sw = veh_sample_wide(t)
+        let fl = ground_height(ground, x + fx * sl + fz * sw, z + fz * sl - fx * sw)
+        let fr = ground_height(ground, x + fx * sl - fz * sw, z + fz * sl + fx * sw)
+        let bl = ground_height(ground, x - fx * sl + fz * sw, z - fz * sl - fx * sw)
+        let br = ground_height(ground, x - fx * sl - fz * sw, z - fz * sl + fx * sw)
         let y = (fl + fr + bl + br) * 0.25
-        if w.rigs[i].mode == WRECK && w.rigs[i].timer < 2.5 { y -= (2.5 - w.rigs[i].timer) * 2.6 }
-        w.trucks[i].pos[1] = y
-        w.trucks[i].pitch = std.f32.atan2((fl + fr - bl - br) * 0.5, 7.6) + w.rigs[i].pitch_off
-        let lean = std.f32.atan2((fl + bl - fr - br) * 0.5, 5.6) + w.rigs[i].roll_off
+        if w.rigs[i].mode == WRECK && w.rigs[i].timer < 2.5 { y -= (2.5 - w.rigs[i].timer) * (if prado { 1.0 } else { 2.6 }) }
+        if w.hauls[i].hop > 0.0 || w.hauls[i].vy > 0.0 {
+            w.hauls[i].vy -= 14.0 * h
+            w.hauls[i].hop += w.hauls[i].vy * h
+            if w.hauls[i].hop <= 0.0 {
+                w.hauls[i].hop = 0.0
+                w.hauls[i].vy = 0.0
+            }
+        }
+        w.trucks[i].pitch = std.f32.atan2((fl + fr - bl - br) * 0.5, sl * 2.0) + w.rigs[i].pitch_off
+        let lean = std.f32.atan2((fl + bl - fr - br) * 0.5, sw * 2.0) + w.rigs[i].roll_off
         // Ordinary rolling is rate limited; a flip is left alone.
         w.trucks[i].roll = if w.hauls[i].flip == 0.0 && absf(lean - t.roll) < 1.0 { t.roll + limit(lean - t.roll, 0.0 - ROLL_RATE * h, ROLL_RATE * h) } else { lean + w.hauls[i].flip }
-        w.trucks[i].pos[1] = y + flip_lift(w.hauls[i].flip)
+        w.trucks[i].pos[1] = y + w.hauls[i].hop + flip_lift(t, w.hauls[i].flip)
         let forward = w.rigs[i].vx * fx + w.rigs[i].vz * fz
         w.trucks[i].speed = forward
-        let turned = w.trucks[i].wheel + forward * h / WHEEL_RADIUS
+        let turned = w.trucks[i].wheel + forward * h / veh_wheel_r(t)
         w.trucks[i].wheel = turned - std.f32.floor(turned / TAU) * TAU
-        if w.rigs[i].mode == IDLE { w.trucks[i].pos[1] += std.f32.sin(w.clock * 37.0 + t.seed * 20.0) * 0.03 }
+        if w.rigs[i].mode == IDLE { w.trucks[i].pos[1] += std.f32.sin(w.clock * 37.0 + t.seed * 20.0) * (if prado { 0.008 } else { 0.03 }) }
         unstick(mut w, ground, i, h)
     }
 }

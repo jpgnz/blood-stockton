@@ -81,13 +81,25 @@ const env = {
     device.queue.writeTexture({ texture: objects[texture] }, bytes(ptr, count * 2), { bytesPerRow: width * 2 }, [width, height])
   },
   host_mips(texture) {
-    makeMips(objects[texture])
+    makeMips(objects[texture], 0)
+  },
+  host_mips_layer(texture, layer) {
+    makeMips(objects[texture], layer)
   },
   host_image(id, texture, x, y, ptr, length) {
     const url = text(ptr, length)
     track((async () => {
       const image = await createImageBitmap(await (await get(url)).blob(), { colorSpaceConversion: 'none' })
       device.queue.copyExternalImageToTexture({ source: image }, { texture: objects[texture], origin: [x, y] }, [image.width, image.height])
+      image.close()
+      wasm.gm_image(game, id)
+    })())
+  },
+  host_image_layer(id, texture, layer, ptr, length) {
+    const url = text(ptr, length)
+    track((async () => {
+      const image = await createImageBitmap(await (await get(url)).blob(), { colorSpaceConversion: 'none' })
+      device.queue.copyExternalImageToTexture({ source: image }, { texture: objects[texture], origin: [0, 0, layer] }, [image.width, image.height])
       image.close()
       wasm.gm_image(game, id)
     })())
@@ -147,14 +159,14 @@ function mipmapper() {
   })
   const sampler = device.createSampler({ minFilter: 'linear' })
   const pipelines = {}
-  return (texture) => {
+  return (texture, layer = 0) => {
     const { format } = texture
     const pipeline = (pipelines[format] ??= device.createRenderPipeline({
       layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] },
     }))
     const commands = device.createCommandEncoder()
     for (let level = 1; level < texture.mipLevelCount; level++) {
-      const view = (baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })
+      const view = (baseMipLevel) => texture.createView({ dimension: '2d', baseMipLevel, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 })
       const p = commands.beginRenderPass({ colorAttachments: [{ view: view(level), loadOp: 'clear', storeOp: 'store' }] })
       p.setPipeline(pipeline)
       p.setBindGroup(0, device.createBindGroup({

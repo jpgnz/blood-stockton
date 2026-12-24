@@ -52,9 +52,35 @@ fn truck_pose(part: u32, pos: vec3f, nrm: vec3f, steer: f32, wheel: f32, tray: f
     return q;
 }
 
+fn prado_pose(part: u32, pos: vec3f, nrm: vec3f, steer: f32, wheel: f32, speed: f32, time: f32, seed: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    if part >= ${PRADO_WHEEL_FL}u && part <= ${PRADO_WHEEL_RR}u {
+        let axle = select(${PRADO_REAR_AXLE_X}, ${PRADO_FRONT_AXLE_X}, part <= ${PRADO_WHEEL_FR}u);
+        q = mdl_turn(q, vec3f(axle, ${PRADO_TYRE_R}, pos.z), vec3f(0.0, 0.0, -wheel));
+        if part == ${PRADO_WHEEL_FL}u || part == ${PRADO_WHEEL_FR}u {
+            let z = select(${PRADO_TRACK}, -${PRADO_TRACK}, part == ${PRADO_WHEEL_FL}u);
+            q = mdl_turn(q, vec3f(${PRADO_FRONT_AXLE_X}, ${PRADO_TYRE_R}, z), vec3f(0.0, steer, 0.0));
+        }
+        return q;
+    }
+    if part == ${PRADO_FLAG}u {
+        let base = vec3f(${PRADO_FLAG_BASE_X}, ${PRADO_FLAG_BASE_Y}, ${PRADO_FLAG_BASE_Z});
+        let h = max(q.pos.y - base.y, 0.0);
+        let u = clamp(h / 3.2, 0.0, 1.0);
+        let drag = clamp(speed * 0.020, -0.15, 0.38);
+        let vib = 0.045 * sin(time * 7.2 + seed * 19.3) * (0.45 + min(abs(speed) * 0.08, 1.2));
+        let lat = steer * clamp(speed * 0.025, 0.0, 0.30) + 0.055 * sin(time * 4.8 + seed * 11.7) * (0.45 + min(abs(speed) * 0.05, 1.0));
+        let az = clamp(drag + vib, -0.25, 0.52) * u;
+        let ax = clamp(lat, -0.38, 0.38) * u;
+        return mdl_turn(q, base, vec3f(ax, 0.0, az));
+    }
+    return q;
+}
+
 struct mdl_Body {
     lift: vec3f,
     root: vec3f,
+    pelvis: vec3f,
     waist: vec3f,
     head: vec3f,
     jaw: f32,
@@ -62,21 +88,40 @@ struct mdl_Body {
     arm_r: vec3f,
     elbow_l: f32,
     elbow_r: f32,
+    shoulder_l: f32,
+    shoulder_r: f32,
     hip_l: f32,
     hip_r: f32,
     splay: f32,
     knee_l: f32,
     knee_r: f32,
+    ankle_l: f32,
+    ankle_r: f32,
     grounded: bool,
 }
 
-// Height of the lowest point of a boot sole with the pelvis at rest height.
-fn mdl_sole(hip: f32, knee: f32, splay: f32) -> f32 {
+// Per-instance continuous body proportion variance (±7-8%), applied after joint posing so joints never detach.
+fn mdl_prop(seed: f32) -> vec3f {
+    let hw = fract(seed * 53.71 + 0.19);
+    let hh = fract(seed * 19.37 + 0.63);
+    let hb = fract(seed * 37.91 + 0.41);
+    return vec3f(0.93 + 0.14 * hw, 0.93 + 0.15 * hh, 0.92 + 0.16 * hb);
+}
+
+// Exact model-space Y of the lowest boot contact point (heel or toe) after ankle, knee, hip, splay, pelvis and scale.
+fn mdl_sole(hip: f32, knee: f32, ankle: f32, splay: f32, pelvis: vec3f, side: f32, sy: f32) -> f32 {
     let a = hip + knee;
-    let ankle = -(${Z_HIP_Y} - ${Z_KNEE_Y}) * cos(hip) - (${Z_KNEE_Y} - ${Z_ANKLE_Y}) * cos(a);
-    let heel = ankle + ${Z_HEEL_X} * sin(a) - ${Z_ANKLE_Y} * cos(a);
-    let toe = ankle + ${Z_TOE_X} * sin(a) - ${Z_ANKLE_Y} * cos(a);
-    return ${Z_HIP_Y} + min(heel, toe) * cos(splay);
+    let fa = a + ankle;
+    let ax = (${Z_HIP_Y} - ${Z_KNEE_Y}) * sin(hip) + (${Z_KNEE_Y} - ${Z_ANKLE_Y}) * sin(a) + ${Z_ANKLE_X} * cos(a);
+    let ay = -(${Z_HIP_Y} - ${Z_KNEE_Y}) * cos(hip) - (${Z_KNEE_Y} - ${Z_ANKLE_Y}) * cos(a) + ${Z_ANKLE_X} * sin(a);
+    let hx = ax + (${Z_HEEL_X} - ${Z_ANKLE_X}) * cos(fa) + ${Z_ANKLE_Y} * sin(fa);
+    let hy = ay + (${Z_HEEL_X} - ${Z_ANKLE_X}) * sin(fa) - ${Z_ANKLE_Y} * cos(fa);
+    let tx = ax + (${Z_TOE_X} - ${Z_ANKLE_X}) * cos(fa) + ${Z_ANKLE_Y} * sin(fa);
+    let ty = ay + (${Z_TOE_X} - ${Z_ANKLE_X}) * sin(fa) - ${Z_ANKLE_Y} * cos(fa);
+    let z0 = side * ${Z_HIP_Z};
+    let ph = mdl_rz(mdl_ry(mdl_rx(vec3f(hx, hy * cos(splay), z0 + hy * sin(-side * splay)), pelvis.x), pelvis.y), pelvis.z);
+    let pt = mdl_rz(mdl_ry(mdl_rx(vec3f(tx, ty * cos(splay), z0 + ty * sin(-side * splay)), pelvis.x), pelvis.y), pelvis.z);
+    return (${Z_HIP_Y} + min(ph.y, pt.y)) * sy;
 }
 
 fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
@@ -85,199 +130,438 @@ fn mdl_body(phase: f32, state: u32, seed: f32) -> mdl_Body {
     let h1 = fract(seed * 7.31 + 0.13);
     let h2 = fract(seed * 17.77 + 0.41);
     let h3 = fract(seed * 3.93 + 0.77);
+    let h4 = fract(seed * 31.17 + 0.53);
+    let prop = mdl_prop(seed);
     var b: mdl_Body;
     b.grounded = true;
+
     if state == 0u {
-        let limp = select(-1.0, 1.0, h1 > 0.5);
-        let ampl = select(0.42, 0.2, limp < 0.0);
-        let ampr = select(0.42, 0.2, limp > 0.0);
-        b.hip_l = ampl * sin(w) + 0.06;
-        b.hip_r = -ampr * sin(w) + 0.06;
-        b.knee_l = -(0.12 + ampl * 1.8 * max(0.0, cos(w)));
-        b.knee_r = -(0.12 + ampr * 1.8 * max(0.0, -cos(w)));
-        b.waist = vec3f(limp * 0.08 + 0.09 * sin(w), 0.12 * sin(w), -0.34 - 0.2 * h2 - 0.07 * sin(2.0 * w));
-        b.head = vec3f((h3 - 0.5) * 0.7 + 0.08 * sin(w + 1.0), (h2 - 0.5) * 0.5, 0.26 + 0.1 * sin(2.0 * w + 0.7));
-        b.jaw = 0.18 + 0.14 * sin(w * 1.5 + seed);
-        b.arm_l = vec3f(0.1, 0.0, 0.3 - 0.22 * sin(w));
-        b.arm_r = vec3f(-0.1, 0.0, 0.3 + 0.22 * sin(w));
-        b.elbow_l = 0.3;
-        b.elbow_r = 0.35;
-        if h3 < 0.65 { b.arm_r = vec3f(-0.05, 0.0, 1.55 + 0.12 * sin(w * 2.0)); b.elbow_r = 0.25; }
-        if h3 > 0.35 { b.arm_l = vec3f(0.08, 0.0, 1.35 + 0.15 * sin(w * 2.0 + 2.0)); b.elbow_l = 0.45; }
-    } else if state == 1u {
-        b.hip_l = 0.85 * sin(w) + 0.2;
-        b.hip_r = -0.85 * sin(w) + 0.2;
-        b.knee_l = -(0.3 + 1.35 * max(0.0, cos(w)));
-        b.knee_r = -(0.3 + 1.35 * max(0.0, -cos(w)));
-        b.waist = vec3f(0.07 * sin(w), 0.22 * sin(w), -0.55 - 0.15 * h2);
-        b.head = vec3f((h3 - 0.5) * 0.4, -0.15 * sin(w), 0.5);
-        b.jaw = 0.55;
-        b.arm_l = vec3f(0.2, 0.0, 0.35 - 1.0 * sin(w));
-        b.arm_r = vec3f(-0.2, 0.0, 0.35 + 1.0 * sin(w));
-        b.elbow_l = 1.1;
-        b.elbow_r = 1.1;
-        if h1 > 0.55 {
-            b.arm_l = vec3f(0.15, 0.0, 1.9 + 0.2 * sin(w));
-            b.arm_r = vec3f(-0.15, 0.0, 1.9 - 0.2 * sin(w));
-            b.elbow_l = 0.25;
-            b.elbow_r = 0.25;
+        // 4 distinct walk personalities (0 shambling drag, 1 heavy miner stomp, 2 hunched prowler, 3 swaying stagger).
+        let gait = u32(h4 * 4.0);
+        let sw_l = 0.5 + 0.5 * cos(w - 0.35);
+        let sw_r = 0.5 - 0.5 * cos(w - 0.35);
+        let lift_l = sw_l * sw_l;
+        let lift_r = sw_r * sw_r;
+        let stride = sin(w) + 0.10 * sin(2.0 * w);
+        let stride_r = -sin(w) + 0.10 * sin(2.0 * w);
+
+        if gait == 0u {
+            let limp = select(-1.0, 1.0, h1 > 0.5);
+            let amp_l = select(0.44, 0.22, limp < 0.0);
+            let amp_r = select(0.44, 0.22, limp > 0.0);
+            b.hip_l = amp_l * stride + select(0.08, -0.06, limp < 0.0);
+            b.hip_r = amp_r * stride_r + select(0.08, -0.06, limp > 0.0);
+            b.knee_l = -(0.12 + select(0.72, 0.22, limp < 0.0) * lift_l);
+            b.knee_r = -(0.12 + select(0.72, 0.22, limp > 0.0) * lift_r);
+            b.ankle_l = select(0.22 * sin(w + 0.35) - 0.08 * sin(2.0 * w), -0.26 + 0.12 * sin(w), limp < 0.0);
+            b.ankle_r = select(-0.22 * sin(w + 0.35) - 0.08 * sin(2.0 * w), -0.26 - 0.12 * sin(w), limp > 0.0);
+            b.pelvis = vec3f(limp * 0.07 + 0.06 * cos(w), -0.12 * sin(w), -0.06);
+            b.waist = vec3f(limp * 0.11 + 0.07 * sin(w), 0.20 * sin(w), -0.26 - 0.14 * h2 - 0.06 * sin(2.0 * w));
+            b.head = vec3f(limp * 0.28 + 0.07 * sin(w - 0.5), (h2 - 0.5) * 0.4, 0.26 + 0.08 * sin(2.0 * w - 0.5));
+            b.shoulder_l = select(0.012, -0.022, limp < 0.0) + 0.010 * sin(w);
+            b.shoulder_r = select(0.012, -0.022, limp > 0.0) - 0.010 * sin(w);
+            b.splay = 0.06;
+        } else if gait == 1u {
+            b.hip_l = 0.42 * stride + 0.07;
+            b.hip_r = 0.42 * stride_r + 0.07;
+            b.knee_l = -(0.10 + 0.82 * lift_l);
+            b.knee_r = -(0.10 + 0.82 * lift_r);
+            b.ankle_l = 0.26 * sin(w + 0.4) - 0.10 * sin(2.0 * w);
+            b.ankle_r = -0.26 * sin(w + 0.4) - 0.10 * sin(2.0 * w);
+            b.pelvis = vec3f(0.07 * cos(w), -0.15 * sin(w), -0.04);
+            b.waist = vec3f(0.06 * cos(w), 0.26 * sin(w), -0.16 - 0.08 * h2 - 0.05 * cos(2.0 * w));
+            b.head = vec3f((h3 - 0.5) * 0.25, -0.08 * sin(w), 0.14 + 0.06 * sin(2.0 * w - 0.6));
+            b.shoulder_l = 0.015 * sin(w);
+            b.shoulder_r = -0.015 * sin(w);
+            b.splay = 0.10;
+        } else if gait == 2u {
+            b.hip_l = 0.48 * stride + 0.20;
+            b.hip_r = 0.48 * stride_r + 0.20;
+            b.knee_l = -(0.34 + 0.78 * lift_l);
+            b.knee_r = -(0.34 + 0.78 * lift_r);
+            b.ankle_l = 0.22 * sin(w + 0.3) + 0.12 - 0.12 * sin(2.0 * w);
+            b.ankle_r = -0.22 * sin(w + 0.3) + 0.12 - 0.12 * sin(2.0 * w);
+            b.pelvis = vec3f(0.05 * cos(w), -0.18 * sin(w), -0.14);
+            b.waist = vec3f(0.05 * sin(w), 0.30 * sin(w), -0.44 - 0.12 * h2 - 0.06 * sin(2.0 * w));
+            b.head = vec3f((h3 - 0.5) * 0.35, -0.12 * sin(w), 0.46 + 0.08 * sin(2.0 * w - 0.5));
+            b.shoulder_l = 0.018 + 0.012 * sin(w);
+            b.shoulder_r = 0.018 - 0.012 * sin(w);
+            b.splay = 0.09;
+        } else {
+            b.hip_l = 0.38 * sin(w) + 0.06;
+            b.hip_r = -0.38 * sin(w) + 0.06;
+            b.knee_l = -(0.14 + 0.62 * lift_l);
+            b.knee_r = -(0.14 + 0.62 * lift_r);
+            b.ankle_l = 0.20 * sin(w + 0.25) - 0.08 * sin(2.0 * w);
+            b.ankle_r = -0.20 * sin(w + 0.25) - 0.08 * sin(2.0 * w);
+            b.pelvis = vec3f(0.11 * sin(w + 0.3), -0.13 * sin(w), -0.05 + 0.05 * cos(2.0 * w));
+            b.waist = vec3f(0.14 * sin(w - 0.35), 0.22 * sin(w), -0.24 - 0.12 * h2 - 0.07 * sin(2.0 * w));
+            b.head = vec3f(0.22 * sin(w - 0.85) + (h3 - 0.5) * 0.3, (h2 - 0.5) * 0.45, 0.22 + 0.10 * sin(2.0 * w - 0.8));
+            b.shoulder_l = 0.018 * sin(w - 0.3);
+            b.shoulder_r = -0.018 * sin(w - 0.3);
+            b.splay = 0.08;
         }
-        b.lift.y = 0.08 * abs(cos(w));
+        b.jaw = 0.16 + 0.12 * (0.5 + 0.5 * sin(w + seed * tau));
+        let reach_r = h3 < 0.58;
+        let reach_l = h3 > 0.42 && gait != 1u;
+        b.arm_l = vec3f(0.10, 0.0, 0.22 - 0.34 * sin(w));
+        b.arm_r = vec3f(-0.10, 0.0, 0.22 + 0.34 * sin(w));
+        b.elbow_l = 0.32 + 0.32 * (0.5 - 0.5 * sin(w - 0.3));
+        b.elbow_r = 0.32 + 0.32 * (0.5 + 0.5 * sin(w - 0.3));
+        if reach_r {
+            b.arm_r = vec3f(-0.08, 0.0, 1.38 + 0.16 * sin(w + 0.4));
+            b.elbow_r = 0.38 + 0.14 * sin(2.0 * w);
+        }
+        if reach_l {
+            b.arm_l = vec3f(0.08, 0.0, 1.24 - 0.16 * sin(w - 0.4));
+            b.elbow_l = 0.46 + 0.14 * cos(2.0 * w);
+        }
+    } else if state == 1u {
+        let sw_l = 0.5 + 0.5 * cos(w - 0.45);
+        let sw_r = 0.5 - 0.5 * cos(w - 0.45);
+        let kick_l = pow(max(sw_l, 0.0), 1.55);
+        let kick_r = pow(max(sw_r, 0.0), 1.55);
+        b.hip_l = 0.90 * sin(w) + 0.22;
+        b.hip_r = -0.90 * sin(w) + 0.22;
+        b.knee_l = -(0.22 + 1.42 * kick_l);
+        b.knee_r = -(0.22 + 1.42 * kick_r);
+        b.ankle_l = 0.26 * sin(w + 0.25) - 0.24 * kick_l;
+        b.ankle_r = -0.26 * sin(w + 0.25) - 0.24 * kick_r;
+        b.pelvis = vec3f(0.08 * cos(w), -0.24 * sin(w), -0.14);
+        b.waist = vec3f(0.07 * sin(w), 0.42 * sin(w), -0.44 - 0.14 * h2 - 0.06 * cos(2.0 * w));
+        b.head = vec3f((h3 - 0.5) * 0.32 + 0.08 * sin(w), -0.18 * sin(w), 0.48 + 0.08 * cos(2.0 * w - 0.4));
+        b.jaw = 0.48 + 0.14 * (0.5 + 0.5 * sin(2.0 * w));
+        b.shoulder_l = 0.020 * sin(w);
+        b.shoulder_r = -0.020 * sin(w);
+        b.splay = 0.06;
+        if h1 <= 0.58 {
+            b.arm_l = vec3f(0.22, 0.0, 0.35 - 1.05 * sin(w));
+            b.arm_r = vec3f(-0.22, 0.0, 0.35 + 1.05 * sin(w));
+            b.elbow_l = 1.25 - 0.26 * sin(w);
+            b.elbow_r = 1.25 + 0.26 * sin(w);
+        } else {
+            b.arm_l = vec3f(0.16, 0.0, 1.78 + 0.28 * sin(w));
+            b.arm_r = vec3f(-0.16, 0.0, 1.78 - 0.28 * sin(w));
+            b.elbow_l = 0.36 + 0.18 * cos(w);
+            b.elbow_r = 0.36 - 0.18 * cos(w);
+        }
+        b.lift.y = 0.095 * pow(abs(cos(w - 0.15)), 1.5);
     } else if state == 2u {
         let t = fract(phase);
-        let up = smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(0.48, 0.62, t));
-        let hit = smoothstep(0.48, 0.62, t) * (1.0 - smoothstep(0.72, 1.0, t));
-        let arm = 1.2 + 1.65 * up - 0.55 * hit;
-        b.arm_l = vec3f(0.25 + 0.2 * up, 0.0, arm);
-        b.arm_r = vec3f(-0.25 - 0.2 * up, 0.0, arm + 0.2 * (h1 - 0.5));
-        b.elbow_l = 0.35 + 0.6 * up;
-        b.elbow_r = 0.35 + 0.6 * up;
-        b.waist = vec3f(0.0, (h2 - 0.5) * 0.3, -0.3 + 0.45 * up - 0.55 * hit);
-        b.head = vec3f((h3 - 0.5) * 0.4, 0.0, 0.2 + 0.25 * hit);
-        b.jaw = 0.35 + 0.4 * max(up, hit);
-        b.hip_l = 0.3 + 0.3 * hit;
-        b.knee_l = -0.35 - 0.35 * hit;
-        b.hip_r = -0.35;
-        b.knee_r = -0.15;
-        b.splay = 0.08;
+        let style = u32(h1 * 3.0);
+        let wind = smoothstep(0.0, 0.36, t) * (1.0 - smoothstep(0.38, 0.54, t));
+        let strike = smoothstep(0.42, 0.58, t) * (1.0 - smoothstep(0.66, 0.96, t));
+        if style == 0u {
+            let arm = 1.15 + 1.65 * wind - 0.72 * strike;
+            b.arm_l = vec3f(0.28 + 0.18 * wind, 0.0, arm);
+            b.arm_r = vec3f(-0.28 - 0.18 * wind, 0.0, arm + 0.14 * (h2 - 0.5));
+            b.elbow_l = 0.35 + 0.65 * wind - 0.18 * strike;
+            b.elbow_r = 0.35 + 0.65 * wind - 0.18 * strike;
+            b.pelvis = vec3f(0.0, 0.10 * wind - 0.14 * strike, -0.08 + 0.12 * wind - 0.14 * strike);
+            b.waist = vec3f(0.0, (h2 - 0.5) * 0.25, -0.22 + 0.46 * wind - 0.64 * strike);
+            b.head = vec3f((h3 - 0.5) * 0.3, 0.0, 0.18 + 0.25 * strike - 0.18 * wind);
+            b.jaw = 0.30 + 0.45 * max(wind, strike);
+            b.shoulder_l = 0.025 * wind - 0.015 * strike;
+            b.shoulder_r = 0.025 * wind - 0.015 * strike;
+            b.hip_l = 0.26 + 0.36 * strike;
+            b.knee_l = -0.32 - 0.40 * strike;
+            b.ankle_l = 0.12 + 0.16 * strike;
+            b.hip_r = -0.34 - 0.12 * strike;
+            b.knee_r = -0.14 - 0.10 * strike;
+            b.ankle_r = -0.32 * strike;
+            b.splay = 0.10;
+        } else if style == 1u {
+            let sl = sin(w);
+            let cl = cos(w);
+            b.pelvis = vec3f(0.06 * sl, -0.22 * sl, -0.10);
+            b.waist = vec3f(0.10 * cl, 0.58 * sl, -0.30 - 0.14 * abs(cl));
+            b.head = vec3f(-0.18 * sl, -0.28 * sl, 0.28);
+            b.jaw = 0.45 + 0.25 * abs(sl);
+            b.arm_l = vec3f(0.32 + 0.38 * max(-sl, 0.0) - 0.28 * max(sl, 0.0), 0.0, 1.35 + 0.72 * cl - 0.45 * sl);
+            b.arm_r = vec3f(-0.32 - 0.38 * max(sl, 0.0) + 0.28 * max(-sl, 0.0), 0.0, 1.35 - 0.72 * cl + 0.45 * sl);
+            b.elbow_l = 0.55 + 0.55 * (0.5 + 0.5 * sl);
+            b.elbow_r = 0.55 + 0.55 * (0.5 - 0.5 * sl);
+            b.shoulder_l = 0.024 * sl;
+            b.shoulder_r = -0.024 * sl;
+            b.hip_l = 0.24 + 0.22 * sl;
+            b.knee_l = -0.32 - 0.18 * max(sl, 0.0);
+            b.ankle_l = 0.12 * sl;
+            b.hip_r = 0.24 - 0.22 * sl;
+            b.knee_r = -0.32 - 0.18 * max(-sl, 0.0);
+            b.ankle_r = -0.12 * sl;
+            b.splay = 0.14;
+        } else {
+            b.pelvis = vec3f(0.0, 0.0, 0.08 * wind - 0.20 * strike);
+            b.waist = vec3f(0.0, (h2 - 0.5) * 0.2, -0.18 + 0.34 * wind - 0.52 * strike);
+            b.head = vec3f((h3 - 0.5) * 0.22, 0.0, 0.10 - 0.22 * wind + 0.45 * strike);
+            b.jaw = 0.20 + 0.65 * wind + 0.15 * strike;
+            let open_arm = 0.52 * wind - 0.32 * strike;
+            b.arm_l = vec3f(0.24 + open_arm, 0.0, 1.25 + 0.55 * strike);
+            b.arm_r = vec3f(-0.24 - open_arm, 0.0, 1.25 + 0.55 * strike);
+            b.elbow_l = 0.95 * wind + 0.42 * strike;
+            b.elbow_r = 0.95 * wind + 0.42 * strike;
+            b.hip_l = 0.22 + 0.42 * strike;
+            b.knee_l = -0.28 - 0.45 * strike;
+            b.ankle_l = 0.18 * strike;
+            b.hip_r = -0.30 - 0.18 * strike;
+            b.knee_r = -0.18;
+            b.ankle_r = -0.36 * strike;
+            b.splay = 0.11;
+        }
     } else if state == 3u {
         b.grounded = false;
         let dir = select(-1.0, 1.0, h1 > 0.5);
-        b.root = vec3f(0.9 * sin(w * 0.7 + seed), (h2 - 0.5) * 1.5, dir * w);
-        b.arm_l = vec3f(0.9 + 0.6 * sin(w * 2.3), 0.0, 1.4 + 1.5 * sin(w * 2.0 + seed));
-        b.arm_r = vec3f(-0.9 - 0.6 * sin(w * 1.9 + 1.0), 0.0, 1.4 + 1.5 * sin(w * 2.0 + 2.5));
-        b.elbow_l = 0.7 + 0.7 * sin(w * 3.0);
-        b.elbow_r = 0.7 + 0.7 * cos(w * 3.0);
-        b.hip_l = 0.9 * sin(w * 1.7 + 0.5);
-        b.hip_r = 0.9 * sin(w * 1.7 + 3.4);
-        b.splay = 0.3;
-        b.knee_l = -0.8 - 0.7 * sin(w * 2.1);
-        b.knee_r = -0.8 - 0.7 * cos(w * 2.1);
-        b.waist = vec3f(0.3 * sin(w), 0.0, 0.35 * sin(w * 1.3));
-        b.head = vec3f(0.3 * cos(w), 0.0, 0.4 * sin(w * 1.6));
-        b.jaw = 0.65;
+        let roll_s = select(-1.0, 1.0, h4 > 0.5);
+        b.root = vec3f(roll_s * w * 0.55 + 0.6 * sin(w * 0.7 + seed), (h2 - 0.5) * 2.0 + 0.4 * sin(w * 0.5), dir * w * 0.95);
+        b.pelvis = vec3f(0.22 * sin(w * 1.4), 0.28 * cos(w * 1.1), 0.24 * sin(w * 1.3));
+        b.waist = vec3f(0.32 * sin(w * 1.2 + 0.7), 0.30 * cos(w * 0.9), 0.42 * sin(w * 1.5));
+        b.head = vec3f(0.35 * cos(w * 1.8), 0.30 * sin(w * 1.3), 0.45 * sin(w * 1.9 + 1.0));
+        b.jaw = 0.68;
+        b.arm_l = vec3f(0.95 + 0.65 * sin(w * 2.3), 0.0, 1.45 + 1.45 * sin(w * 2.0 + seed));
+        b.arm_r = vec3f(-0.95 - 0.65 * sin(w * 1.9 + 1.1), 0.0, 1.45 + 1.45 * sin(w * 2.1 + 2.5));
+        b.elbow_l = 0.75 + 0.68 * sin(w * 3.1);
+        b.elbow_r = 0.75 + 0.68 * cos(w * 2.8);
+        b.hip_l = 0.92 * sin(w * 1.7 + 0.5);
+        b.hip_r = 0.92 * sin(w * 1.6 + 3.4);
+        b.splay = 0.28;
+        b.knee_l = -0.85 - 0.68 * sin(w * 2.1);
+        b.knee_r = -0.85 - 0.68 * cos(w * 2.3);
+        b.ankle_l = 0.55 * sin(w * 3.4);
+        b.ankle_r = 0.55 * cos(w * 3.1);
     } else if state == 4u {
         b.grounded = false;
-        let back = select(-1.0, 1.0, h1 > 0.4);
-        b.root = vec3f(0.0, 0.0, back * 1.5708);
-        b.lift = vec3f(0.0, select(0.19, 0.16, back > 0.0) - 0.95, 0.0);
-        let twitch = 0.06 * sin(w) * step(0.7, h2);
-        b.arm_l = vec3f(0.7 + 1.9 * h2, 0.0, twitch);
-        b.arm_r = vec3f(-0.5 - 1.9 * h3, 0.0, -twitch);
-        b.elbow_l = 0.5 * h3 * -back;
-        b.elbow_r = 0.6 * h2 * -back;
-        b.splay = 0.12 + 0.25 * h3;
-        b.hip_l = 0.0;
-        b.hip_r = 0.0;
-        b.knee_l = -0.5 * h2 * max(-back, 0.0) + twitch;
-        b.head = vec3f(0.0, (h3 - 0.5) * 2.0, 0.0);
-        b.jaw = 0.45 * h2;
-    } else if state == 6u {
-        let sway = sin(w * 0.5 + seed * 6.0);
-        b.waist = vec3f(0.06 * sway, 0.1 * sin(w * 0.23 + seed), 0.14 + 0.04 * sin(w * 0.37));
-        b.head = vec3f((h2 - 0.5) * 0.3, (h1 - 0.5) * 0.3, 0.88 + 0.05 * sway);
-        b.jaw = 0.5 + 0.12 * h2;
-        b.arm_l = vec3f(0.08, 0.0, 0.02 + 0.04 * sway);
-        b.arm_r = vec3f(-0.08, 0.0, 0.02 - 0.04 * sway);
-        b.elbow_l = 0.12;
-        b.elbow_r = 0.12;
-        if h3 > 0.68 {
-            let lift = smoothstep(-0.3, 0.7, sin(w * 0.31 + seed * 11.0));
-            b.arm_r = vec3f(-0.08 - 0.1 * lift, 0.0, 0.05 + 2.3 * lift);
-            b.elbow_r = 0.12 * (1.0 - lift);
+        let pose = u32(h1 * 3.0);
+        let struggle = 0.5 + 0.5 * sin(phase * 2.6 + seed * 12.0);
+        let twitch = 0.08 * sin(phase * 5.2 + seed * 20.0) * step(0.45, h2);
+        if pose == 0u {
+            b.root = vec3f(0.0, 0.0, 1.5708);
+            b.lift = vec3f(0.0, 0.16 * prop.x - 0.95 * prop.y, 0.0);
+            b.waist = vec3f(0.08 * twitch, 0.0, -0.18 * struggle * step(0.35, h3));
+            b.head = vec3f(0.15 * (h2 - 0.5), (h3 - 0.5) * 1.6, -0.25 * struggle);
+            b.jaw = 0.42 * h2 + 0.15 * struggle;
+            b.arm_l = vec3f(0.65 + 1.45 * h2, 0.0, 0.22 * struggle + twitch);
+            b.arm_r = vec3f(-0.55 - 1.45 * h3, 0.0, 0.18 * struggle - twitch);
+            b.elbow_l = 0.35 + 0.45 * h3;
+            b.elbow_r = 0.35 + 0.45 * h2;
+            b.hip_l = 0.25 * h2;
+            b.knee_l = -0.42 * h2 + twitch;
+            b.hip_r = 0.12 * h3;
+            b.knee_r = -0.22 * h3;
+            b.ankle_l = -0.25;
+            b.ankle_r = -0.32;
+            b.splay = 0.14 + 0.20 * h3;
+        } else if pose == 1u {
+            b.root = vec3f(0.0, 0.0, -1.5708);
+            b.lift = vec3f(0.0, 0.18 * prop.x - 0.95 * prop.y, 0.0);
+            let push = struggle * step(0.30, h2);
+            b.waist = vec3f(0.0, 0.12 * (h3 - 0.5), 0.22 * push);
+            b.head = vec3f(0.0, select(-1.05, 1.05, h3 > 0.5), 0.30 * push);
+            b.jaw = 0.35;
+            b.arm_l = vec3f(0.55 + 0.65 * h2, 0.0, 0.75 + 0.55 * push);
+            b.arm_r = vec3f(-0.55 - 0.65 * h3, 0.0, 0.85 + 0.45 * push);
+            b.elbow_l = 1.15 - 0.45 * push;
+            b.elbow_r = 1.15 - 0.45 * push;
+            b.knee_l = -0.35 * h2 + twitch;
+            b.knee_r = -0.25 * h3 - twitch;
+            b.ankle_l = -0.48;
+            b.ankle_r = -0.45;
+            b.splay = 0.12 + 0.14 * h2;
+        } else {
+            let sr = select(-1.0, 1.0, h4 > 0.5);
+            b.root = vec3f(sr * 1.55, 0.0, 0.0);
+            b.lift = vec3f(0.0, 0.21 * prop.z - 0.95 * prop.y, 0.0);
+            b.waist = vec3f(0.0, 0.0, -0.38 - 0.12 * struggle);
+            b.head = vec3f(-sr * 0.22, 0.25 * (h2 - 0.5), -0.20 + 0.15 * struggle);
+            b.jaw = 0.30 + 0.20 * struggle;
+            b.hip_l = 0.72 + 0.12 * struggle;
+            b.hip_r = 0.55 - 0.08 * struggle;
+            b.knee_l = -1.15 - 0.15 * struggle;
+            b.knee_r = -0.95;
+            b.ankle_l = -0.25;
+            b.ankle_r = -0.30;
+            b.arm_l = vec3f(0.20, 0.0, 0.95 + 0.35 * struggle);
+            b.arm_r = vec3f(-0.20, 0.0, 0.80 + 0.30 * twitch);
+            b.elbow_l = 1.10;
+            b.elbow_r = 0.95;
+            b.splay = 0.06;
         }
-        b.hip_l = 0.04;
-        b.hip_r = -0.06;
-        b.splay = 0.05;
+    } else if state == 6u {
+        let br = sin(w + seed * tau);
+        let shift = sin(w + h2 * tau);
+        b.pelvis = vec3f(0.05 * shift, 0.06 * sin(w + h1 * tau), 0.04);
+        b.waist = vec3f(0.05 * shift, 0.09 * sin(w + h3 * tau), 0.14 + 0.045 * br);
+        b.head = vec3f((h2 - 0.5) * 0.26 + 0.05 * shift, (h1 - 0.5) * 0.42 + 0.14 * sin(w + h2 * tau), 0.82 + 0.07 * br);
+        b.jaw = 0.44 + 0.14 * (0.5 + 0.5 * br);
+        b.shoulder_l = 0.014 * br;
+        b.shoulder_r = 0.014 * br;
+        b.arm_l = vec3f(0.09, 0.0, 0.04 + 0.04 * br);
+        b.arm_r = vec3f(-0.09, 0.0, 0.04 - 0.04 * br);
+        b.elbow_l = 0.16;
+        b.elbow_r = 0.16;
+        if h3 >= 0.40 && h3 < 0.72 {
+            b.arm_r = vec3f(-0.22, 0.0, 1.88 + 0.06 * br);
+            b.elbow_r = 1.52;
+        } else if h3 >= 0.72 {
+            b.arm_r = vec3f(-0.14, 0.0, 2.38 + 0.07 * br);
+            b.elbow_r = 0.14;
+        }
+        b.hip_l = 0.05 + 0.04 * max(shift, 0.0);
+        b.knee_l = -0.06 - 0.08 * max(shift, 0.0);
+        b.ankle_l = 0.04 * max(shift, 0.0);
+        b.hip_r = -0.04 + 0.04 * max(-shift, 0.0);
+        b.knee_r = -0.06 - 0.08 * max(-shift, 0.0);
+        b.ankle_r = 0.04 * max(-shift, 0.0);
+        b.splay = 0.06;
     } else if state == 7u {
         let t = fract(phase);
-        let a = clamp((t - 0.06) / 0.88, 0.0, 1.0);
+        let a = clamp((t - 0.08) / 0.84, 0.0, 1.0);
         let air = 4.0 * a * (1.0 - a);
         let near = min(t, 1.0 - t);
-        let crouch = 1.0 - smoothstep(0.0, 0.16, near);
-        // The head snaps down as the feet hit.
+        let crouch = pow(max(1.0 - smoothstep(0.0, 0.18, near), 0.0), 1.35);
         let snap = 1.0 - smoothstep(0.0, 0.24, near);
-        let kind = u32(h1 * 3.0);
-        let side = sin(phase * 3.1415927);
-        b.lift.y = air * 0.35 * (0.7 + 0.6 * h2);
-        b.hip_l = 0.05 + 0.45 * crouch + 0.35 * air * h3;
-        b.hip_r = 0.05 + 0.4 * crouch;
-        b.knee_l = -0.08 - 0.85 * crouch - 0.9 * air * h3;
-        b.knee_r = -0.08 - 0.75 * crouch - 0.25 * air;
-        b.splay = 0.1 + 0.08 * h2;
-        b.waist = vec3f(0.14 * side * (h2 - 0.3), 0.2 * (h3 - 0.5), 0.06 - 0.28 * crouch);
-        b.head = vec3f(0.12 * side, 0.0, 0.32 - 0.85 * snap);
-        b.jaw = 0.35 + 0.25 * air;
-        if kind == 0u {
-            // Both arms up, waving from side to side on alternate beats.
-            b.arm_l = vec3f(0.3 - 0.45 * side, 0.0, 2.75);
-            b.arm_r = vec3f(-0.3 - 0.45 * side, 0.0, 2.75);
-            b.elbow_l = 0.25 + 0.3 * crouch;
-            b.elbow_r = 0.25 + 0.3 * crouch;
-        } else if kind == 1u {
-            b.arm_l = vec3f(0.3, 0.0, 0.5 + 0.4 * air);
-            b.elbow_l = 1.5;
-            b.arm_r = vec3f(-0.15, 0.0, 2.0 + 0.95 * air);
-            b.elbow_r = 1.35 - 1.2 * air;
+        let style = u32(h4 * 6.0);
+        let sway = sin(w);
+        let sway2 = sin(2.0 * w);
+        let hop_scale = select(0.75 + 0.55 * h2, 0.38 + 0.25 * h2, style == 2u);
+
+        b.lift.y = air * 0.36 * hop_scale;
+        b.hip_l = 0.06 + 0.46 * crouch + 0.32 * air * h3;
+        b.hip_r = 0.06 + 0.42 * crouch + 0.18 * air * (1.0 - h3);
+        b.knee_l = -0.10 - 0.86 * crouch - 0.82 * air * h3;
+        b.knee_r = -0.10 - 0.78 * crouch - 0.42 * air;
+        b.ankle_l = 0.32 * crouch - 0.46 * air;
+        b.ankle_r = 0.32 * crouch - 0.44 * air;
+        b.splay = 0.11 + 0.07 * h2;
+        b.pelvis = vec3f(0.08 * sway, 0.14 * sway, -0.08 * crouch);
+        b.waist = vec3f(0.12 * sway, 0.20 * (h3 - 0.5) - 0.12 * sway, 0.06 - 0.30 * crouch);
+        b.head = vec3f(0.14 * sway, 0.10 * sway, 0.30 - 0.80 * snap);
+        b.jaw = 0.36 + 0.26 * air;
+        b.shoulder_l = 0.020 * air;
+        b.shoulder_r = 0.020 * air;
+
+        if style == 0u {
+            b.arm_l = vec3f(0.32 - 0.42 * sway, 0.0, 2.72);
+            b.arm_r = vec3f(-0.32 - 0.42 * sway, 0.0, 2.72);
+            b.elbow_l = 0.24 + 0.32 * crouch;
+            b.elbow_r = 0.24 + 0.32 * crouch;
+        } else if style == 1u {
+            b.arm_l = vec3f(0.32, 0.0, 0.55 + 0.42 * air);
+            b.elbow_l = 1.48;
+            b.arm_r = vec3f(-0.16, 0.0, 2.05 + 0.92 * air);
+            b.elbow_r = 1.32 - 1.15 * air;
+        } else if style == 2u {
+            b.shoulder_l = 0.032 * sway;
+            b.shoulder_r = -0.032 * sway;
+            b.waist = vec3f(0.16 * sway, 0.28 * sway, -0.10 - 0.26 * crouch);
+            b.arm_l = vec3f(0.38, 0.0, 0.90 + 0.55 * sway);
+            b.arm_r = vec3f(-0.38, 0.0, 0.90 - 0.55 * sway);
+            b.elbow_l = 1.38 - 0.28 * sway;
+            b.elbow_r = 1.38 + 0.28 * sway;
+        } else if style == 3u {
+            let k_l = max(sway, 0.0);
+            let k_r = max(-sway, 0.0);
+            b.hip_l = 0.10 + 0.35 * crouch + 0.85 * k_l * air;
+            b.hip_r = 0.10 + 0.35 * crouch + 0.85 * k_r * air;
+            b.knee_l = -0.12 - 0.65 * crouch - 1.15 * k_l * air;
+            b.knee_r = -0.12 - 0.65 * crouch - 1.15 * k_r * air;
+            b.waist.y = 0.36 * sway;
+            b.arm_l = vec3f(0.30, 0.0, 1.40 - 0.85 * sway);
+            b.arm_r = vec3f(-0.30, 0.0, 1.40 + 0.85 * sway);
+            b.elbow_l = 1.15;
+            b.elbow_r = 1.15;
+        } else if style == 4u {
+            b.arm_l = vec3f(0.34, 0.0, 2.55 + 0.25 * air);
+            b.elbow_l = 0.32 + 0.22 * crouch;
+            b.arm_r = vec3f(-0.32 + 0.52 * sway, 0.0, 2.25 + 0.46 * sway2);
+            b.elbow_r = 0.58 + 0.36 * cos(w);
         } else {
-            b.arm_l = vec3f(0.35, 0.0, 2.1 + 0.8 * air);
-            b.arm_r = vec3f(-0.35, 0.0, 2.1 + 0.8 * air);
-            b.elbow_l = 1.1 - 0.9 * air;
-            b.elbow_r = 1.1 - 0.9 * air;
+            b.arm_l = vec3f(0.42 - 0.50 * air, 0.0, 2.22 + 0.64 * air);
+            b.arm_r = vec3f(-0.42 + 0.50 * air, 0.0, 2.22 + 0.64 * air);
+            b.elbow_l = 0.92 - 0.52 * air;
+            b.elbow_r = 0.92 - 0.52 * air;
         }
     } else {
         let t = fract(phase);
-        // Snap down, haul back up.
-        let bang = smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.3, 1.0, t));
-        let kind = u32(h1 * 3.0);
-        b.waist = vec3f((h2 - 0.5) * 0.2, (h3 - 0.5) * 0.4, 0.25 - 1.35 * bang);
-        b.head = vec3f(0.0, 0.0, 0.65 - 1.35 * bang);
-        b.jaw = 0.55 - 0.3 * bang;
-        b.hip_l = 0.3 + 0.2 * bang;
-        b.hip_r = 0.1 + 0.2 * bang;
-        b.splay = 0.24;
-        b.knee_l = -0.45 - 0.45 * bang;
-        b.knee_r = -0.3 - 0.45 * bang;
-        b.arm_l = vec3f(0.45, 0.0, 0.1 + 0.5 * bang);
-        b.arm_r = vec3f(-0.45, 0.0, 0.1 + 0.5 * bang);
-        b.elbow_l = 1.5;
-        b.elbow_r = 1.5;
-        if kind == 0u {
-            b.arm_r = vec3f(-0.3, 0.0, 2.75 - 0.6 * bang);
-            b.elbow_r = 0.2 + 0.5 * bang;
-        } else if kind == 1u {
-            b.arm_l = vec3f(0.55, 0.0, 2.7 - 0.5 * bang);
-            b.arm_r = vec3f(-0.55, 0.0, 2.7 - 0.5 * bang);
-            b.elbow_l = 0.35;
-            b.elbow_r = 0.35;
+        let t_lag = fract(t - 0.055);
+        let bang = smoothstep(0.0, 0.20, t) * (1.0 - smoothstep(0.24, 0.90, t));
+        let neck = smoothstep(0.0, 0.20, t_lag) * (1.0 - smoothstep(0.24, 0.90, t_lag));
+        let style = u32(h1 * 3.0);
+
+        b.pelvis = vec3f(0.06 * sin(w), (h3 - 0.5) * 0.22, -0.10 * bang);
+        b.waist = vec3f((h2 - 0.5) * 0.18, (h3 - 0.5) * 0.36, 0.24 - 1.24 * bang);
+        b.head = vec3f(0.06 * sin(w), 0.0, 0.62 - 1.38 * neck);
+        b.jaw = 0.55 - 0.28 * bang;
+        b.shoulder_l = 0.022 * bang;
+        b.shoulder_r = 0.022 * bang;
+        b.hip_l = 0.30 + 0.24 * bang;
+        b.hip_r = 0.14 + 0.24 * bang;
+        b.splay = 0.25;
+        b.knee_l = -0.44 - 0.46 * bang;
+        b.knee_r = -0.32 - 0.46 * bang;
+        b.ankle_l = 0.18 + 0.20 * bang;
+        b.ankle_r = 0.14 + 0.20 * bang;
+
+        if style == 0u {
+            b.arm_l = vec3f(0.46, 0.0, 0.14 + 0.52 * bang);
+            b.arm_r = vec3f(-0.46, 0.0, 0.14 + 0.52 * bang);
+            b.elbow_l = 1.48;
+            b.elbow_r = 1.48;
+        } else if style == 1u {
+            b.arm_l = vec3f(0.42, 0.0, 0.22 + 0.42 * bang);
+            b.elbow_l = 1.45;
+            b.arm_r = vec3f(-0.28, 0.0, 2.75 - 0.58 * bang);
+            b.elbow_r = 0.22 + 0.48 * bang;
+        } else {
+            b.pelvis.x = 0.10 * sin(w);
+            b.waist.x = 0.12 * sin(w);
+            b.arm_l = vec3f(0.54, 0.0, 2.62 - 0.54 * bang);
+            b.arm_r = vec3f(-0.54, 0.0, 2.62 - 0.54 * bang);
+            b.elbow_l = 0.38 + 0.24 * bang;
+            b.elbow_r = 0.38 + 0.24 * bang;
         }
     }
+
     if b.grounded {
-        // Whatever lift the state asked for, on top of standing on the lowest sole.
-        b.lift.y -= min(mdl_sole(b.hip_l, b.knee_l, b.splay), mdl_sole(b.hip_r, b.knee_r, b.splay));
+        let sole_l = mdl_sole(b.hip_l, b.knee_l, b.ankle_l, b.splay, b.pelvis, -1.0, prop.y);
+        let sole_r = mdl_sole(b.hip_r, b.knee_r, b.ankle_r, b.splay, b.pelvis, 1.0, prop.y);
+        b.lift.y -= min(sole_l, sole_r);
     }
     return b;
 }
 
-// phase counts cycles: a stride pair (about 1.2 m walking, 2.2 m running), one swipe,
-// or one headbang (head lowest at fract 0.22).
-// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze (phase is a slow
-// sway), 7 rave (phase is the beat: airborne between whole numbers).
+// phase counts cycles (0..1 for walk/run/attack/headbang/gaze/rave, continuous for flung/down).
+// state: 0 walk, 1 run, 2 attack, 3 flung, 4 down, 5 headbang, 6 gaze, 7 rave.
 fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: f32) -> Posed {
-    let b = mdl_body(phase, u32(state + 0.5), seed);
+    let st = u32(state + 0.5);
+    let b = mdl_body(phase, st, seed);
+    let prop = mdl_prop(seed);
     var q = Posed(pos, nrm);
     var p = part;
-    // Only some wear a hat or vest: the rest collapse to a point inside the body.
-    let bare_head = p == ${Z_HAT}u && fract(seed * 13.7 + 0.29) > 0.4;
-    let no_vest = p == ${Z_VEST}u && fract(seed * 29.3 + 0.61) > 0.6;
-    let no_stick = p == ${Z_STICK}u && (u32(state + 0.5) != 7u || fract(seed * 11.9 + 0.17) > 0.35);
-    if bare_head || no_vest || no_stick { q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0); p = ${Z_TORSO}u; }
+
+    let has_hat = fract(seed * 13.7 + 0.29) <= 0.48;
+    let has_vest = fract(seed * 29.3 + 0.61) <= 0.62;
+    let has_pack = fract(seed * 43.1 + 0.13) <= 0.45;
+    let has_stick = st == 7u && fract(seed * 11.9 + 0.17) <= 0.38;
+    let hide = (p == ${Z_HAT}u && !has_hat)
+            || (p == ${Z_HAIR}u && has_hat)
+            || (p == ${Z_VEST}u && !has_vest)
+            || (p == ${Z_PACK}u && !has_pack)
+            || (p == ${Z_STICK}u && !has_stick);
+    if hide {
+        q.pos = vec3f(0.0, ${Z_SHOULDER_Y} - 0.15, 0.0);
+        p = ${Z_TORSO}u;
+    }
     if p == ${Z_STICK}u { p = ${Z_LARM_R}u; }
 
-    let left = p == ${Z_UARM_L}u || p == ${Z_LARM_L}u || p == ${Z_ULEG_L}u || p == ${Z_LLEG_L}u;
+    let is_leg = (p >= ${Z_ULEG_L}u && p <= ${Z_LLEG_R}u) || p == ${Z_FOOT_L}u || p == ${Z_FOOT_R}u;
+    let left = p == ${Z_UARM_L}u || p == ${Z_LARM_L}u || p == ${Z_ULEG_L}u || p == ${Z_LLEG_L}u || p == ${Z_FOOT_L}u;
     let side = select(1.0, -1.0, left);
-    if p >= ${Z_ULEG_L}u && p <= ${Z_LLEG_R}u {
-        if p == ${Z_LLEG_L}u || p == ${Z_LLEG_R}u {
+
+    if is_leg {
+        if p == ${Z_FOOT_L}u || p == ${Z_FOOT_R}u {
+            q = mdl_turn(q, vec3f(${Z_ANKLE_X}, ${Z_ANKLE_Y}, side * ${Z_HIP_Z}), vec3f(0.0, 0.0, select(b.ankle_r, b.ankle_l, left)));
+        }
+        if p == ${Z_LLEG_L}u || p == ${Z_LLEG_R}u || p == ${Z_FOOT_L}u || p == ${Z_FOOT_R}u {
             q = mdl_turn(q, vec3f(0.0, ${Z_KNEE_Y}, side * ${Z_HIP_Z}), vec3f(0.0, 0.0, select(b.knee_r, b.knee_l, left)));
         }
         let hip = vec3f(0.0, ${Z_HIP_Y}, side * ${Z_HIP_Z});
@@ -291,16 +575,21 @@ fn zombie_pose(part: u32, pos: vec3f, nrm: vec3f, phase: f32, state: f32, seed: 
             var arm = b.arm_r;
             if left { arm = b.arm_l; }
             q = mdl_turn(q, vec3f(0.0, ${Z_SHOULDER_Y}, side * ${Z_SHOULDER_Z}), arm);
+            q.pos.y += select(b.shoulder_r, b.shoulder_l, left);
         }
         if p == ${Z_JAW}u {
             q = mdl_turn(q, vec3f(${Z_JAW_X}, ${Z_JAW_Y}, 0.0), vec3f(0.0, 0.0, -b.jaw));
         }
-        if p == ${Z_JAW}u || p == ${Z_HEAD}u || p == ${Z_HAT}u {
+        if p == ${Z_JAW}u || p == ${Z_HEAD}u || p == ${Z_HAT}u || p == ${Z_HAIR}u {
             q = mdl_turn(q, vec3f(${Z_NECK_X}, ${Z_NECK_Y}, 0.0), b.head);
         }
         q = mdl_turn(q, vec3f(0.0, ${Z_WAIST_Y}, 0.0), b.waist);
     }
-    q = mdl_turn(q, vec3f(0.0, 0.95, 0.0), b.root);
+
+    q = mdl_turn(q, vec3f(0.0, ${Z_HIP_Y}, 0.0), b.pelvis);
+    q.pos *= prop;
+    q.nrm = normalize(q.nrm / prop);
+    q = mdl_turn(q, vec3f(0.0, 0.95 * prop.y, 0.0), b.root);
     q.pos += b.lift;
     return q;
 }
@@ -461,21 +750,136 @@ fn mdl_grain(p: vec3f) -> vec4f {
     return vec4f(mix(x0, x1, u.z), dx * d.x, dy * d.y, (x1 - x0) * d.z) * 2.0 - vec4f(1.0, 0.0, 0.0, 0.0);
 }
 
-// Fine detail for material ${COAL_HEAP} (coal); anything else comes back plain.
-// p and n are in model space, dist is metres from the eye. tint multiplies the colour.
+// Procedural micro-detail per material; p is model space, n is world normal, dist is metres from eye.
 fn surface(mat: u32, p: vec3f, n: vec3f, dist: f32) -> Surface {
     var s = Surface(n, vec3f(1.0), 0.85);
-    if mat == ${COAL_HEAP}u {
+    let near = 1.0 - smoothstep(10.0, 48.0, dist);
+    let mid = 1.0 - smoothstep(35.0, 125.0, dist);
+    if mat == ${METAL}u {
+        s.rough = 0.52;
+        if mid > 0.001 {
+            let uv = select(vec2f(p.x + p.z, p.y), p.xz, abs(n.y) > 0.7);
+            let cell = fract(uv / vec2f(1.15, 0.85));
+            let edge = min(min(cell.x, 1.0 - cell.x) * 1.15, min(cell.y, 1.0 - cell.y) * 0.85);
+            let seam = (1.0 - smoothstep(0.006, 0.020, edge)) * near;
+            let riv_band = (1.0 - smoothstep(0.012, 0.024, abs(edge - 0.055))) * near;
+            let riv_along = fract((uv.x + uv.y) * 6.5) - 0.5;
+            let rivet = riv_band * smoothstep(0.24, 0.10, abs(riv_along));
+            let micro = mdl_grain(p * 14.0);
+            let plate = mdl_grain(p * 2.1 + vec3f(3.7, 1.2, 5.9));
+            let slope = micro.yzw * 0.075 * near + plate.yzw * 0.045 * mid;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            let chip_n = mdl_grain(p * 5.4 + vec3f(7.1, 3.4, 11.7)).x;
+            let chip = smoothstep(0.38, 0.66, chip_n) * (1.0 - smoothstep(0.015, 0.13, edge)) * near;
+            let streak_n = mdl_grain(vec3f(p.x * 4.5, p.y * 0.85, p.z * 4.5)).x;
+            let streak = smoothstep(0.30, 0.76, streak_n) * smoothstep(0.34, 0.0, cell.y) * (1.0 - abs(n.y)) * mid;
+            var tint = vec3f(1.0 + 0.06 * micro.x * near + 0.05 * plate.x * mid);
+            tint *= 1.0 - seam * 0.34 + rivet * 0.14;
+            tint = mix(tint, vec3f(0.54, 0.34, 0.22), streak * 0.44);
+            tint = mix(tint, vec3f(0.46, 0.48, 0.52), chip * 0.62);
+            s.tint = tint;
+            s.rough = clamp(0.52 + seam * 0.32 + streak * 0.28 - chip * 0.26 + micro.x * 0.08 * near, 0.20, 0.92);
+        }
+    } else if mat == ${SKIN}u {
+        let sn = 1.0 - smoothstep(6.0, 30.0, dist);
+        s.rough = 0.68;
+        if sn > 0.001 {
+            let pores = mdl_grain(p * 36.0);
+            let mottle = mdl_grain(p * 9.5 + vec3f(11.0, 2.0, 5.0));
+            let slope = (pores.yzw * 0.07 + mottle.yzw * 0.08) * sn;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            let bruise = smoothstep(0.18, 0.72, mottle.x) * 0.22 * sn;
+            s.tint = vec3f(
+                1.0 + 0.07 * pores.x * sn - 0.10 * bruise,
+                1.0 + 0.06 * pores.x * sn - 0.14 * bruise,
+                1.0 + 0.06 * pores.x * sn + 0.06 * bruise
+            );
+            s.rough = mix(0.68, 0.52, sn * smoothstep(0.0, 0.7, mottle.x));
+        }
+    } else if mat == ${RUBBER}u {
+        s.rough = 0.88;
+        if mid > 0.001 {
+            let grain = mdl_grain(p * 22.0);
+            let grime = mdl_grain(p * 3.8 + vec3f(13.0, 2.0, 5.0));
+            let rib = sin(p.y * 34.0 + p.x * 16.0) * 0.5 + 0.5;
+            let slope = grain.yzw * 0.14 * near + grime.yzw * 0.07 * mid;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            let mud_patch = smoothstep(0.22, 0.68, grime.x) * mid;
+            s.tint = mix(vec3f(0.96 + 0.08 * grain.x * near + 0.04 * rib * near), vec3f(1.22, 1.14, 1.04), mud_patch * 0.45);
+            s.rough = clamp(0.84 + mud_patch * 0.13 + grain.x * 0.05 * near, 0.72, 0.98);
+        }
+    } else if mat == ${GLASS}u {
+        s.rough = 0.07;
+        if near > 0.001 {
+            let wave = mdl_grain(p * 2.8);
+            let slope = wave.yzw * 0.016 * near;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            if p.x > 3.85 && p.y > 4.35 && p.y < 5.22 && p.z < -0.85 {
+                let d0 = length(vec2f(p.y - 4.40, p.z + 2.18));
+                let d1 = length(vec2f(p.y - 4.40, p.z + 1.36));
+                let r_min = min(d0, d1);
+                let dust = smoothstep(0.62, 0.78, r_min) * (0.75 + 0.25 * mdl_grain(p * 9.0).x);
+                s.tint = mix(vec3f(0.92, 0.98, 1.05), vec3f(1.25, 1.18, 1.08), dust * 0.48 * near);
+                s.rough = mix(0.05, 0.44, dust * near);
+            }
+        }
+    } else if mat == ${REFLECT}u {
+        s.rough = 0.20;
+        if near > 0.001 {
+            let uv = select(vec2f(p.x + p.z, p.y), p.xz, abs(n.y) > 0.7) * 28.0;
+            let g1 = abs(fract(uv.x + uv.y * 0.5) - 0.5);
+            let g2 = abs(fract(uv.x - uv.y * 0.5) - 0.5);
+            let g3 = abs(fract(uv.y) - 0.5);
+            let grid = smoothstep(0.41, 0.49, max(g1, max(g2, g3)));
+            let cell_h = mdl_hash3(floor(vec3f(uv, 0.0)));
+            let prism = mdl_grain(p * 38.0);
+            let slope = prism.yzw * 0.11 * near;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            s.tint = vec3f((0.92 + 0.30 * cell_h) * (1.0 - grid * 0.28 * near));
+            s.rough = mix(0.14, 0.36, grid * near);
+        }
+    } else if mat == ${COAL_HEAP}u {
         s.rough = 0.8;
-        let near = 1.0 - smoothstep(12.0, 45.0, dist);
         let far = 1.0 - smoothstep(60.0, 220.0, dist);
         let lumps = mdl_grain(p * 6.0);
         let clods = mdl_grain(p * 1.6);
         let slope = lumps.yzw * 0.30 * near + clods.yzw * 0.22 * far;
         s.nrm = normalize(n - (slope - n * dot(slope, n)));
         s.tint = vec3f(1.0 + 0.30 * lumps.x * near + 0.16 * clods.x * far);
-        // A fresh face here and there glints.
         s.rough = mix(s.rough, 0.35, near * step(0.72, mdl_hash3(floor(p * 9.0))));
+    } else if mat == ${CLOTH}u {
+        let cn = 1.0 - smoothstep(8.0, 36.0, dist);
+        s.rough = 0.90;
+        if cn > 0.001 {
+            let weave = mdl_grain(p * 42.0);
+            let folds = mdl_grain(p * 11.5);
+            let cross_grain = sin((p.x + p.z) * 240.0) * sin(p.y * 240.0) * 0.05 * cn;
+            let slope = (weave.yzw * 0.08 + folds.yzw * 0.13) * cn;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            let low = 1.0 - smoothstep(0.06, 0.72, p.y);
+            let splash = clamp(low * (0.55 + 0.45 * mdl_grain(p * 8.5 + vec3f(3.1, 0.0, 7.4)).x), 0.0, 0.72);
+            let grain_v = 1.0 + cross_grain + 0.06 * weave.x * cn + 0.09 * folds.x * cn;
+            s.tint = vec3f(grain_v) * (1.0 - splash * 0.62);
+            s.rough = mix(0.90, 0.78, cn * (0.5 + 0.5 * folds.x));
+        }
+    } else if mat == ${CHROME_MAT}u {
+        s.rough = 0.15;
+        if mid > 0.001 {
+            let brush = mdl_grain(vec3f(p.x * 18.0, p.y * 3.4, p.z * 18.0));
+            let grime = mdl_grain(p * 4.5 + vec3f(2.1, 8.3, 4.7));
+            let slope = brush.yzw * 0.045 * near;
+            s.nrm = normalize(n - (slope - n * dot(slope, n)));
+            var tint = vec3f(0.97 + 0.08 * brush.x * near);
+            let exhaust_zone = smoothstep(3.8, 4.3, p.y) * (1.0 - smoothstep(6.2, 6.9, p.y))
+                * smoothstep(2.1, 2.4, p.x) * (1.0 - smoothstep(3.0, 3.3, p.x))
+                * smoothstep(-0.3, 0.0, p.z) * (1.0 - smoothstep(1.0, 1.3, p.z));
+            let temper = clamp(0.5 + 0.5 * sin(p.y * 2.8 + grime.x * 2.0), 0.0, 1.0) * exhaust_zone;
+            tint = mix(tint, vec3f(0.86, 0.88, 1.08), temper * 0.34);
+            let oil = smoothstep(0.30, 0.72, grime.x) * smoothstep(2.6, 0.8, p.y) * mid;
+            tint = mix(tint, vec3f(0.64, 0.60, 0.56), oil * 0.35);
+            s.tint = tint;
+            s.rough = clamp(0.14 + oil * 0.22 + abs(brush.x) * 0.06 * near, 0.09, 0.42);
+        }
     }
     return s;
 }

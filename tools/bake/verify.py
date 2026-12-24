@@ -8,7 +8,8 @@ from scipy import ndimage
 from common import OUT, PREVIEW, np
 
 Image.MAX_IMAGE_PIXELS = None
-meta = json.loads((OUT / "terrain.json").read_text())["layers"]
+meta_all = json.loads((OUT / "terrain.json").read_text())
+meta = meta_all["layers"]
 flight = json.loads((OUT / "path.json").read_text())
 
 SPEC = {  # x0, z0, extent, heights, imagery
@@ -58,6 +59,13 @@ def report(label, d):
 
 
 print("sizes and extents ok")
+if "flight" in meta_all:
+    ftiles = meta_all["flight"]["tiles"]
+    tsize = meta_all["flight"]["tileSize"]
+    for t in ftiles:
+        im = Image.open(OUT / t["file"])
+        assert im.size == (tsize, tsize), (t["file"], im.size)
+    print(f"flight array ok: {len(ftiles)} tiles @ {tsize}x{tsize}")
 # corridor texels against the mine patch
 i0, j0 = (-2048 + 27728) // 8, (-2048 + 6016) // 8
 inner = cor[j0:j0 + 512, i0:i0 + 512]

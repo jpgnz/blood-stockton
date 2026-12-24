@@ -151,6 +151,207 @@
       }
     }
   },
+  "flight": {
+    "tileSize": 2048,
+    "tiles": [
+      {
+        "file": "flight_00.webp",
+        "x0": -21120,
+        "z0": 14848,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_01.webp",
+        "x0": -21888,
+        "z0": 13440,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_02.webp",
+        "x0": -22400,
+        "z0": 11840,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_03.webp",
+        "x0": -22656,
+        "z0": 10240,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_04.webp",
+        "x0": -20352,
+        "z0": 6528,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_05.webp",
+        "x0": -18752,
+        "z0": 6528,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_06.webp",
+        "x0": -17152,
+        "z0": 6464,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_07.webp",
+        "x0": -15616,
+        "z0": 6080,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_08.webp",
+        "x0": -14144,
+        "z0": 5568,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_09.webp",
+        "x0": -12736,
+        "z0": 4928,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_10.webp",
+        "x0": -11392,
+        "z0": 4096,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_11.webp",
+        "x0": -10048,
+        "z0": 3200,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_12.webp",
+        "x0": -8768,
+        "z0": 2240,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_13.webp",
+        "x0": -7488,
+        "z0": 1344,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_14.webp",
+        "x0": -6144,
+        "z0": 576,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_15.webp",
+        "x0": -4864,
+        "z0": -256,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_16.webp",
+        "x0": -3712,
+        "z0": -704,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_17.webp",
+        "x0": -2688,
+        "z0": -384,
+        "size": 2048,
+        "metresPerPixel": 1.0
+      },
+      {
+        "file": "flight_18.webp",
+        "x0": -17536,
+        "z0": 17984,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_19.webp",
+        "x0": -20160,
+        "z0": 16064,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_20.webp",
+        "x0": -22208,
+        "z0": 9472,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_21.webp",
+        "x0": -21888,
+        "z0": 8704,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_22.webp",
+        "x0": -21248,
+        "z0": 7488,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_23.webp",
+        "x0": -1600,
+        "z0": -128,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_24.webp",
+        "x0": -960,
+        "z0": -640,
+        "size": 768,
+        "metresPerPixel": 0.375
+      },
+      {
+        "file": "flight_25.webp",
+        "x0": 144,
+        "z0": -960,
+        "size": 512,
+        "metresPerPixel": 0.25
+      },
+      {
+        "file": "flight_26.webp",
+        "x0": 336,
+        "z0": -720,
+        "size": 512,
+        "metresPerPixel": 0.25
+      },
+      {
+        "file": "flight_27.webp",
+        "x0": 448,
+        "z0": -480,
+        "size": 512,
+        "metresPerPixel": 0.25
+      }
+    ]
+  },
   "sources": [
     {
       "title": "West Coast LiDAR 1m DEM (2020-2024)",
@@ -169,6 +370,13 @@
     {
       "title": "West Coast 0.2m Rural Aerial Photos (2024-2026)",
       "url": "https://nz-imagery.s3.ap-southeast-2.amazonaws.com/west-coast/west-coast_2024-2026_0.2m/rgb/2193/collection.json",
+      "licence": "CC BY 4.0",
+      "licensor": "West Coast Regional Council",
+      "host": "Toitū Te Whenua Land Information New Zealand"
+    },
+    {
+      "title": "Buller 0.075m Urban Aerial Photos (2024-2025)",
+      "url": "https://nz-imagery.s3.ap-southeast-2.amazonaws.com/west-coast/buller_2024-2025_0.075m/rgb/2193/collection.json",
       "licence": "CC BY 4.0",
       "licensor": "West Coast Regional Council",
       "host": "Toitū Te Whenua Land Information New Zealand"

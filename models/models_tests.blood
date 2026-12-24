@@ -9,7 +9,7 @@ priv fn check_mesh(m: Mesh, max_part: u32) -> bool {
     }
     for v in m.verts {
         if (vnrm(v).length() - 1.0).abs() > 0.001 { return false }
-        if (v.part & 255) > max_part || (v.part >> 8) > BUST { return false }
+        if (v.part & 255) > max_part || ((v.part >> 8) & 255) > MAX_MAT { return false }
     }
     for t in 0..m.triangles() {
         let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
@@ -71,8 +71,19 @@ test "mirroring keeps faces outward" {
 test "truck is sound, within budget and the right size" {
     let m: Mesh = truck()
     assert check_mesh(m, TRUCK_HOIST2)
-    assert m.triangles() > 6000 && m.triangles() < 13000
-    assert check_bounds(m, v3(-6.0, -0.01, -3.7), v3(5.9, 6.9, 3.7))
+    assert m.triangles() > 10000 && m.triangles() < 24000
+    assert check_bounds(m, v3(-6.2, -0.01, -3.75), v3(6.0, 7.0, 3.75))
+}
+
+test "prado is sound, within budget and the right size" {
+    let m: Mesh = prado()
+    assert check_mesh(m, PRADO_BEACON)
+    assert m.triangles() > 5000 && m.triangles() < 14000
+    assert check_bounds(m, v3(-2.50, -0.01, -1.10), v3(2.55, 4.25, 1.10))
+    let w: Mesh = prado_wreck()
+    assert check_mesh(w, PRADO_BODY)
+    assert check_bounds(w, v3(-2.70, 0.0, -1.40), v3(2.70, 3.5, 1.40))
+    assert WGSL.contains("fn prado_pose(part: u32")
 }
 
 test "war gear and wreck are sound" {
@@ -84,13 +95,16 @@ test "war gear and wreck are sound" {
 }
 
 test "zombies are sound, within budget and stand on the ground" {
-    let near: Mesh = zombie()
-    assert check_mesh(near, Z_STICK)
-    assert near.triangles() >= 300 && near.triangles() <= 600
-    assert check_bounds(near, v3(-0.3, 0.0, -0.4), v3(0.3, 1.82, 0.4))
-    let far: Mesh = zombie_far()
-    assert check_mesh(far, Z_VEST)
-    assert far.triangles() >= 60 && far.triangles() <= 100
+    for k in 0..ZOMBIE_VARIANTS {
+        let near: Mesh = zombie_variant(k.to_u32())
+        assert check_mesh(near, Z_MAX_PART)
+        assert near.triangles() >= 800 && near.triangles() <= 1600
+        assert check_bounds(near, v3(-0.42, 0.0, -0.45), v3(0.42, 1.90, 0.45))
+        let far: Mesh = zombie_far_variant(k.to_u32())
+        assert check_mesh(far, Z_MAX_PART)
+        assert far.triangles() >= 100 && far.triangles() <= 200
+        assert check_bounds(far, v3(-0.42, 0.0, -0.45), v3(0.42, 1.90, 0.45))
+    }
 }
 
 test "stage and props are sound" {

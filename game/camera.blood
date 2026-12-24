@@ -115,6 +115,7 @@ fn pick_truck(world: sim.World, skip: u32, raving: bool) -> u32 {
         let s = t.speed.abs() + 7.0 * std.f32.fract((i + skip * 5).to_f32() * 0.618)
         // In the rave, one behind the crowd with the stage beyond it.
         if raving { s = 1000.0 - math.Vec3.new(t.pos[0] - 640.0, 0.0, t.pos[2] - 400.0).length() }
+        if t.kind > 0.5 { s *= 0.88 }
         if s > score {
             score = s
             best = i
@@ -207,8 +208,9 @@ fn Camera.follow_music(mut c: Camera, world: sim.World, beat: f32) {
     c.truck = pick_truck(world, c.cut, c.act == RAVE)
     let t = world.trucks[c.truck.to_u64()]
     let side = if c.cut % 2 == 0 { 3.5f32 } else { -3.5 }
+    let sc: f32 = if t.kind > 0.5 { 0.58 } else { 1.0 }
     let ahead = truck_ahead(t)
-    c.spot = truck_at(t).add(ahead.scale(26.0 + t.speed.abs() * 1.6)).add(ahead.cross(math.Vec3.Y).scale(side))
+    c.spot = truck_at(t).add(ahead.scale((26.0 + t.speed.abs() * 1.6) * sc)).add(ahead.cross(math.Vec3.Y).scale(side * sc))
 }
 
 fn Camera.keep_time(mut c: Camera, world: sim.World, beat: f32, dt: f32) {
@@ -270,6 +272,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     c.ahead = c.ahead.lerp(truck_ahead(t), 1.0 - std.f32.exp(-dt * 2.5)).normalize_or_zero()
     let rig = c.rig
     let ahead = c.ahead
+    let vsc: f32 = if t.kind > 0.5 { 0.55 } else { 1.0 }
     let time = c.time
     let turn = c.cut.to_f32() * 2.4
     let eye = story.eye
@@ -286,8 +289,8 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
             .add(drift.scale(std.num.max(time - DIVE_TIME, 0.0)))
         look = lift(stage, 22.0)
     } else if c.shot == CHASE {
-        eye = lift(rig.sub(ahead.scale(19.0)).add(ahead.cross(math.Vec3.Y).scale(7.0 * std.f32.sin(turn + time * 0.4))), 9.5)
-        look = lift(rig.add(ahead.scale(14.0)), 2.0)
+        eye = lift(rig.sub(ahead.scale(19.0 * vsc)).add(ahead.cross(math.Vec3.Y).scale(7.0 * vsc * std.f32.sin(turn + time * 0.4))), 9.5 * vsc)
+        look = lift(rig.add(ahead.scale(14.0 * vsc)), 2.0 * vsc)
     } else if c.shot == CROWD {
         eye = stage.sub(to_stage.scale(if raving { 92.0f32 } else { 52.0 } - time * 1.5)).add(side.scale(if raving { -9.0 + 5.0 * std.f32.sin(turn) } else { 10.0 * std.f32.sin(turn) + time * 1.2 }))
         eye.y = sim.ground_height(ground, eye.x, eye.z) + (if raving { 4.1f32 } else { 2.7 })
@@ -298,7 +301,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     } else if c.shot == CHARGE {
         eye = c.spot
         eye.y = sim.ground_height(ground, eye.x, eye.z) + 1.9
-        look = lift(rig, 3.4)
+        look = lift(rig, 3.4 * vsc)
     } else if c.shot == STAGE {
         // Over the crowd from on top of the speakers.
         eye = lift(stage.add(side.scale(-16.0 + time * 3.0)).sub(to_stage.scale(9.0 * big)), if raving { 52.0f32 } else { 38.0 })
@@ -414,11 +417,11 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     } else if c.shot == LAP {
         // Alongside a truck on its lap of honour, the crowd and the stage beyond it.
         let out = math.Vec3.new(rig.x - stage.x, 0.0, rig.z - stage.z).normalize_or_zero()
-        eye = lift(rig.add(out.scale(21.0)).add(out.cross(math.Vec3.Y).scale(7.0)), 7.5)
+        eye = lift(rig.add(out.scale(21.0 * vsc)).add(out.cross(math.Vec3.Y).scale(7.0 * vsc)), 7.5 * vsc)
         look = lift(rig.lerp(stage, 0.5), 14.0)
     } else if c.shot == NOSE {
-        eye = lift(rig.add(ahead.scale(17.0)).add(ahead.cross(math.Vec3.Y).scale(5.5 * std.f32.cos(turn))), 3.4)
-        look = lift(rig, 4.2)
+        eye = lift(rig.add(ahead.scale(17.0 * vsc)).add(ahead.cross(math.Vec3.Y).scale(5.5 * vsc * std.f32.cos(turn))), 3.4 * vsc)
+        look = lift(rig, 4.2 * vsc)
     } else {
         let a = turn - time * 0.30
         eye = lift(centre.add(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(58.0)), 5.5 * big)
@@ -430,7 +433,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         c.speed = if cut { math.Vec3.ZERO } else { eye.sub(story.eye).scale(1.0 / std.num.max(dt, 0.001)) }
         story.eye = eye
     } else {
-        eye = dodge(eye, world)
+        eye = dodge(eye, world, ground)
         let flying = c.shot == ALONGSIDE || c.shot == BASKET
         if raving && !flying { eye = clear_of_balloon(eye, balloon) }
         if cut {
@@ -459,19 +462,49 @@ fn Camera.face(mut c: Camera, mut story: Story, goal: math.Vec3, lag: f32, dt: f
     story.look = story.eye.add(c.dir.scale(50.0))
 }
 
-/// Keeps a camera position clear of the trucks: over the top when close to the middle, otherwise round the side.
-fn dodge(from: math.Vec3, world: sim.World) -> math.Vec3 {
+/// Keeps a camera position clear of vehicles and solid structures: over the top or round the side.
+fn dodge(from: math.Vec3, world: sim.World, ground: [f32]) -> math.Vec3 {
     let eye = from
     for i in 0..world.truck_count.to_u64() {
-        let at = truck_at(world.trucks[i])
+        let t = world.trucks[i]
+        let at = truck_at(t)
         let dx = eye.x - at.x
         let dz = eye.z - at.z
         let far = std.f32.sqrt(dx * dx + dz * dz) + 0.01
-        // Fades in with height as well as distance, so nothing pops.
-        let push = (1.0 - ease(5.0, 15.0, far)) * (1.0 - ease(9.0, 14.0, eye.y - at.y))
-        eye.x += dx / far * push * 8.0
-        eye.z += dz / far * push * 8.0
-        eye.y += push * 7.0
+        let prado = t.kind > 0.5
+        let r0: f32 = if prado { 2.5 } else { 5.0 }
+        let r1: f32 = if prado { 6.5 } else { 15.0 }
+        let h0: f32 = if prado { 3.2 } else { 9.0 }
+        let h1: f32 = if prado { 5.5 } else { 14.0 }
+        let push = (1.0 - ease(r0, r1, far)) * (1.0 - ease(h0, h1, eye.y - at.y))
+        let side_k: f32 = if prado { 3.5 } else { 8.0 }
+        let up_k: f32 = if prado { 3.0 } else { 7.0 }
+        eye.x += dx / far * push * side_k
+        eye.z += dz / far * push * side_k
+        eye.y += push * up_k
+    }
+    for i in 0..world.box_count.to_u64() {
+        let b = world.box_list[i]
+        if b[6] < 3.5 { continue }
+        if eye.y > sim.ground_height(ground, b[0], b[1]) + b[6] + 2.5 { continue }
+        let dx = eye.x - b[0]
+        let dz = eye.z - b[1]
+        let u = dx * b[2] + dz * b[3]
+        let v = -dx * b[3] + dz * b[2]
+        let hl = b[4] + 2.2
+        let hw = b[5] + 2.2
+        if u.abs() >= hl || v.abs() >= hw { continue }
+        let du = hl - u.abs()
+        let dv = hw - v.abs()
+        if du < dv {
+            let s: f32 = if u >= 0.0 { 1.0 } else { -1.0 }
+            eye.x += b[2] * s * du
+            eye.z += b[3] * s * du
+        } else {
+            let s: f32 = if v >= 0.0 { 1.0 } else { -1.0 }
+            eye.x -= b[3] * s * dv
+            eye.z += b[2] * s * dv
+        }
     }
     eye
 }

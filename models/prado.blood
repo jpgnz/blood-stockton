@@ -1,0 +1,1242 @@
+namespace models
+
+// White mine-spec Toyota Land Cruiser Prado (J150-style 4WD SUV) facing +x, standing on y = 0.
+// Built to real J150 proportions (~4.88 m long, 1.92 m wide across flares, 1.92 m roof,
+// 2.13 m roof amber lightbar, 4.18 m tall safety whip flag). No company names or logos.
+
+pub const PRADO_BODY: u32 = 0
+pub const PRADO_WHEEL_FL: u32 = 1
+pub const PRADO_WHEEL_FR: u32 = 2
+pub const PRADO_WHEEL_RL: u32 = 3
+pub const PRADO_WHEEL_RR: u32 = 4
+pub const PRADO_FLAG: u32 = 5
+pub const PRADO_BEACON: u32 = 6
+
+pub const PRADO_TYRE_R: f32 = 0.39
+pub const PRADO_FRONT_AXLE_X: f32 = 1.42
+pub const PRADO_REAR_AXLE_X: f32 = -1.37
+pub const PRADO_TRACK: f32 = 0.84
+
+pub const PRADO_FLAG_BASE_X: f32 = 2.28
+pub const PRADO_FLAG_BASE_Y: f32 = 0.98
+pub const PRADO_FLAG_BASE_Z: f32 = -0.82
+
+pub const PRADO_HEADLIGHTS: [[f32; 3]; 2] = [[2.19, 0.98, -0.68], [2.19, 0.98, 0.68]]
+pub const PRADO_BEACON_POS: [f32; 3] = [0.02, 2.06, 0.0]
+
+priv fn pr_pen(color: u32, mat: u32, part: u32) -> Pen { Pen { color, mat, part } }
+
+/// Body side half-width profile along y for authentic J150 tumblehome.
+priv fn pr_side_z(y: f32) -> f32 {
+    if y <= 0.49 {
+        let t: f32 = std.f32.clamp((y - 0.38) / 0.11, 0.0, 1.0)
+        return std.f32.lerp(0.83, 0.90, t)
+    }
+    if y <= 0.72 {
+        let t: f32 = (y - 0.49) / 0.23
+        return std.f32.lerp(0.90, 0.915, t)
+    }
+    if y <= 0.94 {
+        let t: f32 = (y - 0.72) / 0.22
+        return std.f32.lerp(0.915, 0.905, t)
+    }
+    if y <= 1.22 {
+        let t: f32 = (y - 0.94) / 0.28
+        return std.f32.lerp(0.905, 0.875, t)
+    }
+    let t: f32 = std.f32.clamp((y - 1.22) / 0.65, 0.0, 1.0)
+    std.f32.lerp(0.875, 0.69, t)
+}
+
+/// Body outer half-width including subtle front/rear fender corner plan-view taper.
+priv fn pr_hull_z(x: f32, y: f32) -> f32 {
+    let base: f32 = pr_side_z(y)
+    if x > 1.88 {
+        let t: f32 = std.f32.clamp((x - 1.88) / 0.32, 0.0, 1.0)
+        return base * std.f32.lerp(1.0, 0.88, t * t)
+    }
+    if x < -1.88 {
+        let t: f32 = std.f32.clamp((-1.88 - x) / 0.30, 0.0, 1.0)
+        return base * std.f32.lerp(1.0, 0.93, t * t)
+    }
+    base
+}
+
+/// A flat triangle guaranteed to face whichever side `out` points to.
+priv fn pr_tri_out(mut m: Mesh, a: V3, b: V3, c: V3, out: V3, pen: Pen) {
+    if b.sub(a).cross(c.sub(a)).dot(out) >= 0.0 {
+        m.face(a, b, c, pen)
+    } else {
+        m.face(a, c, b, pen)
+    }
+}
+
+/// Symmetric axis-aligned box helper that handles signed z safely.
+priv fn pr_box_z(mut m: Mesh, x0: f32, y0: f32, za: f32, x1: f32, y1: f32, zb: f32, bevel: f32, pen: Pen) {
+    let z0: f32 = std.f32.min(za, zb)
+    let z1: f32 = std.f32.max(za, zb)
+    m.block(x0, y0, z0, x1, y1, z1, bevel, pen)
+}
+
+/// Off-road 31" AT wheel: 16-sided tyre carcass, staggered shoulder tread lugs,
+/// 6-spoke alloy rim, center hub cap, 6 chrome lug nuts and vented brake rotor.
+priv fn pr_wheel(mut m: Mesh, centre: V3, side: f32, part: u32) {
+    let out: V3 = v3(0.0, 0.0, side)
+    let rubber: Pen = pr_pen(rgb(34, 34, 38), RUBBER, part)
+    let tread: Pen = pr_pen(rgb(28, 28, 32), RUBBER, part)
+    let rim: Pen = pr_pen(rgb(186, 192, 200), CHROME_MAT, part)
+    let rim_dark: Pen = pr_pen(rgb(56, 60, 68), METAL, part)
+    let chrome: Pen = pr_pen(rgb(218, 224, 232), CHROME_MAT, part)
+    let rotor: Pen = pr_pen(rgb(138, 142, 148), CHROME_MAT, part)
+
+    // Tyre carcass profile (radius, axial offset along outward axis).
+    m.lathe(centre, out, [
+        [0.222, -0.104], [0.285, -0.116], [0.352, -0.112], [0.376, -0.094],
+        [0.376, 0.094], [0.352, 0.112], [0.285, 0.116], [0.222, 0.104],
+    ], 16, rubber)
+
+    // Staggered AT tread & shoulder lugs touching exactly r = PRADO_TYRE_R (0.39).
+    let lugs: u32 = 14
+    for i in 0..lugs {
+        for half in 0..2u32 {
+            let t: f32 = (i.to_f32() + half.to_f32() * 0.5) / lugs.to_f32() * std.f32.TAU
+            let h0: f32 = if half == 0 { -0.112 } else { 0.004 }
+            let h1: f32 = h0 + 0.108
+            let c: [V3; 8] = [centre; 8]
+            for k in 0..8u64 {
+                let h: f32 = if k & 4 == 4 { h1 } else { h0 }
+                let skew: f32 = (0.112 - h.abs()) * 0.45
+                let r: f32 = if k & 2 == 2 { PRADO_TYRE_R } else { 0.369 }
+                let wide: f32 = if k & 2 == 2 { 0.085 } else { 0.112 }
+                let a: f32 = t + skew + if k & 1 == 1 { wide } else { 0.0 - wide }
+                c[k] = centre.add(v3(a.cos() * r, a.sin() * r, h * side))
+            }
+            let z: V3 = v3(0.0, 0.0, side)
+            m.quad_out(c[2], c[3], c[7], c[6], c[2].sub(centre), tread)
+            m.quad_out(c[0], c[1], c[3], c[2], z.mul(-1.0), tread)
+            m.quad_out(c[4], c[6], c[7], c[5], z, tread)
+            let along: V3 = c[1].sub(c[0])
+            m.quad_out(c[1], c[5], c[7], c[3], along, tread)
+            m.quad_out(c[0], c[2], c[6], c[4], along.mul(-1.0), tread)
+        }
+    }
+
+    // Outer 17" alloy wheel rim lip and recessed barrel.
+    m.lathe(centre, out, [
+        [0.228, 0.098], [0.228, 0.108], [0.212, 0.108], [0.204, 0.072],
+        [0.195, -0.045], [0.165, -0.055],
+    ], 16, rim)
+    // Inner rim backing plate & brake rotor disc.
+    m.lathe(centre, v3(0.0, 0.0, 0.0 - side), [
+        [0.218, 0.085], [0.195, 0.055], [0.0, 0.050],
+    ], 12, rim_dark)
+    m.cyl(
+        centre.add(out.mul(-0.048)),
+        centre.add(out.mul(-0.022)),
+        0.162, 0.162, 12, true, rotor
+    )
+
+    // 6 sculpted Prado twin-shoulder alloy spokes.
+    for i in 0..6u32 {
+        let a: f32 = i.to_f32() / 6.0 * std.f32.TAU
+        let dir: V3 = v3(a.cos(), a.sin(), 0.0)
+        let p0: V3 = centre.add(dir.mul(0.058)).add(out.mul(0.086))
+        let p1: V3 = centre.add(dir.mul(0.212)).add(out.mul(0.094))
+        m.beam(p0, p1, 0.024, 0.046, 0.0, rim)
+    }
+
+    // Center hub cap and 6 chrome lug nuts.
+    m.cyl(centre.add(out.mul(0.048)), centre.add(out.mul(0.102)), 0.068, 0.056, 8, true, rim)
+    m.cyl(centre.add(out.mul(0.100)), centre.add(out.mul(0.109)), 0.044, 0.038, 8, true, rim_dark)
+    for i in 0..6u32 {
+        let a: f32 = (i.to_f32() + 0.5) / 6.0 * std.f32.TAU
+        let p: V3 = centre.add(v3(a.cos() * 0.086, a.sin() * 0.086, side * 0.064))
+        m.cyl(p, p.add(out.mul(0.032)), 0.015, 0.012, 4, true, chrome)
+    }
+}
+
+priv fn pr_wheels(mut m: Mesh) {
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        pr_wheel(mut m, v3(PRADO_FRONT_AXLE_X, PRADO_TYRE_R, side * PRADO_TRACK), side, PRADO_WHEEL_FL + s)
+        pr_wheel(mut m, v3(PRADO_REAR_AXLE_X, PRADO_TYRE_R, side * PRADO_TRACK), side, PRADO_WHEEL_RL + s)
+    }
+}
+
+/// Ladder frame rails, axles, suspension coils/wishbones, skid pan, exhaust and mudflaps.
+priv fn pr_chassis(mut m: Mesh) {
+    let frame: Pen = pr_pen(rgb(34, 36, 40), METAL, PRADO_BODY)
+    let steel: Pen = pr_pen(rgb(112, 116, 124), METAL, PRADO_BODY)
+    let exhaust: Pen = pr_pen(rgb(156, 160, 166), CHROME_MAT, PRADO_BODY)
+    let coil: Pen = pr_pen(rgb(52, 56, 62), METAL, PRADO_BODY)
+    let flap: Pen = pr_pen(rgb(26, 28, 30), RUBBER, PRADO_BODY)
+
+    // Twin ladder-frame chassis rails + crossmembers.
+    for z in [-0.42f32, 0.42] {
+        m.block(-2.08, 0.29, z - 0.055, 2.12, 0.40, z + 0.055, 0.0, frame)
+    }
+    for x in [-1.96f32, -0.78, 0.15, 0.92, 1.85] {
+        m.block(x - 0.05, 0.30, -0.45, x + 0.05, 0.39, 0.45, 0.0, frame)
+    }
+    // Underbody transfer case & fuel tank shields.
+    m.block(-0.85, 0.28, -0.38, 0.85, 0.38, 0.38, 0.0, frame)
+
+    // Rear solid live axle, differential pumpkin and coil springs/shocks.
+    m.rod(v3(PRADO_REAR_AXLE_X, PRADO_TYRE_R, -0.70), v3(PRADO_REAR_AXLE_X, PRADO_TYRE_R, 0.70), 0.055, 8, frame)
+    m.ball(v3(PRADO_REAR_AXLE_X, PRADO_TYRE_R, 0.08), v3(0.15, 0.155, 0.14), 8, 5, false, frame)
+    m.rod(v3(PRADO_REAR_AXLE_X + 0.12, PRADO_TYRE_R, 0.06), v3(0.10, 0.38, 0.0), 0.04, 6, steel)
+    for k in [-1.0f32, 1.0] {
+        // Rear trailing arms, coils and shocks.
+        m.beam(v3(PRADO_REAR_AXLE_X, 0.33, k * 0.48), v3(-0.68, 0.32, k * 0.45), 0.045, 0.045, 0.0, frame)
+        m.cyl(v3(PRADO_REAR_AXLE_X, 0.42, k * 0.48), v3(PRADO_REAR_AXLE_X, 0.66, k * 0.48), 0.062, 0.062, 6, true, coil)
+        m.rod(v3(PRADO_REAR_AXLE_X - 0.08, 0.35, k * 0.56), v3(PRADO_REAR_AXLE_X - 0.04, 0.66, k * 0.50), 0.026, 6, steel)
+        // Front IFS lower wishbones, CV shafts and coilover struts.
+        m.beam(v3(PRADO_FRONT_AXLE_X, 0.31, k * 0.36), v3(PRADO_FRONT_AXLE_X, 0.33, k * 0.68), 0.09, 0.045, 0.0, frame)
+        m.rod(v3(PRADO_FRONT_AXLE_X, 0.37, k * 0.36), v3(PRADO_FRONT_AXLE_X, PRADO_TYRE_R, k * 0.70), 0.032, 6, steel)
+        m.cyl(v3(PRADO_FRONT_AXLE_X, 0.36, k * 0.54), v3(PRADO_FRONT_AXLE_X - 0.02, 0.72, k * 0.48), 0.056, 0.056, 6, true, coil)
+        // Rear brake caliper tucked inside rotor on body.
+        pr_box_z(mut m, PRADO_REAR_AXLE_X + 0.07, PRADO_TYRE_R - 0.05, k * 0.69, PRADO_REAR_AXLE_X + 0.16, PRADO_TYRE_R + 0.06, k * 0.76, 0.0, steel)
+        // Mudflaps behind all 4 wheels.
+        pr_box_z(mut m, 0.90, 0.17, k * 0.72, 0.95, 0.44, k * 0.94, 0.0, flap)
+        pr_box_z(mut m, -1.89, 0.18, k * 0.72, -1.84, 0.46, k * 0.94, 0.0, flap)
+    }
+
+    // Exhaust muffler & tailpipe exiting right rear (+z).
+    m.cyl(v3(-1.18, 0.34, 0.24), v3(-0.52, 0.34, 0.24), 0.085, 0.085, 8, true, steel)
+    m.rod(v3(-1.18, 0.34, 0.24), v3(-1.68, 0.40, 0.52), 0.032, 6, steel)
+    m.cyl(v3(-1.68, 0.40, 0.52), v3(-2.22, 0.31, 0.58), 0.034, 0.036, 8, true, exhaust)
+}
+
+/// Sculpted flared wheel arch (+z side), dark inner wheel well liner, and seamless fender spandrels.
+priv fn pr_wheel_arch(mut m: Mesh, ax: f32, white: Pen, white2: Pen, liner: Pen) {
+    let cy: f32 = 0.40
+    let ri: f32 = 0.455
+    let ro: f32 = 0.535
+    let segs: u32 = 10
+    let z_wall: f32 = 0.58
+    let y_top: f32 = 0.94
+    let corner_f: V3 = v3(ax + ro, y_top, pr_hull_z(ax + ro, y_top))
+    let corner_r: V3 = v3(ax - ro, y_top, pr_hull_z(ax - ro, y_top))
+
+    // Solid dark inner wheel well backing wall at z = 0.58.
+    m.quad_out(
+        v3(ax - ri, cy, z_wall), v3(ax + ri, cy, z_wall),
+        v3(ax + ri, cy + ri, z_wall), v3(ax - ri, cy + ri, z_wall),
+        v3(0.0, 0.0, 1.0), liner
+    )
+
+    for i in 0..segs {
+        let a0: f32 = i.to_f32() / segs.to_f32() * std.f32.PI
+        let a1: f32 = (i + 1).to_f32() / segs.to_f32() * std.f32.PI
+        let c0: f32 = a0.cos()
+        let s0: f32 = a0.sin()
+        let c1: f32 = a1.cos()
+        let s1: f32 = a1.sin()
+
+        let xi0: f32 = ax + ri * c0
+        let yi0: f32 = cy + ri * s0
+        let xi1: f32 = ax + ri * c1
+        let yi1: f32 = cy + ri * s1
+
+        let xo0: f32 = ax + ro * c0
+        let yo0: f32 = cy + ro * s0
+        let xo1: f32 = ax + ro * c1
+        let yo1: f32 = cy + ro * s1
+
+        let zb0: f32 = pr_hull_z(xo0, yo0)
+        let zb1: f32 = pr_hull_z(xo1, yo1)
+        let zf0: f32 = std.f32.max(pr_hull_z(xi0, yi0), 0.89) + 0.056
+        let zf1: f32 = std.f32.max(pr_hull_z(xi1, yi1), 0.89) + 0.056
+
+        // Dark inner wheel well ceiling arch (facing radially inward toward axle).
+        let mid_a: f32 = (a0 + a1) * 0.5
+        let inward: V3 = v3(0.0 - mid_a.cos(), 0.0 - mid_a.sin(), 0.0)
+        m.quad_out(
+            v3(xi0, yi0, z_wall), v3(xi1, yi1, z_wall),
+            v3(xi1, yi1, 0.90), v3(xi0, yi0, 0.90),
+            inward, liner
+        )
+        // Underside return lip of wheel arch flare (facing inward toward tyre).
+        m.quad_out(
+            v3(xi0, yi0, 0.90), v3(xi1, yi1, 0.90),
+            v3(xi1, yi1, zf1), v3(xi0, yi0, zf0),
+            inward, white2
+        )
+        // Sculpted outer face of the J150 fender flare.
+        let flare_out: V3 = v3(mid_a.cos() * 0.35, mid_a.sin() * 0.35, 1.0)
+        m.quad_out(
+            v3(xi0, yi0, zf0), v3(xi1, yi1, zf1),
+            v3(xo1, yo1, zb1 + 0.012), v3(xo0, yo0, zb0 + 0.012),
+            flare_out, white
+        )
+        // Subtle bevel crease where flare meets body sheetmetal.
+        m.quad_out(
+            v3(xo0, yo0, zb0 + 0.012), v3(xo1, yo1, zb1 + 0.012),
+            v3(xo1, yo1, zb1), v3(xo0, yo0, zb0),
+            v3(mid_a.cos(), mid_a.sin(), 0.3), white2
+        )
+
+        // Seamless fender spandrel fill connecting circular flare to rectangular body boundary.
+        let p0: V3 = v3(xo0, yo0, zb0)
+        let p1: V3 = v3(xo1, yo1, zb1)
+        if i < 5 {
+            pr_tri_out(mut m, corner_f, p0, p1, v3(0.0, 0.0, 1.0), white)
+        } else {
+            pr_tri_out(mut m, corner_r, p0, p1, v3(0.0, 0.0, 1.0), white)
+        }
+    }
+    // Bridge triangle closing top center between front and rear corner fans.
+    pr_tri_out(mut m, corner_f, v3(ax, cy + ro, pr_hull_z(ax, cy + ro)), corner_r, v3(0.0, 0.0, 1.0), white)
+    // End-caps closing bottom tips of the flare at y = 0.40.
+    let zef: f32 = pr_hull_z(ax + ro, cy)
+    let zer: f32 = pr_hull_z(ax - ro, cy)
+    m.quad_out(
+        v3(ax + ri, cy, 0.90), v3(ax + ro, cy, zef),
+        v3(ax + ro, cy, zef + 0.012), v3(ax + ri, cy, 0.946),
+        v3(0.0, -1.0, 0.0), white2
+    )
+    m.quad_out(
+        v3(ax - ri, cy, 0.90), v3(ax - ri, cy, 0.946),
+        v3(ax - ro, cy, zer + 0.012), v3(ax - ro, cy, zer),
+        v3(0.0, -1.0, 0.0), white2
+    )
+}
+
+/// Sculpted white body shell with proper wheel wells, curved tumblehome doors,
+/// front/rear overhangs, upper shoulders and flat-back tailgate.
+priv fn pr_body(mut m: Mesh) {
+    let white: Pen = pr_pen(rgb(238, 240, 243), METAL, PRADO_BODY)
+    let white2: Pen = pr_pen(rgb(222, 226, 232), METAL, PRADO_BODY)
+    let trim: Pen = pr_pen(rgb(34, 36, 40), MATTE, PRADO_BODY)
+    let liner: Pen = pr_pen(rgb(26, 28, 30), MATTE, PRADO_BODY)
+    let chrome: Pen = pr_pen(rgb(212, 218, 224), CHROME_MAT, PRADO_BODY)
+
+    // Central structural tub (narrower than inner wheel well walls z = ±0.58 so tyres never clip).
+    m.block(-2.12, 0.40, -0.58, 2.08, 1.06, 0.58, 0.0, liner)
+
+    // --- Mirrored +z side body panels and wheel arches ---
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+
+    pr_wheel_arch(mut m, PRADO_FRONT_AXLE_X, white, white2, liner)
+    pr_wheel_arch(mut m, PRADO_REAR_AXLE_X, white, white2, liner)
+
+    // Center doors & rocker sill between the two wheel arches (x = -0.835 .. +0.885).
+    let y_bands: [f32; 4] = [0.38, 0.49, 0.72, 0.94]
+    for b in 0..3u64 {
+        let y0: f32 = y_bands[b]
+        let y1: f32 = y_bands[b + 1]
+        let z0: f32 = pr_side_z(y0)
+        let z1: f32 = pr_side_z(y1)
+        let pen: Pen = if b == 0 { white2 } else { white }
+        m.hexa([
+            v3(-0.835, y0, 0.57), v3(0.885, y0, 0.57), v3(-0.835, y1, 0.57), v3(0.885, y1, 0.57),
+            v3(-0.835, y0, z0),   v3(0.885, y0, z0),   v3(-0.835, y1, z1),   v3(0.885, y1, z1),
+        ], 0.0, pen)
+    }
+
+    // Subtle body-side lower door protection rubbing strips (split cleanly at B-pillar door seam).
+    m.block(-0.80, 0.50, 0.895, 0.00, 0.555, 0.922, 0.0, white2)
+    m.block(0.04, 0.50, 0.895, 0.85, 0.555, 0.922, 0.0, white2)
+
+    // Upper body beltline shoulder running above wheel arches (stops cleanly at x = 1.94 behind headlights).
+    let xs: [f32; 5] = [-2.14, -1.88, -0.84, 0.88, 1.94]
+    for i in 0..4u64 {
+        let x0: f32 = xs[i]
+        let x1: f32 = xs[i + 1]
+        let y_hi0: f32 = 1.22
+        let y_hi1: f32 = if i == 3 { 1.15 } else { 1.22 }
+        let z_lo0: f32 = pr_hull_z(x0, 0.94)
+        let z_lo1: f32 = pr_hull_z(x1, 0.94)
+        let z_hi0: f32 = pr_hull_z(x0, y_hi0)
+        let z_hi1: f32 = pr_hull_z(x1, y_hi1)
+        m.hexa([
+            v3(x0, 0.94, 0.57), v3(x1, 0.94, 0.57), v3(x0, y_hi0, 0.57), v3(x1, y_hi1, 0.57),
+            v3(x0, 0.94, z_lo0), v3(x1, 0.94, z_lo1), v3(x0, y_hi0, z_hi0), v3(x1, y_hi1, z_hi1),
+        ], 0.0, white)
+    }
+
+    // Front lower fender corner ahead of front wheel arch (stops cleanly at y = 0.90 under headlights).
+    let zf_lo0: f32 = pr_hull_z(1.955, 0.44)
+    let zf_lo1: f32 = pr_hull_z(2.19, 0.48)
+    let zf_hi0: f32 = pr_hull_z(1.955, 0.90)
+    let zf_hi1: f32 = pr_hull_z(2.19, 0.90)
+    m.hexa([
+        v3(1.955, 0.44, 0.57), v3(2.19, 0.48, 0.57), v3(1.955, 0.90, 0.57), v3(2.19, 0.90, 0.57),
+        v3(1.955, 0.44, zf_lo0), v3(2.19, 0.48, zf_lo1), v3(1.955, 0.90, zf_hi0), v3(2.19, 0.90, zf_hi1),
+    ], 0.0, white)
+
+    // Rear lower quarter panel & wraparound bumper behind rear wheel arch (x = -2.22 .. -1.905).
+    let zr_lo0: f32 = pr_hull_z(-2.22, 0.46)
+    let zr_lo1: f32 = pr_hull_z(-1.905, 0.42)
+    let zr_hi0: f32 = pr_hull_z(-2.16, 0.94)
+    let zr_hi1: f32 = pr_hull_z(-1.905, 0.94)
+    m.hexa([
+        v3(-2.22, 0.46, 0.57), v3(-1.905, 0.42, 0.57), v3(-2.16, 0.94, 0.57), v3(-1.905, 0.94, 0.57),
+        v3(-2.22, 0.46, zr_lo0), v3(-1.905, 0.42, zr_lo1), v3(-2.16, 0.94, zr_hi0), v3(-1.905, 0.94, zr_hi1),
+    ], 0.0, white)
+
+    // Crisp recessed door panel shut lines following exact tumblehome curve.
+    let seam_y: [f32; 4] = [0.50, 0.72, 0.94, 1.20]
+    for x in [-0.82f32, 0.02, 0.89] {
+        for s in 0..3u64 {
+            let y0: f32 = seam_y[s]
+            let y1: f32 = seam_y[s + 1]
+            let z0: f32 = pr_side_z(y0) + 0.005
+            let z1: f32 = pr_side_z(y1) + 0.005
+            m.quad_out(
+                v3(x - 0.007, y0, z0), v3(x + 0.007, y0, z0),
+                v3(x + 0.007, y1, z1), v3(x - 0.007, y1, z1),
+                v3(0.0, 0.0, 1.0), trim
+            )
+        }
+    }
+
+    // Black window-sill weatherstrip moulding along beltline.
+    m.hexa([
+        v3(-2.06, 1.21, 0.84), v3(0.88, 1.21, 0.84), v3(-2.06, 1.245, 0.84), v3(0.88, 1.245, 0.84),
+        v3(-2.06, 1.21, 0.885), v3(0.88, 1.21, 0.885), v3(-2.06, 1.245, 0.878), v3(0.88, 1.245, 0.878),
+    ], 0.0, trim)
+
+    m.mirror_since(vm, im)
+
+    // Rear full-width bumper & black top step pad (x = -2.26 .. -2.08, y = 0.44 .. 0.64).
+    m.hexa([
+        v3(-2.25, 0.44, -0.83), v3(-2.08, 0.44, -0.86), v3(-2.26, 0.63, -0.84), v3(-2.08, 0.63, -0.87),
+        v3(-2.25, 0.44, 0.83),  v3(-2.08, 0.44, 0.86),  v3(-2.26, 0.63, 0.84),  v3(-2.08, 0.63, 0.87),
+    ], 0.04, white2)
+    m.block(-2.24, 0.625, -0.68, -2.12, 0.655, 0.68, 0.0, trim)
+
+    // Flat-back rear tailgate lower panel (x = -2.15 .. -2.02, y = 0.64 .. 1.24).
+    m.hexa([
+        v3(-2.15, 0.64, -0.78), v3(-2.02, 0.64, -0.80), v3(-2.13, 1.24, -0.76), v3(-2.00, 1.24, -0.78),
+        v3(-2.15, 0.64, 0.78),  v3(-2.02, 0.64, 0.80),  v3(-2.13, 1.24, 0.76),  v3(-2.00, 1.24, 0.78),
+    ], 0.04, white)
+    // Chrome tailgate garnish strip (no text/logo).
+    m.block(-2.16, 1.18, -0.64, -2.12, 1.23, 0.64, 0.0, chrome)
+}
+
+/// Sculpted J150 bonnet, iconic 5-vertical-bar chrome grille, and wrap-around angular headlights.
+priv fn pr_front(mut m: Mesh) {
+    let white: Pen = pr_pen(rgb(238, 240, 243), METAL, PRADO_BODY)
+    let white2: Pen = pr_pen(rgb(224, 228, 234), METAL, PRADO_BODY)
+    let chrome: Pen = pr_pen(rgb(224, 230, 238), CHROME_MAT, PRADO_BODY)
+    let mesh_dark: Pen = pr_pen(rgb(20, 22, 26), MATTE, PRADO_BODY)
+    let trim: Pen = pr_pen(rgb(32, 34, 38), MATTE, PRADO_BODY)
+    let lamp_warm: Pen = pr_pen(rgb(255, 248, 226), GLOW, PRADO_BODY)
+    let drl: Pen = pr_pen(rgb(238, 248, 255), GLOW, PRADO_BODY)
+    let amber: Pen = pr_pen(rgb(255, 165, 22), GLOW, PRADO_BODY)
+
+    // Sculpted J150 bonnet: twin outer power ridges flanking a slightly recessed center channel.
+    // Center bonnet section (z = -0.34 .. +0.34).
+    m.hexa([
+        v3(0.92, 1.12, -0.36), v3(1.62, 1.10, -0.34), v3(0.92, 1.225, -0.34), v3(1.62, 1.205, -0.32),
+        v3(0.92, 1.12, 0.36),  v3(1.62, 1.10, 0.34),  v3(0.92, 1.225, 0.34),  v3(1.62, 1.205, 0.32),
+    ], 0.0, white)
+    m.hexa([
+        v3(1.62, 1.10, -0.34), v3(2.19, 1.06, -0.34), v3(1.62, 1.205, -0.32), v3(2.19, 1.145, -0.32),
+        v3(1.62, 1.10, 0.34),  v3(2.19, 1.06, 0.34),  v3(1.62, 1.205, 0.32),  v3(2.19, 1.145, 0.32),
+    ], 0.0, white)
+
+    // Outer raised bonnet ridges (mirrored +z -> -z).
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+    m.hexa([
+        v3(0.92, 1.14, 0.33), v3(1.62, 1.12, 0.31), v3(0.92, 1.255, 0.34), v3(1.62, 1.235, 0.32),
+        v3(0.92, 1.14, 0.80), v3(1.62, 1.12, 0.77), v3(0.92, 1.225, 0.78), v3(1.62, 1.195, 0.74),
+    ], 0.0, white)
+    m.hexa([
+        v3(1.62, 1.12, 0.31), v3(2.18, 1.11, 0.31), v3(1.62, 1.235, 0.32), v3(2.18, 1.155, 0.32),
+        v3(1.62, 1.12, 0.77), v3(2.14, 1.11, 0.74), v3(1.62, 1.195, 0.74), v3(2.14, 1.140, 0.72),
+    ], 0.0, white)
+    // Slim white fender brow capping the top of the wrap-around headlight.
+    m.hexa([
+        v3(1.94, 1.12, 0.72), v3(2.13, 1.118, 0.71), v3(1.94, 1.155, 0.72), v3(2.13, 1.140, 0.70),
+        v3(1.94, 1.12, 0.88), v3(2.13, 1.118, 0.76), v3(1.94, 1.155, 0.875), v3(2.13, 1.140, 0.75),
+    ], 0.0, white)
+
+    // Wrap-around angular Prado headlight assembly (z = +0.47 .. +0.83).
+    // Dark recessed housing bowl wrapping around front fender corner.
+    m.hexa([
+        v3(1.94, 0.90, 0.47), v3(2.19, 0.90, 0.47), v3(1.94, 1.12, 0.47), v3(2.18, 1.12, 0.47),
+        v3(1.94, 0.90, 0.84), v3(2.14, 0.90, 0.77), v3(1.94, 1.12, 0.82), v3(2.13, 1.12, 0.74),
+    ], 0.0, mesh_dark)
+    // Chrome upper/lower headlight bezel bars.
+    m.beam(v3(2.19, 1.115, 0.47), v3(2.14, 1.115, 0.75), 0.025, 0.022, 0.0, chrome)
+    m.beam(v3(2.19, 0.905, 0.47), v3(2.14, 0.905, 0.77), 0.025, 0.022, 0.0, chrome)
+    // Twin projector headlight lamps (high + low beam).
+    m.cyl(v3(2.14, 1.01, 0.56), v3(2.205, 1.01, 0.56), 0.056, 0.048, 8, true, lamp_warm)
+    m.cyl(v3(2.13, 1.01, 0.68), v3(2.195, 1.01, 0.68), 0.058, 0.050, 8, true, lamp_warm)
+    // Crisp lower LED daytime running light strip.
+    m.beam(v3(2.205, 0.935, 0.49), v3(2.165, 0.935, 0.74), 0.018, 0.024, 0.0, drl)
+    // Outer wrap-around amber turn indicator.
+    m.quad_out(
+        v3(2.145, 0.92, 0.76), v3(1.98, 0.93, 0.835),
+        v3(1.98, 1.09, 0.82), v3(2.135, 1.09, 0.745),
+        v3(0.45, 0.0, 0.9), amber
+    )
+
+    m.mirror_since(vm, im)
+
+    // Lower front fascia below headlights & center radiator core behind grille (zero headlight clipping).
+    m.block(2.02, 0.52, -0.74, 2.18, 0.90, 0.74, 0.0, white2)
+    m.block(2.04, 0.84, -0.47, 2.17, 1.14, 0.47, 0.0, white2)
+    // Recessed black grille air intake cavity.
+    m.hexa([
+        v3(2.16, 0.84, -0.41), v3(2.22, 0.84, -0.40), v3(2.16, 1.14, -0.47), v3(2.21, 1.14, -0.46),
+        v3(2.16, 0.84, 0.41),  v3(2.22, 0.84, 0.40),  v3(2.16, 1.14, 0.47),  v3(2.21, 1.14, 0.46),
+    ], 0.0, mesh_dark)
+    // Bold trapezoidal chrome Prado grille surround.
+    m.beam(v3(2.225, 1.14, -0.48), v3(2.225, 1.14, 0.48), 0.042, 0.036, 0.0, chrome)
+    m.beam(v3(2.24, 0.84, -0.42), v3(2.24, 0.84, 0.42), 0.038, 0.030, 0.0, chrome)
+    for k in [-1.0f32, 1.0] {
+        m.beam(v3(2.24, 0.84, k * 0.42), v3(2.225, 1.14, k * 0.48), 0.042, 0.036, 0.0, chrome)
+    }
+    // Iconic 5 vertical chrome Prado grille bars (no badge/logo).
+    for i in 0..5u32 {
+        let z: f32 = -0.32 + i.to_f32() * 0.16
+        m.hexa([
+            v3(2.20, 0.855, z - 0.022), v3(2.255, 0.855, z - 0.016), v3(2.20, 1.125, z - 0.024), v3(2.248, 1.125, z - 0.018),
+            v3(2.20, 0.855, z + 0.022), v3(2.255, 0.855, z + 0.016), v3(2.20, 1.125, z + 0.024), v3(2.248, 1.125, z + 0.018),
+        ], 0.0, chrome)
+    }
+    // Subtle dark horizontal support slat behind the vertical chrome bars.
+    m.block(2.21, 0.97, -0.42, 2.23, 1.01, 0.42, 0.0, trim)
+    // Lower front air intake behind bullbar.
+    m.block(2.19, 0.56, -0.42, 2.23, 0.76, 0.42, 0.0, mesh_dark)
+
+    // Black windscreen scuttle cowl & asymmetric twin wiper arms.
+    m.block(0.84, 1.19, -0.82, 0.94, 1.24, 0.82, 0.0, trim)
+    m.rod(v3(0.88, 1.24, 0.48), v3(0.76, 1.38, -0.02), 0.011, 4, trim)
+    m.rod(v3(0.88, 1.24, -0.06), v3(0.76, 1.37, -0.56), 0.011, 4, trim)
+}
+
+/// Heavy black steel commercial mine-spec bullbar, A-frame hoop, headlight protector loops,
+/// twin LED driving spotlights, alloy bash plate and rated recovery points.
+priv fn pr_bullbar(mut m: Mesh) {
+    let steel: Pen = pr_pen(rgb(30, 32, 36), METAL, PRADO_BODY)
+    let steel2: Pen = pr_pen(rgb(44, 48, 54), METAL, PRADO_BODY)
+    let rubber: Pen = pr_pen(rgb(22, 22, 24), RUBBER, PRADO_BODY)
+    let alloy: Pen = pr_pen(rgb(184, 190, 196), CHROME_MAT, PRADO_BODY)
+    let tow_red: Pen = pr_pen(rgb(208, 32, 24), METAL, PRADO_BODY)
+    let spot_glow: Pen = pr_pen(rgb(252, 250, 236), GLOW, PRADO_BODY)
+    let amber: Pen = pr_pen(rgb(255, 162, 18), GLOW, PRADO_BODY)
+    let fog: Pen = pr_pen(rgb(245, 248, 255), GLOW, PRADO_BODY)
+
+    // Main center heavy steel bumper channel.
+    m.hexa([
+        v3(2.20, 0.52, -0.48), v3(2.41, 0.54, -0.45), v3(2.20, 0.82, -0.48), v3(2.43, 0.81, -0.46),
+        v3(2.20, 0.52, 0.48),  v3(2.41, 0.54, 0.45),  v3(2.20, 0.82, 0.48),  v3(2.43, 0.81, 0.46),
+    ], 0.04, steel)
+
+    // Winch fairlead recess & chrome hawse lip at front center.
+    m.block(2.40, 0.62, -0.15, 2.45, 0.71, 0.15, 0.0, alloy)
+    m.block(2.43, 0.64, -0.11, 2.46, 0.69, 0.11, 0.0, rubber)
+
+    // Brushed alloy underbody bash / skid plate.
+    m.hexa([
+        v3(1.66, 0.29, -0.42), v3(2.34, 0.51, -0.40), v3(1.66, 0.33, -0.42), v3(2.34, 0.54, -0.40),
+        v3(1.66, 0.29, 0.42),  v3(2.34, 0.51, 0.40),  v3(1.66, 0.33, 0.42),  v3(2.34, 0.54, 0.40),
+    ], 0.0, alloy)
+
+    // Center A-frame hoop crossbar at top.
+    m.rod(v3(2.42, 1.18, -0.36), v3(2.42, 1.18, 0.36), 0.032, 8, steel2)
+    // Lower light-mount cross tube inside the hoop.
+    m.rod(v3(2.35, 0.84, -0.38), v3(2.35, 0.84, 0.38), 0.022, 6, steel2)
+
+    // Mirrored bullbar wings, uprights, headlight protector hoops, spotlights & tow hooks.
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+
+    // Tapered outer wing bumper wrapping back to front wheel arch.
+    m.hexa([
+        v3(2.20, 0.52, 0.46), v3(2.41, 0.54, 0.44), v3(2.20, 0.82, 0.46), v3(2.43, 0.81, 0.45),
+        v3(2.04, 0.55, 0.90), v3(2.29, 0.57, 0.88), v3(2.02, 0.82, 0.91), v3(2.31, 0.81, 0.86),
+    ], 0.038, steel)
+    // Bullbar recessed indicator & fog light pod on wing.
+    m.block(2.31, 0.63, 0.56, 2.38, 0.72, 0.74, 0.0, rubber)
+    m.quad_out(
+        v3(2.385, 0.645, 0.57), v3(2.385, 0.645, 0.65),
+        v3(2.385, 0.705, 0.65), v3(2.385, 0.705, 0.57),
+        v3(1.0, 0.0, 0.0), fog
+    )
+    m.quad_out(
+        v3(2.385, 0.645, 0.66), v3(2.385, 0.645, 0.73),
+        v3(2.385, 0.705, 0.73), v3(2.385, 0.705, 0.66),
+        v3(1.0, 0.0, 0.0), amber
+    )
+
+    // Heavy buffer upright & rubber overrider block.
+    m.hexa([
+        v3(2.28, 0.54, 0.35), v3(2.45, 0.56, 0.35), v3(2.28, 0.96, 0.35), v3(2.45, 0.94, 0.35),
+        v3(2.28, 0.54, 0.44), v3(2.45, 0.56, 0.44), v3(2.28, 0.96, 0.44), v3(2.45, 0.94, 0.44),
+    ], 0.0, steel2)
+    m.block(2.43, 0.58, 0.365, 2.47, 0.92, 0.425, 0.0, rubber)
+
+    // Center A-frame angled upright leg.
+    m.rod(v3(2.41, 0.82, 0.40), v3(2.42, 1.18, 0.36), 0.032, 8, steel2)
+
+    // Outer headlight protector loop (from A-frame shoulder out around headlight to outer wing).
+    m.rod(v3(2.41, 1.14, 0.37), v3(2.33, 1.10, 0.78), 0.025, 7, steel2)
+    m.rod(v3(2.33, 1.10, 0.78), v3(2.25, 1.03, 0.89), 0.025, 7, steel2)
+    m.rod(v3(2.25, 1.03, 0.89), v3(2.24, 0.80, 0.88), 0.025, 7, steel2)
+    m.rod(v3(2.26, 0.94, 0.88), v3(2.07, 0.81, 0.90), 0.022, 6, steel2)
+
+    // Twin round LED driving spotlights inside center hoop.
+    m.block(2.32, 0.82, 0.16, 2.38, 0.88, 0.24, 0.0, steel)
+    m.cyl(v3(2.29, 0.96, 0.20), v3(2.38, 0.96, 0.20), 0.088, 0.105, 10, true, steel)
+    m.cyl(v3(2.375, 0.96, 0.20), v3(2.392, 0.96, 0.20), 0.102, 0.094, 10, true, alloy)
+    m.cyl(v3(2.388, 0.96, 0.20), v3(2.400, 0.96, 0.20), 0.088, 0.084, 10, true, spot_glow)
+
+    // Rated red recovery tow point under bullbar.
+    m.block(2.20, 0.45, 0.41, 2.37, 0.52, 0.46, 0.0, tow_red)
+
+    m.mirror_since(vm, im)
+
+    // Dedicated whip aerial mounting post + heavy black spring base on front-left (-z) bullbar corner.
+    m.block(2.24, 0.80, -0.86, 2.32, 0.87, -0.78, 0.0, steel2)
+    m.cyl(
+        v3(PRADO_FLAG_BASE_X, 0.86, PRADO_FLAG_BASE_Z),
+        v3(PRADO_FLAG_BASE_X, PRADO_FLAG_BASE_Y, PRADO_FLAG_BASE_Z),
+        0.024, 0.020, 8, true, rubber
+    )
+}
+
+/// Tapered J150 greenhouse: A/B/C/D pillars, domed roof, rear spoiler with high-mount brake lamp,
+/// recessed dark tinted glass, and right-hand-drive cabin interior with mine ROPS roll hoop.
+priv fn pr_greenhouse(mut m: Mesh) {
+    let white: Pen = pr_pen(rgb(238, 240, 243), METAL, PRADO_BODY)
+    let white2: Pen = pr_pen(rgb(224, 228, 234), METAL, PRADO_BODY)
+    let pillar_blk: Pen = pr_pen(rgb(26, 28, 32), METAL, PRADO_BODY)
+    let glass: Pen = pr_pen(rgb(34, 46, 56), GLASS, PRADO_BODY)
+    let interior: Pen = pr_pen(rgb(28, 30, 34), MATTE, PRADO_BODY)
+    let seat: Pen = pr_pen(rgb(44, 46, 52), MATTE, PRADO_BODY)
+    let rops: Pen = pr_pen(rgb(38, 40, 44), METAL, PRADO_BODY)
+    let brake: Pen = pr_pen(rgb(255, 28, 20), GLOW, PRADO_BODY)
+
+    // --- Interior cabin silhouette (RHD for New Zealand) ---
+    // Dashboard + instrument binnacle on right (+z) side (cleanly recessed behind raked windscreen).
+    m.block(0.46, 1.04, -0.68, 0.79, 1.25, 0.68, 0.0, interior)
+    m.block(0.48, 1.24, 0.14, 0.71, 1.33, 0.56, 0.0, interior)
+    // Right-hand-drive steering column and closed steering wheel rim.
+    m.rod(v3(0.56, 1.20, 0.36), v3(0.36, 1.30, 0.36), 0.026, 6, interior)
+    let sw_c: V3 = v3(0.34, 1.31, 0.36)
+    let sw_axis: V3 = v3(0.90, -0.43, 0.0).unit()
+    m.lathe(sw_c, sw_axis, [
+        [0.145, -0.015], [0.168, -0.015], [0.168, 0.015], [0.145, 0.015], [0.145, -0.015],
+    ], 10, interior)
+    m.cyl(sw_c.sub(sw_axis.mul(0.014)), sw_c.add(sw_axis.mul(0.014)), 0.055, 0.055, 6, true, interior)
+
+    // Front driver & passenger seats + headrests.
+    for z in [-0.36f32, 0.36] {
+        m.hexa([
+            v3(-0.22, 1.04, z - 0.22), v3(-0.08, 1.04, z - 0.22), v3(-0.30, 1.56, z - 0.20), v3(-0.18, 1.56, z - 0.20),
+            v3(-0.22, 1.04, z + 0.22), v3(-0.08, 1.04, z + 0.22), v3(-0.30, 1.56, z + 0.20), v3(-0.18, 1.56, z + 0.20),
+        ], 0.0, seat)
+        m.block(-0.31, 1.58, z - 0.11, -0.20, 1.74, z + 0.11, 0.0, seat)
+    }
+    // Second-row bench seatback & headrests.
+    m.block(-1.12, 1.04, -0.62, -0.96, 1.54, 0.62, 0.0, seat)
+    for z in [-0.42f32, 0.0, 0.42] {
+        m.block(-1.13, 1.56, z - 0.10, -1.01, 1.70, z + 0.10, 0.0, seat)
+    }
+    // Internal mine ROPS safety roll hoop + diagonal brace behind B-pillars.
+    m.rod(v3(-0.24, 1.06, -0.66), v3(-0.24, 1.76, -0.58), 0.032, 6, rops)
+    m.rod(v3(-0.24, 1.06, 0.66), v3(-0.24, 1.76, 0.58), 0.032, 6, rops)
+    m.rod(v3(-0.24, 1.76, -0.58), v3(-0.24, 1.76, 0.58), 0.032, 6, rops)
+    m.rod(v3(-0.24, 1.74, 0.52), v3(-0.24, 1.12, -0.56), 0.024, 6, rops)
+    // Interior rear-view mirror.
+    m.block(0.25, 1.70, -0.10, 0.30, 1.75, 0.10, 0.0, interior)
+
+    // --- Recessed dark-tinted GLASS panes ---
+    // Raked front windscreen.
+    m.quad_out(
+        v3(0.86, 1.24, -0.78), v3(0.86, 1.24, 0.78),
+        v3(0.32, 1.83, 0.64), v3(0.32, 1.83, -0.64),
+        v3(0.75, 0.66, 0.0), glass
+    )
+    // Rear tailgate window.
+    m.quad_out(
+        v3(-2.11, 1.25, 0.66), v3(-2.11, 1.25, -0.66),
+        v3(-2.01, 1.80, -0.58), v3(-2.01, 1.80, 0.58),
+        v3(-0.98, 0.18, 0.0), glass
+    )
+
+    // Mirrored +z side windows, A/B/C/D pillars and cant rail.
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+
+    let z_lo: f32 = pr_side_z(1.24) - 0.022
+    let z_hi: f32 = pr_side_z(1.82) - 0.022
+    // Front door glass.
+    m.quad_out(
+        v3(0.05, 1.24, z_lo), v3(0.82, 1.24, z_lo),
+        v3(0.32, 1.82, z_hi), v3(0.05, 1.82, z_hi),
+        v3(0.0, 0.25, 1.0), glass
+    )
+    // Rear door glass.
+    m.quad_out(
+        v3(-0.82, 1.24, z_lo), v3(-0.04, 1.24, z_lo),
+        v3(-0.04, 1.82, z_hi), v3(-0.82, 1.82, z_hi),
+        v3(0.0, 0.25, 1.0), glass
+    )
+    // Long Prado rear quarter cargo glass.
+    m.quad_out(
+        v3(-1.90, 1.24, z_lo), v3(-0.93, 1.24, z_lo),
+        v3(-0.93, 1.82, z_hi), v3(-1.84, 1.82, z_hi),
+        v3(0.0, 0.25, 1.0), glass
+    )
+
+    // White sloped A-pillar.
+    m.hexa([
+        v3(0.81, 1.22, 0.77), v3(0.89, 1.22, 0.77), v3(0.25, 1.86, 0.62), v3(0.33, 1.86, 0.62),
+        v3(0.81, 1.22, 0.865), v3(0.89, 1.22, 0.865), v3(0.25, 1.86, 0.70), v3(0.33, 1.86, 0.70),
+    ], 0.0, white)
+    // Blackout B-pillar.
+    m.hexa([
+        v3(-0.05, 1.22, 0.81), v3(0.06, 1.22, 0.81), v3(-0.05, 1.84, 0.65), v3(0.06, 1.84, 0.65),
+        v3(-0.05, 1.22, 0.875), v3(0.06, 1.22, 0.875), v3(-0.05, 1.84, 0.705), v3(0.06, 1.84, 0.705),
+    ], 0.0, pillar_blk)
+    // Blackout C-pillar.
+    m.hexa([
+        v3(-0.94, 1.22, 0.81), v3(-0.81, 1.22, 0.81), v3(-0.94, 1.84, 0.65), v3(-0.81, 1.84, 0.65),
+        v3(-0.94, 1.22, 0.875), v3(-0.81, 1.22, 0.875), v3(-0.94, 1.84, 0.705), v3(-0.81, 1.84, 0.705),
+    ], 0.0, pillar_blk)
+    // Thick upright white Prado D-pillar.
+    m.hexa([
+        v3(-2.12, 1.22, 0.65), v3(-1.89, 1.22, 0.78), v3(-2.02, 1.86, 0.57), v3(-1.83, 1.86, 0.64),
+        v3(-2.12, 1.22, 0.81), v3(-1.89, 1.22, 0.87), v3(-2.02, 1.86, 0.69), v3(-1.83, 1.86, 0.70),
+    ], 0.0, white)
+    // White roof cant rail above side windows.
+    m.hexa([
+        v3(-2.02, 1.81, 0.62), v3(0.32, 1.81, 0.62), v3(-2.02, 1.88, 0.56), v3(0.32, 1.88, 0.56),
+        v3(-2.02, 1.81, 0.71), v3(0.32, 1.81, 0.71), v3(-2.02, 1.88, 0.69), v3(0.32, 1.88, 0.69),
+    ], 0.0, white)
+
+    m.mirror_since(vm, im)
+
+    // Domed white roof panel (x = -2.02 .. +0.32).
+    m.hexa([
+        v3(-2.02, 1.84, -0.62), v3(0.32, 1.84, -0.62), v3(-2.00, 1.905, -0.52), v3(0.28, 1.90, -0.52),
+        v3(-2.02, 1.84, 0.62),  v3(0.32, 1.84, 0.62),  v3(-2.00, 1.905, 0.52),  v3(0.28, 1.90, 0.52),
+    ], 0.04, white)
+    // Front windscreen header rail.
+    m.hexa([
+        v3(0.24, 1.82, -0.68), v3(0.35, 1.82, -0.66), v3(0.22, 1.89, -0.60), v3(0.32, 1.88, -0.60),
+        v3(0.24, 1.82, 0.68),  v3(0.35, 1.82, 0.66),  v3(0.22, 1.89, 0.60),  v3(0.32, 1.88, 0.60),
+    ], 0.0, white)
+    // Rear roof spoiler lip with high-mount red LED brake lamp.
+    m.hexa([
+        v3(-2.18, 1.81, -0.65), v3(-1.98, 1.81, -0.68), v3(-2.16, 1.895, -0.62), v3(-1.96, 1.90, -0.62),
+        v3(-2.18, 1.81, 0.65),  v3(-1.98, 1.81, 0.68),  v3(-2.16, 1.895, 0.62),  v3(-1.96, 1.90, 0.62),
+    ], 0.036, white2)
+    m.block(-2.19, 1.845, -0.17, -2.15, 1.875, 0.17, 0.0, brake)
+}
+
+/// Iconic tailgate-mounted full-size spare wheel + white hard cover,
+/// vertical stacked Prado rear tail lamps, towbar hitch and rear plate.
+priv fn pr_rear(mut m: Mesh) {
+    let white: Pen = pr_pen(rgb(238, 240, 243), METAL, PRADO_BODY)
+    let white2: Pen = pr_pen(rgb(220, 224, 230), METAL, PRADO_BODY)
+    let rubber: Pen = pr_pen(rgb(30, 30, 34), RUBBER, PRADO_BODY)
+    let dark: Pen = pr_pen(rgb(30, 32, 36), METAL, PRADO_BODY)
+    let chrome: Pen = pr_pen(rgb(218, 224, 232), CHROME_MAT, PRADO_BODY)
+    let tail_red: Pen = pr_pen(rgb(255, 28, 22), GLOW, PRADO_BODY)
+    let rev_white: Pen = pr_pen(rgb(240, 248, 255), GLOW, PRADO_BODY)
+    let amber: Pen = pr_pen(rgb(255, 165, 20), GLOW, PRADO_BODY)
+    let tow_red: Pen = pr_pen(rgb(208, 32, 24), METAL, PRADO_BODY)
+    let plate: Pen = pr_pen(rgb(242, 245, 250), REFLECT, PRADO_BODY)
+
+    // Rear-mounted full-size spare wheel & Prado hard white spare cover (x to -2.43).
+    let sc: V3 = v3(-2.29, 1.15, 0.04)
+    let back: V3 = v3(-1.0, 0.0, 0.0)
+    // Mounting hub attaching spare to tailgate.
+    m.cyl(v3(-2.13, 1.15, 0.04), v3(-2.22, 1.15, 0.04), 0.14, 0.12, 8, true, dark)
+    // Black rubber spare tyre wrap visible around sides & edges.
+    m.lathe(sc, back, [
+        [0.14, -0.105], [0.32, -0.112], [0.365, -0.092], [0.368, 0.068], [0.345, 0.095],
+    ], 16, rubber)
+    // Crisp white sculpted J150 hard spare wheel cover dome (no text/logo).
+    m.lathe(sc, back, [
+        [0.346, 0.060], [0.354, 0.098], [0.332, 0.126], [0.255, 0.140], [0.0, 0.144],
+    ], 16, white)
+    // Subtle dark-silver contour ring sealed cleanly into spare cover face.
+    m.lathe(sc, back, [
+        [0.245, 0.139], [0.232, 0.145], [0.212, 0.139],
+    ], 16, white2)
+
+    // Vertical stacked Prado rear tail lamp clusters (mirrored +z -> -z).
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+    // Dark smoked lamp housing wrapping rear corner cleanly proud of rear quarter.
+    m.hexa([
+        v3(-2.165, 0.88, 0.72), v3(-1.98, 0.88, 0.85), v3(-2.14, 1.32, 0.69), v3(-1.96, 1.32, 0.81),
+        v3(-2.155, 0.88, 0.87), v3(-1.98, 0.88, 0.91), v3(-2.125, 1.32, 0.835), v3(-1.96, 1.32, 0.875),
+    ], 0.0, dark)
+    // Upper red tail/brake section.
+    m.block(-2.172, 1.12, 0.73, -2.12, 1.30, 0.815, 0.0, tail_red)
+    // Middle clear/white reverse section.
+    m.block(-2.174, 1.02, 0.735, -2.12, 1.11, 0.825, 0.0, rev_white)
+    // Lower amber indicator + red lower marker.
+    m.block(-2.176, 0.94, 0.74, -2.12, 1.015, 0.835, 0.0, amber)
+    m.block(-2.176, 0.89, 0.74, -2.12, 0.935, 0.835, 0.0, tail_red)
+    // Side-wrap red glow strip proud on rear quarter corner.
+    m.quad_out(
+        v3(-2.14, 0.92, 0.875), v3(-2.00, 0.92, 0.915),
+        v3(-1.98, 1.28, 0.880), v3(-2.12, 1.28, 0.840),
+        v3(-0.3, 0.0, 1.0), tail_red
+    )
+    // Rear rated recovery point.
+    m.block(-2.22, 0.36, 0.44, -2.06, 0.44, 0.49, 0.0, tow_red)
+    m.mirror_since(vm, im)
+
+    // Rear towbar receiver bar & chrome 50mm tow ball.
+    m.block(-2.24, 0.35, -0.52, -2.12, 0.44, 0.52, 0.0, dark)
+    m.block(-2.36, 0.36, -0.045, -2.18, 0.43, 0.045, 0.0, dark)
+    m.cyl(v3(-2.33, 0.43, 0.0), v3(-2.33, 0.47, 0.0), 0.018, 0.018, 6, true, chrome)
+    m.ball(v3(-2.33, 0.495, 0.0), v3(0.028, 0.028, 0.028), 8, 5, false, chrome)
+
+    // Blank reflective white rear license plate on lower-left (-z) tailgate.
+    m.block(-2.165, 0.80, -0.66, -2.13, 0.92, -0.38, 0.0, dark)
+    m.quad_out(
+        v3(-2.168, 0.81, -0.39), v3(-2.168, 0.81, -0.65),
+        v3(-2.168, 0.91, -0.65), v3(-2.168, 0.91, -0.39),
+        v3(-1.0, 0.0, 0.0), plate
+    )
+}
+
+/// High-visibility mine safety retro-reflective markings (REFLECT = material 7):
+/// continuous lime-yellow/silver-white flank bands, rear chevron bar, bullbar & arch reflectors.
+priv fn pr_reflectors(mut m: Mesh) {
+    let lime: Pen = pr_pen(rgb(225, 245, 40), REFLECT, PRADO_BODY)
+    let silver: Pen = pr_pen(rgb(242, 248, 255), REFLECT, PRADO_BODY)
+    let red_ref: Pen = pr_pen(rgb(255, 52, 22), REFLECT, PRADO_BODY)
+    let amb_ref: Pen = pr_pen(rgb(255, 172, 18), REFLECT, PRADO_BODY)
+
+    // --- Mirrored +z side continuous banded mine safety stripe (y = 0.96 .. 1.08) ---
+    // Follows pr_hull_z(x, y) + 0.009 m proud of body sheetmetal (zero z-fighting),
+    // with clean micro-breaks at door seams so it looks genuinely applied per panel.
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+
+    let seg_x: [[f32; 2]; 6] = [
+        [-2.08, -1.88],
+        [-1.88, -0.84],
+        [-0.80, 0.00],
+        [0.04, 0.87],
+        [0.91, 1.88],
+        [1.88, 1.94],
+    ]
+    let band_y: [f32; 4] = [0.96, 0.99, 1.05, 1.08]
+    for s in 0..6u64 {
+        let x0: f32 = seg_x[s][0]
+        let x1: f32 = seg_x[s][1]
+        for b in 0..3u64 {
+            let y0: f32 = band_y[b]
+            let y1: f32 = band_y[b + 1]
+            let pen: Pen = if b == 1 { silver } else { lime }
+            let z00: f32 = pr_hull_z(x0, y0) + 0.009
+            let z10: f32 = pr_hull_z(x1, y0) + 0.009
+            let z11: f32 = pr_hull_z(x1, y1) + 0.009
+            let z01: f32 = pr_hull_z(x0, y1) + 0.009
+            m.quad_out(
+                v3(x0, y0, z00), v3(x1, y0, z10),
+                v3(x1, y1, z11), v3(x0, y1, z01),
+                v3(0.0, 0.0, 1.0), pen
+            )
+        }
+    }
+
+    // Side corner wheel-arch safety reflectors (amber front, red rear).
+    m.quad_out(
+        v3(1.98, 0.62, pr_hull_z(1.98, 0.62) + 0.009),
+        v3(2.12, 0.62, pr_hull_z(2.12, 0.62) + 0.009),
+        v3(2.12, 0.68, pr_hull_z(2.12, 0.68) + 0.009),
+        v3(1.98, 0.68, pr_hull_z(1.98, 0.68) + 0.009),
+        v3(0.2, 0.0, 1.0), amb_ref
+    )
+    m.quad_out(
+        v3(-2.14, 0.64, pr_hull_z(-2.14, 0.64) + 0.009),
+        v3(-1.98, 0.64, pr_hull_z(-1.98, 0.64) + 0.009),
+        v3(-1.98, 0.70, pr_hull_z(-1.98, 0.70) + 0.009),
+        v3(-2.14, 0.70, pr_hull_z(-2.14, 0.70) + 0.009),
+        v3(-0.2, 0.0, 1.0), red_ref
+    )
+
+    // Front bullbar wing reflective 3-tier safety tape (non-overlapping bands proud of wing front face).
+    let bb_y: [f32; 4] = [0.742, 0.758, 0.786, 0.802]
+    for b in 0..3u64 {
+        let y0: f32 = bb_y[b]
+        let y1: f32 = bb_y[b + 1]
+        let pen: Pen = if b == 1 { silver } else { lime }
+        m.quad_out(
+            v3(2.438, y0, 0.465), v3(2.322, y0, 0.850),
+            v3(2.322, y1, 0.850), v3(2.438, y1, 0.465),
+            v3(1.0, 0.0, 0.30), pen
+        )
+    }
+    // Vertical lime reflective flash on outer bullbar buffer upright.
+    m.quad_out(
+        v3(2.31, 0.82, 0.448), v3(2.42, 0.82, 0.448),
+        v3(2.42, 0.93, 0.448), v3(2.31, 0.93, 0.448),
+        v3(0.0, 0.0, 1.0), lime
+    )
+
+    // Rear bumper diagonal high-visibility safety chevrons (angled outward/downward from z = 0).
+    for i in 0..7u32 {
+        let z0: f32 = 0.02 + i.to_f32() * 0.104
+        let z1: f32 = z0 + 0.100
+        let pen: Pen = if i % 2 == 0 { lime } else { red_ref }
+        m.quad_out(
+            v3(-2.268, 0.482, z0 + 0.036), v3(-2.268, 0.482, z1 + 0.036),
+            v3(-2.268, 0.588, z1),         v3(-2.268, 0.588, z0),
+            v3(-1.0, 0.0, 0.0), pen
+        )
+    }
+
+    // Lower tailgate high-vis safety stripe (y = 0.68 .. 0.765, cleanly below rear spare wheel).
+    for i in 0..6u32 {
+        let z0: f32 = 0.02 + i.to_f32() * 0.114
+        let z1: f32 = z0 + 0.110
+        let pen: Pen = if i % 2 == 0 { red_ref } else { lime }
+        m.quad_out(
+            v3(-2.158, 0.680, z0 + 0.026), v3(-2.158, 0.680, z1 + 0.026),
+            v3(-2.155, 0.765, z1),         v3(-2.155, 0.765, z0),
+            v3(-1.0, 0.0, 0.0), pen
+        )
+    }
+
+    m.mirror_since(vm, im)
+}
+
+/// Mine-spec accessories: right-side snorkel, roof rack & amber lightbar (PRADO_BEACON),
+/// roof-mounted wheel chocks, wing mirrors, side steps, door handles and fuel flap.
+priv fn pr_accessories(mut m: Mesh) {
+    let white: Pen = pr_pen(rgb(238, 240, 243), METAL, PRADO_BODY)
+    let black: Pen = pr_pen(rgb(28, 30, 34), MATTE, PRADO_BODY)
+    let metal_blk: Pen = pr_pen(rgb(34, 36, 40), METAL, PRADO_BODY)
+    let chrome: Pen = pr_pen(rgb(214, 220, 228), CHROME_MAT, PRADO_BODY)
+    let glass: Pen = pr_pen(rgb(138, 152, 166), GLASS, PRADO_BODY)
+    let amber_ind: Pen = pr_pen(rgb(255, 168, 22), GLOW, PRADO_BODY)
+    let tail_red: Pen = pr_pen(rgb(255, 28, 20), GLOW, PRADO_BODY)
+    let chock_yel: Pen = pr_pen(rgb(236, 198, 24), METAL, PRADO_BODY)
+    let beacon_amb: Pen = pr_pen(rgb(255, 165, 15), GLOW, PRADO_BEACON)
+
+    // --- Mirrored +z accessories: side steps, mirrors, door handles, roof rails ---
+    let vm: u64 = m.mark()
+    let im: u64 = m.indices.len()
+
+    // Side steps / rock sliders between the wheel arches.
+    m.block(-0.84, 0.30, 0.80, 0.87, 0.355, 0.965, 0.0, metal_blk)
+    m.block(-0.80, 0.352, 0.83, 0.83, 0.365, 0.945, 0.0, chrome)
+    for x in [-0.55f32, 0.05, 0.58] {
+        m.beam(v3(x, 0.32, 0.45), v3(x, 0.32, 0.84), 0.06, 0.04, 0.0, metal_blk)
+    }
+
+    // Wing mirror: black stalk, white painted upper cap, black lower body, indicator strip & mirror glass.
+    m.beam(v3(0.66, 1.24, 0.84), v3(0.64, 1.28, 0.95), 0.05, 0.04, 0.0, black)
+    m.block(0.58, 1.23, 0.91, 0.70, 1.295, 1.055, 0.0, black)
+    m.block(0.58, 1.295, 0.91, 0.71, 1.385, 1.055, 0.0, white)
+    m.block(0.70, 1.29, 0.94, 0.72, 1.315, 1.045, 0.0, amber_ind)
+    m.quad_out(
+        v3(0.576, 1.245, 0.925), v3(0.576, 1.245, 1.04),
+        v3(0.576, 1.37, 1.04), v3(0.576, 1.37, 0.925),
+        v3(-1.0, 0.0, 0.0), glass
+    )
+
+    // Front & rear exterior door handles.
+    for x in [-0.71f32, 0.16] {
+        let z: f32 = pr_side_z(1.11)
+        m.block(x - 0.075, 1.095, z - 0.005, x + 0.075, 1.132, z + 0.030, 0.0, chrome)
+    }
+
+    // Longitudinal roof rails.
+    m.beam(v3(-1.78, 1.945, 0.62), v3(0.08, 1.945, 0.62), 0.05, 0.04, 0.0, metal_blk)
+    for x in [-1.74f32, -0.84, 0.04] {
+        m.block(x - 0.04, 1.87, 0.59, x + 0.04, 1.95, 0.65, 0.0, metal_blk)
+    }
+
+    // Roof-mounted hi-vis rubber/steel wheel chock on rear rack crossbar (strictly convex wedge).
+    m.hexa([
+        v3(-1.38, 1.98, 0.22), v3(-1.14, 1.98, 0.22), v3(-1.38, 2.12, 0.22), v3(-1.28, 2.12, 0.22),
+        v3(-1.38, 1.98, 0.38), v3(-1.14, 1.98, 0.38), v3(-1.38, 2.12, 0.38), v3(-1.28, 2.12, 0.38),
+    ], 0.0, chock_yel)
+
+    m.mirror_since(vm, im)
+
+    // Roof crossbars supporting lightbar and rear wheel chocks.
+    m.block(-0.04, 1.94, -0.64, 0.08, 1.985, 0.64, 0.0, metal_blk)
+    m.block(-1.32, 1.94, -0.64, -1.20, 1.985, 0.64, 0.0, metal_blk)
+
+    // --- Mine Safety Roof Lightbar (centered at PRADO_BEACON_POS = [0.02, 2.06, 0.0]) ---
+    // Black extruded aluminium base tray, central bridge and aerodynamic top cover (PRADO_BODY).
+    m.block(-0.10, 1.985, -0.58, 0.14, 2.022, 0.58, 0.0, metal_blk)
+    m.block(-0.09, 2.100, -0.57, 0.13, 2.132, 0.57, 0.0, metal_blk)
+    m.block(-0.08, 2.022, -0.15, 0.12, 2.100, -0.09, 0.0, metal_blk)
+    m.block(-0.08, 2.022, 0.09, 0.12, 2.100, 0.15, 0.0, metal_blk)
+    // Glowing amber LED strobe modules (PRADO_BEACON: left, center, right banks for alternating strobe!).
+    m.block(-0.105, 2.022, -0.565, 0.145, 2.100, -0.155, 0.0, beacon_amb)
+    m.block(-0.105, 2.022, -0.085, 0.145, 2.100, 0.085, 0.0, beacon_amb)
+    m.block(-0.105, 2.022, 0.155, 0.145, 2.100, 0.565, 0.0, beacon_amb)
+    // High-mounted rear repeater brake/tail pods on rear roof bar (iconic mine visibility bar).
+    for z in [-0.52f32, 0.52] {
+        m.block(-1.36, 1.985, z - 0.07, -1.26, 2.06, z + 0.07, 0.0, metal_blk)
+        m.block(-1.372, 1.998, z - 0.055, -1.345, 2.048, z + 0.055, 0.0, tail_red)
+    }
+    // Small roof-mounted UHF CB radio aerial on rear right crossbar.
+    m.cyl(v3(-1.26, 1.98, 0.58), v3(-1.26, 2.05, 0.58), 0.018, 0.014, 6, true, metal_blk)
+    m.cyl(v3(-1.28, 2.05, 0.58), v3(-1.34, 2.86, 0.58), 0.008, 0.004, 5, true, black)
+
+    // --- Raised Black Air Intake Snorkel (ONLY on right / +z A-pillar!) ---
+    // Fender entry port & horizontal duct hugging right fender top cleanly above safety stripe.
+    m.block(1.30, 1.09, 0.87, 1.48, 1.18, 0.945, 0.0, black)
+    m.beam(v3(1.38, 1.14, 0.915), v3(0.87, 1.21, 0.90), 0.072, 0.082, 0.0, black)
+    // Upright duct climbing snugly up right A-pillar.
+    m.beam(v3(0.87, 1.21, 0.90), v3(0.34, 1.84, 0.755), 0.068, 0.078, 0.0, black)
+    // Forward-facing ram-air intake head.
+    m.block(0.30, 1.82, 0.70, 0.48, 1.95, 0.825, 0.0, black)
+    m.quad_out(
+        v3(0.484, 1.84, 0.715), v3(0.484, 1.84, 0.81),
+        v3(0.484, 1.935, 0.81), v3(0.484, 1.935, 0.715),
+        v3(1.0, 0.0, 0.0), pr_pen(rgb(14, 15, 18), MATTE, PRADO_BODY)
+    )
+
+    // --- Fuel filler flap outline (ONLY on left / -z rear quarter!) ---
+    let zf: f32 = 0.0 - pr_side_z(1.13) - 0.005
+    m.quad_out(
+        v3(-1.60, 1.09, zf), v3(-1.42, 1.09, zf),
+        v3(-1.42, 1.20, zf), v3(-1.60, 1.20, zf),
+        v3(0.0, 0.0, -1.0), metal_blk
+    )
+    m.quad_out(
+        v3(-1.59, 1.098, zf - 0.002), v3(-1.43, 1.098, zf - 0.002),
+        v3(-1.43, 1.192, zf - 0.002), v3(-1.59, 1.192, zf - 0.002),
+        v3(0.0, 0.0, -1.0), white
+    )
+}
+
+/// Tall flexible mine safety whip flag (PRADO_FLAG) rising from front-left bullbar corner to y = 4.18 m:
+/// 12-segment fibreglass mast (bends smoothly in prado_pose), double-sided hi-vis orange reflective
+/// pennant with silver-white X-cross on both faces, and glowing red-amber LED tip beacon.
+priv fn pr_flag(mut m: Mesh) {
+    let shaft: Pen = pr_pen(rgb(236, 238, 242), MATTE, PRADO_FLAG)
+    let band_yel: Pen = pr_pen(rgb(228, 245, 38), REFLECT, PRADO_FLAG)
+    let orange: Pen = pr_pen(rgb(255, 98, 14), REFLECT, PRADO_FLAG)
+    let cross_w: Pen = pr_pen(rgb(245, 250, 255), REFLECT, PRADO_FLAG)
+    let tip_led: Pen = pr_pen(rgb(255, 76, 18), GLOW, PRADO_FLAG)
+
+    let bx: f32 = PRADO_FLAG_BASE_X
+    let by: f32 = PRADO_FLAG_BASE_Y
+    let bz: f32 = PRADO_FLAG_BASE_Z
+
+    // 12-segment tapered flexible fibreglass mast from y = 0.98 to y = 4.12.
+    let segs: u32 = 12
+    let mast_h: f32 = 3.14
+    for i in 0..segs {
+        let t0: f32 = i.to_f32() / segs.to_f32()
+        let t1: f32 = (i + 1).to_f32() / segs.to_f32()
+        let y0: f32 = by + t0 * mast_h
+        let y1: f32 = by + t1 * mast_h
+        let r0: f32 = std.f32.lerp(0.015, 0.008, t0)
+        let r1: f32 = std.f32.lerp(0.015, 0.008, t1)
+        let pen: Pen = if i == 7 || i == 9 { band_yel } else { shaft }
+        m.cyl(v3(bx, y0, bz), v3(bx, y1, bz), r0, r1, 6, i == 0 || i + 1 == segs, pen)
+    }
+
+    // Glowing red-amber LED whip tip beacon (y = 4.10 .. 4.18).
+    m.cyl(v3(bx, by + mast_h - 0.02, bz), v3(bx, by + mast_h + 0.04, bz), 0.016, 0.021, 8, true, tip_led)
+    m.ball(v3(bx, by + mast_h + 0.04, bz), v3(0.021, 0.024, 0.021), 8, 4, false, tip_led)
+
+    // Iconic hi-vis orange triangular mine pennant (trailing -x, y = 3.68 .. 4.06, length 0.48 m).
+    // Built with 3 gentle wave columns and both +z and -z faces separated by 0.006 m (zero z-fighting).
+    let y_bot: f32 = 3.68
+    let y_top: f32 = 4.06
+    let y_mid: f32 = 3.87
+    let x0: f32 = bx - 0.008
+    let len: f32 = 0.48
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let dz_off: f32 = side * 0.004
+        let out_n: V3 = v3(0.0, 0.0, side)
+        for c in 0..3u32 {
+            let u0: f32 = c.to_f32() / 3.0
+            let u1: f32 = (c + 1).to_f32() / 3.0
+            let xa: f32 = x0 - u0 * len
+            let xb: f32 = x0 - u1 * len
+            let za: f32 = bz + dz_off + 0.004 * (u0 * 4.0).sin()
+            let zb: f32 = bz + dz_off + 0.004 * (u1 * 4.0).sin()
+            let ya_lo: f32 = std.f32.lerp(y_bot, y_mid, u0)
+            let ya_hi: f32 = std.f32.lerp(y_top, y_mid, u0)
+            let yb_lo: f32 = std.f32.lerp(y_bot, y_mid, u1)
+            let yb_hi: f32 = std.f32.lerp(y_top, y_mid, u1)
+            if c < 2 {
+                m.quad_out(
+                    v3(xa, ya_lo, za), v3(xb, yb_lo, zb),
+                    v3(xb, yb_hi, zb), v3(xa, ya_hi, za),
+                    out_n, orange
+                )
+            } else {
+                pr_tri_out(mut m, v3(xa, ya_lo, za), v3(xb, y_mid, zb), v3(xa, ya_hi, za), out_n, orange)
+            }
+        }
+        // Crisp retro-reflective silver-white X-cross cleanly inset & proud on BOTH faces of the orange pennant.
+        let zx0: f32 = bz + side * 0.009 + 0.004 * (0.15f32 * 4.0).sin()
+        let zx1: f32 = bz + side * 0.009 + 0.004 * (0.55f32 * 4.0).sin()
+        let x_a: f32 = x0 - 0.055
+        let x_b: f32 = x0 - 0.245
+        // Diagonal 1: bottom-front to top-back.
+        m.quad_out(
+            v3(x_a, 3.745, zx0), v3(x_a - 0.038, 3.745, zx0),
+            v3(x_b - 0.035, 3.935, zx1), v3(x_b, 3.935, zx1),
+            out_n, cross_w
+        )
+        // Diagonal 2: top-front to bottom-back.
+        m.quad_out(
+            v3(x_a, 3.995, zx0), v3(x_a - 0.038, 3.995, zx0),
+            v3(x_b - 0.035, 3.805, zx1), v3(x_b, 3.805, zx1),
+            out_n, cross_w
+        )
+    }
+}
+
+/// Subtle lower-body mine coal dust & mud spray that keeps the upper white Prado crisp and clean.
+priv fn pr_weather(mut m: Mesh) {
+    let dust_col: u32 = rgb(44, 40, 36)
+    for i in 0..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let part: u32 = v.part & 255
+        let mat: u32 = (v.part >> 8) & 255
+        if mat == GLOW || mat == GLASS || mat == SCREEN || mat == REFLECT || mat == CHROME_MAT { continue }
+        if part == PRADO_FLAG || part == PRADO_BEACON { continue }
+        let p: V3 = vpos(v)
+        let fine: f32 = noise(p.mul(3.4).add(v3(11.0, 4.0, 19.0)))
+        let low: f32 = 1.0 - std.f32.clamp((p.y - 0.22) / 0.62, 0.0, 1.0)
+        // Very subtle micro-tone on clean upper white panels; road dust concentrated below y = 0.84.
+        let color: u32 = shade(v.color, 1.0 + (fine - 0.5) * 0.06 - low * 0.08)
+        let spray: f32 = std.f32.clamp(low * low * (0.28 + 0.30 * fine), 0.0, 0.42)
+        if mat != RUBBER {
+            color = blend(color, dust_col, spray)
+        } else {
+            color = blend(color, rgb(60, 54, 48), low * 0.22 * fine)
+        }
+        m.verts[i] = Vertex { color, ..v }
+    }
+}
+
+/// White mine-spec Toyota Land Cruiser Prado facing +x, standing on y = 0.
+pub fn prado() -> Mesh {
+    let m: Mesh = Mesh.new()
+    pr_wheels(mut m)
+    pr_chassis(mut m)
+    pr_body(mut m)
+    pr_front(mut m)
+    pr_bullbar(mut m)
+    pr_greenhouse(mut m)
+    pr_rear(mut m)
+    pr_reflectors(mut m)
+    pr_accessories(mut m)
+    pr_flag(mut m)
+    pr_weather(mut m)
+    m
+}
+
+/// Recomputes normals for deformed wreck faces and repairs any slivers whose winding flipped.
+priv fn pr_relight(mut m: Mesh) {
+    let sums: Vec<V3> = []
+    for i in 0..m.verts.len() { sums.push(v3(0.0, 0.0, 0.0)) }
+    for t in 0..m.triangles() {
+        let a: V3 = vpos(m.verts[m.indices[t * 3].to_u64()])
+        let face: V3 = vpos(m.verts[m.indices[t * 3 + 1].to_u64()]).sub(a).cross(vpos(m.verts[m.indices[t * 3 + 2].to_u64()]).sub(a))
+        for k in 0..3u64 {
+            let i: u64 = m.indices[t * 3 + k].to_u64()
+            sums[i] = sums[i].add(face)
+        }
+    }
+    for i in 0..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        let sum: V3 = sums[i]
+        if sum.length() < 0.000001 { continue }
+        let n: V3 = sum.unit()
+        if n.dot(vnrm(v)) < 0.9 { m.verts[i] = Vertex { nrm: [n.x, n.y, n.z], ..v } }
+    }
+    for t in 0..m.triangles() {
+        let a: Vertex = m.verts[m.indices[t * 3].to_u64()]
+        let b: Vertex = m.verts[m.indices[t * 3 + 1].to_u64()]
+        let c: Vertex = m.verts[m.indices[t * 3 + 2].to_u64()]
+        let face: V3 = vpos(b).sub(vpos(a)).cross(vpos(c).sub(vpos(a)))
+        if face.dot(vnrm(a).add(vnrm(b)).add(vnrm(c))) >= 0.0 { continue }
+        let n: V3 = face.unit()
+        let base: u32 = m.verts.len().to_u32()
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..a })
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..b })
+        m.verts.push(Vertex { nrm: [n.x, n.y, n.z], ..c })
+        m.indices[t * 3] = base
+        m.indices[t * 3 + 1] = base + 1
+        m.indices[t * 3 + 2] = base + 2
+    }
+}
+
+/// Burnt-out, dented, slumped wreck variant of the mine Prado; static, every vertex in part 0.
+pub fn prado_wreck() -> Mesh {
+    let m: Mesh = prado()
+    let flag_pivot: V3 = v3(PRADO_FLAG_BASE_X, PRADO_FLAG_BASE_Y, PRADO_FLAG_BASE_Z)
+    let beacon_pivot: V3 = v3(PRADO_BEACON_POS[0], PRADO_BEACON_POS[1], PRADO_BEACON_POS[2])
+    for v in mut m.verts {
+        let part: u32 = v.part & 255
+        let mat: u32 = (v.part >> 8) & 255
+        let p: V3 = vpos(v)
+        let n: V3 = vnrm(v)
+
+        // Whip flag snapped and bent heavily back and across the bonnet.
+        if part == PRADO_FLAG {
+            let h: f32 = std.f32.max(p.y - PRADO_FLAG_BASE_Y, 0.0)
+            let bend: f32 = std.f32.clamp(h / 2.2, 0.0, 1.0)
+            let q: V3 = p.sub(flag_pivot).turned(2, 0.92 * bend).turned(0, 0.42 * bend).add(flag_pivot)
+            p = q
+            n = n.turned(2, 0.92 * bend).turned(0, 0.42 * bend)
+        }
+        // Roof lightbar knocked askew.
+        if part == PRADO_BEACON {
+            p = p.sub(beacon_pivot).turned(1, 0.14).turned(0, -0.10).add(beacon_pivot)
+            n = n.turned(1, 0.14).turned(0, -0.10)
+        }
+        // Burnt deflated tyres & buckled front-left wheel.
+        if part >= PRADO_WHEEL_FL && part <= PRADO_WHEEL_RR {
+            let axle_x: f32 = if part <= PRADO_WHEEL_FR { PRADO_FRONT_AXLE_X } else { PRADO_REAR_AXLE_X }
+            let axle: V3 = v3(axle_x, PRADO_TYRE_R, p.z)
+            let d: V3 = p.sub(axle)
+            if mat == RUBBER && d.length() > 0.24 {
+                let keep: f32 = 0.24 + (d.length() - 0.24) * (0.18 + 0.55 * noise(p.mul(6.0)))
+                p = axle.add(d.unit().mul(keep))
+            }
+            if part == PRADO_WHEEL_FL {
+                let hub: V3 = v3(PRADO_FRONT_AXLE_X, PRADO_TYRE_R, 0.0 - PRADO_TRACK)
+                p = p.sub(hub).turned(0, -0.24).turned(1, 0.32).add(hub)
+                n = n.turned(0, -0.24).turned(1, 0.32)
+            }
+        }
+        // Front-end impact dent on nose and bonnet.
+        if p.x > 1.55 && part == PRADO_BODY {
+            let k_dent: f32 = std.f32.clamp((p.x - 1.55) / 0.90, 0.0, 1.0)
+            let crumple: f32 = (noise(p.mul(3.5)) - 0.35) * 0.12 * k_dent
+            p = v3(p.x - 0.08 * k_dent * k_dent + crumple, p.y - 0.06 * k_dent, p.z + crumple * 0.5)
+        }
+        // Slump onto front-left corner, clamped above ground.
+        let lean: V3 = p.turned(2, -0.030).turned(0, -0.052)
+        p = v3(lean.x, std.f32.max(lean.y - 0.11, 0.01), lean.z)
+        n = n.turned(2, -0.030).turned(0, -0.052)
+
+        // Charred soot, blistered scorched white-ash & heat-oxidized brown steel.
+        let k: f32 = noise(p.mul(2.1))
+        let color: u32 = blend(rgb(24, 22, 22), rgb(88, 48, 28), (k - 0.45) * 2.3)
+        color = blend(color, rgb(124, 120, 114), (noise(p.mul(3.2).add(v3(7.0, 3.0, 5.0))) - 0.64) * 3.8)
+        let out_mat: u32 = if mat == GLASS || mat == GLOW || mat == REFLECT { MATTE } else { METAL }
+        if noise(p.mul(2.8).add(v3(31.0, 6.0, 9.0))) > 0.80 && p.y > 0.55 && p.x > -0.6 && n.y > -0.2 {
+            color = rgb(198, 62, 10)
+            out_mat = GLOW
+        }
+        v = Vertex { pos: [p.x, p.y, p.z], nrm: [n.x, n.y, n.z], color, part: out_mat << 8 }
+    }
+    pr_relight(mut m)
+    m
+}

@@ -19,6 +19,7 @@ pub fn init(mut w: World, ground: [f32], arena: Arena, zombies: u32, trucks: u32
     w.act_time = 0.0
     w.flips = 0
     w.obstacle_count = 0
+    w.box_count = 0
     w.heap_count = 0
     w.tick = 0
     w.clock = 0.0
@@ -63,6 +64,7 @@ pub fn step(mut w: World, ground: [f32], dt: f32, beat: f32, kick: f32, focus: [
         if w.act == 0 {
             update_trucks(mut w, ground, h)
             collide_trucks(mut w, h)
+            resolve_vehicle_solids(mut w, ground, h)
             settle_trucks(mut w, ground, h)
             if w.awake != 0 {
                 build_grid(mut w)
@@ -70,8 +72,6 @@ pub fn step(mut w: World, ground: [f32], dt: f32, beat: f32, kick: f32, focus: [
                 update_zombies(mut w, ground, h)
                 zombies_round_obstacles(mut w, ground)
             }
-            trucks_round_obstacles(mut w, h)
-            trucks_round_heaps(mut w, h)
         } else {
             update_act(mut w, ground, h)
         }

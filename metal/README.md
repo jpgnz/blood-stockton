@@ -65,6 +65,10 @@ flac --best -e -p --no-padding -o web/data/nuclear-riff.flac "Nuclear Riff.wav" 
 `FRAMES`, if the song is ever edited or remastered. DESIGN.md lists which moment starts which act; those beats are in
 `STARTS` in `game/acts.blood` too.
 
+After the drop the song never plays its slow ending: at `LOOP_FROM`, the end of the rave's last rest, it goes back to
+`LOOP_TO`, the first drop, and `lap` counts how often. The last `SPLICE` frames before it fade into the ones before where
+it goes, so both downbeats land whole. `beat` keeps counting up across it.
+
 Beats were tracked from the onsets, then checked: between marks they stay within 0.03 s of evenly spaced. The first 33
 seconds and the parts without drums are looser, and stretched a little so that what follows starts on a bar.
 

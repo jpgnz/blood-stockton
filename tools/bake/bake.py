@@ -5,11 +5,11 @@ import json
 from PIL import Image
 from scipy import ndimage
 
-from common import ARENA, PLANT, CACHE, COLLAR, ELEV, IMAGERY, LAYERS, OUT, np, url
+from common import ARENA, PLANT, CACHE, COLLAR, ELEV, FLIGHT_SIZE, FLIGHT_TILES, IMAGERY, IMAGERY_URBAN, LAYERS, OUT, np, url
 
 SEA_BELOW = 1.5          # m; lower ground joined to the open sea is sea
 H_STEP = {"corridor": 5, "westport": 3, "gorge": 3, "mine": 1}       # in 2 cm units, to compress better
-QUALITY = {"corridor": 86, "westport": 91, "gorge": 88, "mine": 89, "arena": 90, "plant": 88}
+QUALITY = {"corridor": 88, "westport": 92, "gorge": 91, "mine": 91, "arena": 92, "plant": 91, "flight": 91}
 TILES = (4, 2)
 
 
@@ -190,6 +190,20 @@ def main():
         meta["layers"][name] = layer
         print(name, "done", flush=True)
 
+    # Flight-path & haul-road high-resolution tile array (2048x2048 per layer).
+    flight_meta = []
+    for i, (fx0, fz0, sz) in enumerate(FLIGHT_TILES):
+        fres = sz / FLIGHT_SIZE
+        fimg, fok, fused = load(f"flight_{i:02d}_img")
+        sheets |= set(fused)
+        sea.apply(fimg, fok, fx0, fz0, fres)
+        tone(fimg)
+        fname = f"flight_{i:02d}.webp"
+        save_webp(np.ascontiguousarray(fimg), fname, QUALITY["flight"])
+        flight_meta.append({"file": fname, "x0": fx0, "z0": fz0, "size": sz, "metresPerPixel": fres})
+    meta["flight"] = {"tileSize": FLIGHT_SIZE, "tiles": flight_meta}
+    print(f"flight ({len(flight_meta)} tiles) done", flush=True)
+
     # flattest circle of the arena, chosen with the mine DEM
     meta["layers"]["arena"]["flatCircle"] = flat_circle(mine)
     licensor = "West Coast Regional Council"
@@ -200,6 +214,8 @@ def main():
         {"title": "West Coast LiDAR 1m DSM (2020-2024)", "url": elev.format("dsm") + "collection.json"},
         {"title": "West Coast 0.2m Rural Aerial Photos (2024-2026)",
          "url": url("nz-imagery", IMAGERY) + "collection.json"},
+        {"title": "Buller 0.075m Urban Aerial Photos (2024-2025)",
+         "url": url("nz-imagery", IMAGERY_URBAN) + "collection.json"},
     ]
     for s in meta["sources"]:
         s.update(licence="CC BY 4.0", licensor=licensor, host=host)

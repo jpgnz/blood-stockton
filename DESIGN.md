@@ -83,8 +83,13 @@ where the beats of the recording really are. Every part works out where it is fr
 | 98-103 | 392-415 | 3:37.4 | blast | it lands on the song's hardest hit: white-out, shockwave, mushroom cloud |
 | 104- | 416- | 3:44.9 | rave | the thing was a stage, far bigger than the first. The biggest rave there has ever been |
 | 116-119 | 464-479 | 3:59.7 | | the last rest |
-| 120-131 | 480-527 | 4:04.8 | | everything at once, to the last chord at beat 516 (4:15.7) |
-| 132- | 528- | 0:00 | | the rave plays the song again from the top, for as long as anyone stays |
+| 120-151 | 480-607 | 0:35.5 | | back round to the first drop, which the flight only heard from far away, and on through the song again |
+| 152- | 608- | 1:15.5 | | the heavy drop, and the way home appears |
+| 288- | 1152- | 0:35.5 | | round again at the end of the last rest every 168 bars, for as long as anyone stays |
+
+The rave never plays the song's slow ending (4:04.8 on) or its quiet first half minute: `LOOP_FROM`, `LOOP_TO` and `LAP` in
+`metal/song.blood` say where it goes back round, with the same numbers in `game/acts.blood` (`LOOP_FROM`, `LOOP`). The sound engine fades the
+last 10 ms before the end of the rest into the 10 ms before the first drop, so both downbeats land whole.
 
 From half time on the big hits come every third beat (`HIT`), so they meet a bar line every third bar. Cut there.
 
@@ -125,7 +130,8 @@ stays as it was, because the cones are part of the plant's mesh.
 
 The rave's lights follow the song through `ENERGY` in `game/acts.blood`, 0..1 by the beat of the recording. The finale is
 full on. Whenever the band rests it is nearly dark, with one searchlight and a few lasers, and black for the last beat
-before everything comes back. Once the song starts again from the top, its first half minute is one long build.
+before everything comes back. The rave goes round the song from its first drop to the end of its last rest, so the lights
+never have to sit through the slow ending.
 
 The DJ is DJ GecKo, spelt exactly like that. The name is on the desk, on a sign over the gable and, for the first four
 bars of every sixteen, on the wing screens. `NAME` in `game/battle_shaders.blood` holds its letters. `plant_show` paints
@@ -152,13 +158,13 @@ are drawn with the crowd, so its buffer has room for `RIDERS` more.
 
 ### Going home
 
-On the song's last chord, half a minute into the rave, "Return to day shift..." appears at the bottom left. It fades to black, closes the
+On the heavy drop a minute into the rave (beat 608, 1:15.5 of the recording), "Return to day shift..." appears at the bottom left. It fades to black, closes the
 audio and calls `gm_reset`, which puts everything back to the start.
 
 ### The scene selector
 
 Six dashes at the bottom, the flight and then the acts. `Host.progress` says which one is filling and how full it is: by
-time over `FLIGHT` before the drop, by beat after it, and up to the last chord in the rave.
+time over `FLIGHT` before the drop, by beat after it, and up to the way home in the rave.
 
 Clicking one calls `gm_go`, which resets everything and flies the whole flight in a few milliseconds, because nothing else
 moves until the ridge. Playing out the acts would take seconds, so `Game.open_on` goes straight to the act's first beat
@@ -202,7 +208,6 @@ are low on purpose, so that the far-off music can be heard under them from the s
 | 225 | blast |
 | 232 | rave |
 | 247 | rest |
-| 252 | everything at once |
-| 263 | the last chord, and "Return to day shift" appears |
-| 267 | the song again |
-| 302 | the build ends |
+| 252 | back round to the first drop |
+| 292 | the heavy drop, and "Return to day shift" appears |
+| 462 | round again |

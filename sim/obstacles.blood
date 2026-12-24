@@ -2,8 +2,8 @@ namespace sim
 
 priv const OB_GRID: u64 = 64
 
-/// Up to 128 circles, each [x, z, radius, height], that zombies and trucks steer round and are
-/// pushed out of. Optional: call after `init`; a later call replaces the list.
+/// Up to 128 circles, each [x, z, radius, height], that zombies and vehicles steer round and cannot
+/// pass through. Optional: call after `init`; a later call replaces the list.
 pub fn obstacles(mut w: World, list: [[f32; 4]]) {
     let n = std.num.min(list.len(), 128)
     w.obstacle_count = n.to_u32()
@@ -36,85 +36,45 @@ pub fn obstacles(mut w: World, list: [[f32; 4]]) {
     }
 }
 
-/// The nearest point to (`x`, `z`) outside every circle, with a sideways slide of `slide` times the
-/// depth so nothing sticks head-on.
-priv fn clear_of_obstacles(w: World, x: f32, z: f32, slide: f32, above: f32 = 0.0) -> [f32; 2] {
-    if w.obstacle_count == 0 { return [x, z] }
-    let u = (x - w.obstacle_origin[0]) / w.obstacle_cell
-    let v = (z - w.obstacle_origin[1]) / w.obstacle_cell
-    if !(u >= 0.0 && v >= 0.0 && u < OB_GRID.to_f32() && v < OB_GRID.to_f32()) { return [x, z] }
-    let at = (v.to_u64() * OB_GRID + u.to_u64()) * 2
-    let low = w.obstacle_mask[at]
-    let high = w.obstacle_mask[at + 1]
-    if low == 0 && high == 0 { return [x, z] }
-    let px = x
-    let pz = z
-    for k in 0..w.obstacle_count.to_u64() {
-        let mask = if k < 64 { low } else { high }
-        if (mask & (1u64 << (k % 64).to_u32())) == 0 { continue }
-        let c = w.obstacle_list[k]
-        if above >= c[3] { continue }
-        let dx = px - c[0]
-        let dz = pz - c[1]
-        let d2 = dx * dx + dz * dz
-        if d2 >= c[2] * c[2] { continue }
-        if d2 < 0.01 {
-            px = c[0] + c[2]
-            continue
-        }
-        let d = root(d2)
-        let depth = c[2] - d
-        px += (dx - dz * slide) / d * depth
-        pz += (dz + dx * slide) / d * depth
-    }
-    [px, pz]
-}
-
-/// Keeps zombies on foot out of the circles. Anyone above the top of one passes over it.
-priv fn zombies_round_obstacles(mut w: World, ground: [f32]) {
-    if w.obstacle_count == 0 { return }
-    for i in 0..w.zombie_count.to_u64() {
-        let p = w.zombies[i].pos
-        let above = if w.bodies[i].mode == FLUNG { p[1] - ground_height(ground, p[0], p[2]) } else { 0.0 }
-        let out = clear_of_obstacles(w, p[0], p[2], if w.zombies[i].seed < 0.5 { 0.0 - 0.6 } else { 0.6 }, above)
-        if out[0] == p[0] && out[1] == p[2] { continue }
-        let y = ground_height(ground, out[0], out[1])
-        w.zombies[i].pos = [out[0], maxf(y, y + p[1] - ground_height(ground, p[0], p[2])), out[1]]
-    }
-}
-
-/// Pushes trucks clear of the circles and turns their motion along the edge.
-priv fn trucks_round_obstacles(mut w: World, h: f32) {
-    let n = w.obstacle_count.to_u64()
+/// Up to 128 solid oriented boxes, each [cx, cz, ux, uz, half_len, half_wid, height],
+/// for buildings, concrete walls, stages and site huts.
+pub fn box_obstacles(mut w: World, list: [[f32; 7]]) {
+    let n = std.num.min(list.len(), MAX_BOXES)
+    w.box_count = n.to_u32()
     if n == 0 { return }
-    for i in 0..w.truck_count.to_u64() {
-        for k in 0..n {
-            let c = w.obstacle_list[k]
-            let dx = w.trucks[i].pos[0] - c[0]
-            let dz = w.trucks[i].pos[2] - c[1]
-            let keep = c[2] + 4.5
-            let d = len2(dx, dz)
-            if d >= keep + 8.0 || d < 0.01 { continue }
-            let nx = dx / d
-            let nz = dz / d
-            let into = 0.0 - (w.rigs[i].vx * nx + w.rigs[i].vz * nz)
-            if into > 0.0 {
-                // Steer past: turn the closing speed into speed along the edge.
-                let k2 = minf(1.0, h * 5.0) * limit((keep + 8.0 - d) / 8.0, 0.0, 1.0)
-                let side: f32 = if w.rigs[i].vx * (0.0 - nz) + w.rigs[i].vz * nx >= 0.0 { 1.0 } else { 0.0 - 1.0 }
-                w.rigs[i].vx += (nx - nz * side) * into * k2
-                w.rigs[i].vz += (nz + nx * side) * into * k2
-            }
-            if d < keep {
-                let push = minf(keep - d, 8.0 * h)
-                w.trucks[i].pos[0] += nx * push
-                w.trucks[i].pos[2] += nz * push
-            }
+    let lo_x: f32 = 100000.0
+    let lo_z: f32 = 100000.0
+    let hi_x: f32 = 0.0 - 100000.0
+    let hi_z: f32 = 0.0 - 100000.0
+    for k in 0..n {
+        let b = list[k]
+        w.box_list[k] = b
+        let ax = absf(b[2]) * b[4] + absf(b[3]) * b[5] + 0.6
+        let az = absf(b[3]) * b[4] + absf(b[2]) * b[5] + 0.6
+        lo_x = minf(lo_x, b[0] - ax)
+        lo_z = minf(lo_z, b[1] - az)
+        hi_x = maxf(hi_x, b[0] + ax)
+        hi_z = maxf(hi_z, b[1] + az)
+    }
+    let cell = maxf(4.0, maxf(hi_x - lo_x, hi_z - lo_z) / (OB_GRID.to_f32() - 1.0))
+    w.box_origin = [lo_x, lo_z]
+    w.box_cell = cell
+    for k in 0..OB_GRID * OB_GRID * 2 { w.box_mask[k] = 0 }
+    for k in 0..n {
+        let b = w.box_list[k]
+        let ax = absf(b[2]) * b[4] + absf(b[3]) * b[5] + 0.6
+        let az = absf(b[3]) * b[4] + absf(b[2]) * b[5] + 0.6
+        let from_x = ((b[0] - ax - lo_x) / cell).to_u64()
+        let to_x = std.num.min(((b[0] + ax - lo_x) / cell).to_u64(), OB_GRID - 1)
+        let from_z = ((b[1] - az - lo_z) / cell).to_u64()
+        let to_z = std.num.min(((b[1] + az - lo_z) / cell).to_u64(), OB_GRID - 1)
+        for gz in from_z..=to_z {
+            for gx in from_x..=to_x { w.box_mask[(gz * OB_GRID + gx) * 2 + k / 64] |= 1u64 << (k % 64).to_u32() }
         }
     }
 }
 
-/// Up to 16 circles, each [x, z, radius, height], that only trucks steer round and never drive
+/// Up to 16 circles, each [x, z, radius, height], that only vehicles steer round and never drive
 /// onto, such as the coal cones. Optional: call after `init`; a later call replaces the list.
 pub fn truck_obstacles(mut w: World, list: [[f32; 4]]) {
     let n = std.num.min(list.len(), 16)
@@ -122,56 +82,396 @@ pub fn truck_obstacles(mut w: World, list: [[f32; 4]]) {
     for k in 0..n { w.heaps[k] = list[k] }
 }
 
-/// Steers each truck round the heaps and pushes its footprint clear of them.
-priv fn trucks_round_heaps(mut w: World, h: f32) {
-    let n = w.heap_count.to_u64()
-    if n == 0 { return }
-    for i in 0..w.truck_count.to_u64() {
-        let fx = std.f32.cos(w.trucks[i].heading)
-        let fz = 0.0 - std.f32.sin(w.trucks[i].heading)
-        for k in 0..n {
-            let c = w.heaps[k]
-            let dx = w.trucks[i].pos[0] - c[0]
-            let dz = w.trucks[i].pos[2] - c[1]
-            let d = len2(dx, dz)
-            let keep = c[2] + 6.0
-            if d >= keep + 14.0 || d < 0.01 { continue }
-            let nx = dx / d
-            let nz = dz / d
-            let into = 0.0 - (w.rigs[i].vx * nx + w.rigs[i].vz * nz)
-            if into > 0.0 {
-                let turn = minf(1.0, h * 4.0) * limit((keep + 14.0 - d) / 14.0, 0.0, 1.0)
-                let side: f32 = if w.rigs[i].vx * (0.0 - nz) + w.rigs[i].vz * nx >= 0.0 { 1.0 } else { 0.0 - 1.0 }
-                w.rigs[i].vx += (nx - nz * side) * into * turn
-                w.rigs[i].vz += (nz + nx * side) * into * turn
+/// The nearest point to (`x`, `z`) outside every solid circle and OBB, with a sideways slide of
+/// `slide` times the depth so nothing sticks head-on.
+priv fn clear_of_obstacles(w: World, x: f32, z: f32, slide: f32, above: f32 = 0.0) -> [f32; 2] {
+    let px = x
+    let pz = z
+    if w.obstacle_count > 0 {
+        let u = (px - w.obstacle_origin[0]) / w.obstacle_cell
+        let v = (pz - w.obstacle_origin[1]) / w.obstacle_cell
+        if u >= 0.0 && v >= 0.0 && u < OB_GRID.to_f32() && v < OB_GRID.to_f32() {
+            let at = (v.to_u64() * OB_GRID + u.to_u64()) * 2
+            let low = w.obstacle_mask[at]
+            let high = w.obstacle_mask[at + 1]
+            if low != 0 || high != 0 {
+                for k in 0..w.obstacle_count.to_u64() {
+                    let mask = if k < 64 { low } else { high }
+                    if (mask & (1u64 << (k % 64).to_u32())) == 0 { continue }
+                    let c = w.obstacle_list[k]
+                    if above >= c[3] { continue }
+                    let dx = px - c[0]
+                    let dz = pz - c[1]
+                    let d2 = dx * dx + dz * dz
+                    if d2 >= c[2] * c[2] { continue }
+                    if d2 < 0.01 {
+                        px = c[0] + c[2]
+                        continue
+                    }
+                    let d = root(d2)
+                    let depth = c[2] - d
+                    px += (dx - dz * slide) / d * depth
+                    pz += (dz + dx * slide) / d * depth
+                }
             }
         }
-        // Twice, because the heaps overlap.
-        for _ in 0u64..2u64 {
-            for k in 0..n {
-                let c = w.heaps[k]
-                let rx = c[0] - w.trucks[i].pos[0]
-                let rz = c[1] - w.trucks[i].pos[2]
-                if rx * rx + rz * rz >= (c[2] + 7.0) * (c[2] + 7.0) { continue }
-                // The nearest point of the truck's footprint to the middle of the heap.
-                let along = limit(rx * fx + rz * fz, 0.0 - HALF_LONG, HALF_LONG)
-                let across = limit(rz * fx - rx * fz, 0.0 - HALF_WIDE, HALF_WIDE)
-                let ox = rx - (fx * along - fz * across)
-                let oz = rz - (fz * along + fx * across)
-                let gap = len2(ox, oz)
-                if gap >= c[2] { continue }
-                let d = maxf(0.01, len2(rx, rz))
-                let ux = if gap > 0.5 { ox / gap } else { rx / d }
-                let uz = if gap > 0.5 { oz / gap } else { rz / d }
-                let push = minf(c[2] - gap, 30.0 * h)
-                w.trucks[i].pos[0] -= ux * push
-                w.trucks[i].pos[2] -= uz * push
-                let into = w.rigs[i].vx * ux + w.rigs[i].vz * uz
-                if into > 0.0 {
-                    let stop = if c[2] - gap > 0.3 { into } else { minf(into, 60.0 * h) }
-                    w.rigs[i].vx -= ux * stop
-                    w.rigs[i].vz -= uz * stop
+    }
+    if w.box_count > 0 {
+        let u = (px - w.box_origin[0]) / w.box_cell
+        let v = (pz - w.box_origin[1]) / w.box_cell
+        if u >= 0.0 && v >= 0.0 && u < OB_GRID.to_f32() && v < OB_GRID.to_f32() {
+            let at = (v.to_u64() * OB_GRID + u.to_u64()) * 2
+            let low = w.box_mask[at]
+            let high = w.box_mask[at + 1]
+            if low != 0 || high != 0 {
+                for k in 0..w.box_count.to_u64() {
+                    let mask = if k < 64 { low } else { high }
+                    if (mask & (1u64 << (k % 64).to_u32())) == 0 { continue }
+                    let b = w.box_list[k]
+                    if above >= b[6] { continue }
+                    let dx = px - b[0]
+                    let dz = pz - b[1]
+                    let ux = b[2]
+                    let uz = b[3]
+                    let lx = dx * ux + dz * uz
+                    let lz = dz * ux - dx * uz
+                    let el = b[4] + 0.35
+                    let ew = b[5] + 0.35
+                    if absf(lx) >= el || absf(lz) >= ew { continue }
+                    let pen_l = el - absf(lx)
+                    let pen_w = ew - absf(lz)
+                    let nx: f32 = 0.0
+                    let nz: f32 = 0.0
+                    let depth: f32 = 0.0
+                    if pen_l < pen_w {
+                        let s: f32 = if lx >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                        nx = ux * s
+                        nz = uz * s
+                        depth = pen_l
+                    } else {
+                        let s: f32 = if lz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                        nx = (0.0 - uz) * s
+                        nz = ux * s
+                        depth = pen_w
+                    }
+                    px += (nx - nz * slide) * depth
+                    pz += (nz + nx * slide) * depth
                 }
+            }
+        }
+    }
+    [px, pz]
+}
+
+/// Keeps zombies on foot out of all solid circles and boxes. Anyone flung above the top passes over.
+priv fn zombies_round_obstacles(mut w: World, ground: [f32]) {
+    if w.obstacle_count == 0 && w.box_count == 0 { return }
+    for i in 0..w.zombie_count.to_u64() {
+        let p = w.zombies[i].pos
+        let above = if w.bodies[i].mode == FLUNG { p[1] - ground_height(ground, p[0], p[2]) } else { 0.0 }
+        let out = clear_of_obstacles(w, p[0], p[2], if w.zombies[i].seed < 0.5 { 0.0 - 0.5 } else { 0.5 }, above)
+        if out[0] == p[0] && out[1] == p[2] { continue }
+        let y = ground_height(ground, out[0], out[1])
+        w.zombies[i].pos = [out[0], maxf(y, y + p[1] - ground_height(ground, p[0], p[2])), out[1]]
+    }
+}
+
+@derive(Copy)
+priv struct Hit {
+    hit: bool
+    nx: f32
+    nz: f32
+    depth: f32
+}
+
+/// SAT between vehicle OBB (ax, az, fx, fz, hl, hw) and static solid box (bx, bz, ux, uz, bl, bw).
+/// Normal (nx, nz) points from box outward toward vehicle.
+priv fn obb_vs_obb(
+    ax: f32, az: f32, fx: f32, fz: f32, hl: f32, hw: f32,
+    bx: f32, bz: f32, ux: f32, uz: f32, bl: f32, bw: f32,
+) -> Hit {
+    let none = Hit { hit: false, nx: 0.0, nz: 0.0, depth: 0.0 }
+    let dx = ax - bx
+    let dz = az - bz
+    let r_sum = len2(hl, hw) + len2(bl, bw)
+    if dx * dx + dz * dz >= r_sum * r_sum { return none }
+    let c0 = absf(fx * ux + fz * uz)
+    let c1 = absf(fz * ux - fx * uz)
+    let axes: [f32; 8] = [fx, fz, 0.0 - fz, fx, ux, uz, 0.0 - uz, ux]
+    let ra: [f32; 4] = [hl, hw, hl * c0 + hw * c1, hl * c1 + hw * c0]
+    let rb: [f32; 4] = [bl * c0 + bw * c1, bl * c1 + bw * c0, bl, bw]
+    let best_score: f32 = 100000.0
+    let best_depth: f32 = 0.0
+    let nx: f32 = 1.0
+    let nz: f32 = 0.0
+    for k in 0u64..4u64 {
+        let ex = axes[k * 2]
+        let ez = axes[k * 2 + 1]
+        let dist = dx * ex + dz * ez
+        let over = ra[k] + rb[k] - absf(dist)
+        if over <= 0.0 { return none }
+        // Slight tie-break favors the static wall face normal so sliding never snags.
+        let score = if k >= 2 { over * 0.995 } else { over }
+        if score < best_score {
+            best_score = score
+            best_depth = over
+            let s: f32 = if dist < 0.0 { 0.0 - 1.0 } else { 1.0 }
+            nx = ex * s
+            nz = ez * s
+        }
+    }
+    Hit { hit: true, nx, nz, depth: best_depth }
+}
+
+/// Closest-point OBB-vs-Circle with deep-overlap face escape fallback.
+/// Normal (nx, nz) points from circle (cx, cz) outward toward vehicle.
+priv fn obb_vs_circle(
+    ax: f32, az: f32, fx: f32, fz: f32, hl: f32, hw: f32,
+    cx: f32, cz: f32, r: f32,
+) -> Hit {
+    let none = Hit { hit: false, nx: 0.0, nz: 0.0, depth: 0.0 }
+    let rx = cx - ax
+    let rz = cz - az
+    let max_d = r + len2(hl, hw)
+    if rx * rx + rz * rz >= max_d * max_d { return none }
+    let lx = rx * fx + rz * fz
+    let lz = rz * fx - rx * fz
+    let dlx = lx - limit(lx, 0.0 - hl, hl)
+    let dlz = lz - limit(lz, 0.0 - hw, hw)
+    let d2 = dlx * dlx + dlz * dlz
+    if d2 >= r * r { return none }
+    if d2 > 0.0001 {
+        let d = root(d2)
+        let nlx = 0.0 - dlx / d
+        let nlz = 0.0 - dlz / d
+        return Hit { hit: true, nx: fx * nlx - fz * nlz, nz: fz * nlx + fx * nlz, depth: r - d }
+    }
+    let px = hl - absf(lx)
+    let pz = hw - absf(lz)
+    if px < pz {
+        let s: f32 = if lx >= 0.0 { 0.0 - 1.0 } else { 1.0 }
+        Hit { hit: true, nx: fx * s, nz: fz * s, depth: px + r }
+    } else {
+        let s: f32 = if lz >= 0.0 { 0.0 - 1.0 } else { 1.0 }
+        Hit { hit: true, nx: 0.0 - fz * s, nz: fx * s, depth: pz + r }
+    }
+}
+
+/// The Doom Stage solid OBB once it has landed (`w.act >= BLASTING`).
+priv fn doom_stage_box(w: World) -> [f32; 7] {
+    let f = facing(w.arena)
+    let mid = from_stage(w, (KEEP_FRONT + KEEP_BACK) * 0.5, 0.0)
+    [mid[0], mid[1], f[0], f[1], (KEEP_FRONT - KEEP_BACK) * 0.5, KEEP_HALF, 75.0]
+}
+
+/// Signed penetration (> 0 if inside padded obstacle) of point (x, z) against all solid structures.
+priv fn obstacle_clearance(w: World, x: f32, z: f32, pad: f32) -> f32 {
+    let worst: f32 = 0.0
+    for k in 0..w.box_count.to_u64() {
+        let b = w.box_list[k]
+        let rx = x - b[0]
+        let rz = z - b[1]
+        let max_r = len2(b[4], b[5]) + pad
+        if rx * rx + rz * rz >= max_r * max_r { continue }
+        let lx = absf(rx * b[2] + rz * b[3]) - b[4]
+        let lz = absf(rz * b[2] - rx * b[3]) - b[5]
+        let d = if lx > 0.0 || lz > 0.0 { len2(maxf(lx, 0.0), maxf(lz, 0.0)) } else { maxf(lx, lz) }
+        if pad - d > worst { worst = pad - d }
+    }
+    if w.act >= BLASTING {
+        let b = doom_stage_box(w)
+        let rx = x - b[0]
+        let rz = z - b[1]
+        let lx = absf(rx * b[2] + rz * b[3]) - b[4]
+        let lz = absf(rz * b[2] - rx * b[3]) - b[5]
+        let d = if lx > 0.0 || lz > 0.0 { len2(maxf(lx, 0.0), maxf(lz, 0.0)) } else { maxf(lx, lz) }
+        if pad - d > worst { worst = pad - d }
+    }
+    for k in 0..w.obstacle_count.to_u64() {
+        let c = w.obstacle_list[k]
+        let d = len2(x - c[0], z - c[1]) - c[2]
+        if pad - d > worst { worst = pad - d }
+    }
+    for k in 0..w.heap_count.to_u64() {
+        let c = w.heaps[k]
+        let d = len2(x - c[0], z - c[1]) - c[2]
+        if pad - d > worst { worst = pad - d }
+    }
+    worst
+}
+
+/// Applies one hard solid contact between vehicle `i` and a static surface whose outward normal is (nx, nz).
+priv fn apply_solid_hit(mut w: World, i: u64, hit: Hit, h: f32, iter: u64) {
+    let push = minf(hit.depth + 0.002, 3.5)
+    w.trucks[i].pos[0] += hit.nx * push
+    w.trucks[i].pos[2] += hit.nz * push
+    // If marching on rails, shift lane laterally so next tick does not snap back into the wall.
+    if w.act == MARCHING && w.rigs[i].mode == IDLE && w.route_len >= 2 {
+        let d = road_way(w, w.hauls[i].along)
+        let lat = (0.0 - d[1]) * hit.nx * push + d[0] * hit.nz * push
+        w.hauls[i].lane += lat
+    }
+    // Cancel pending contact impulse pointing into the solid.
+    let pn = w.hauls[i].push_x * hit.nx + w.hauls[i].push_z * hit.nz
+    if pn < 0.0 {
+        w.hauls[i].push_x -= hit.nx * pn
+        w.hauls[i].push_z -= hit.nz * pn
+    }
+    let vn = w.rigs[i].vx * hit.nx + w.rigs[i].vz * hit.nz
+    if vn >= 0.0 { return }
+    let closing = 0.0 - vn
+    let rest: f32 = if closing > 5.0 { 0.25 } else { 0.0 }
+    w.rigs[i].vx -= hit.nx * vn * (1.0 + rest)
+    w.rigs[i].vz -= hit.nz * vn * (1.0 + rest)
+    // Gentle scrape damping along wall tangent while preserving smooth slide.
+    let tx = 0.0 - hit.nz
+    let tz = hit.nx
+    let vt = w.rigs[i].vx * tx + w.rigs[i].vz * tz
+    let drag = minf(0.35, h * 1.6)
+    w.rigs[i].vx -= tx * vt * drag
+    w.rigs[i].vz -= tz * vt * drag
+    let fx = std.f32.cos(w.trucks[i].heading)
+    let fz = 0.0 - std.f32.sin(w.trucks[i].heading)
+    let head_into = fx * hit.nx + fz * hit.nz
+    if head_into < 0.0 - 0.15 {
+        let side: f32 = if fx * tx + fz * tz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        w.rigs[i].yaw = limit(w.rigs[i].yaw + side * minf(closing, 8.0) * 0.08 * h * 60.0, 0.0 - 2.5, 2.5)
+    }
+    if iter == 0 && closing > 4.5 && w.rigs[i].crash_cool <= 0.0 {
+        let strength = limit((closing - 4.5) / 18.0, 0.0, 1.0)
+        let prado = is_prado(w.trucks[i])
+        let cy = w.trucks[i].pos[1] + (if prado { 1.0 } else { 2.4 })
+        let cx = w.trucks[i].pos[0] - hit.nx * veh_half_wide(w.trucks[i])
+        let cz = w.trucks[i].pos[2] - hit.nz * veh_half_wide(w.trucks[i])
+        w.rigs[i].crash_cool = 0.5
+        w.trucks[i].flash = maxf(w.trucks[i].flash, 0.6 + strength * 0.4)
+        w.rigs[i].pitch_vel += head_into * strength * 2.2
+        w.rigs[i].roll_vel += (fz * hit.nx - fx * hit.nz) * strength * 3.0
+        post(mut w, EVENT_CRASH, 0.25 + strength * 0.75, cx, cy, cz)
+        spray(mut w, SPARK, (8.0 + strength * 32.0).to_u64(), cx, cy, cz, 10.0, 9.0, 0.22, 0.7)
+        spray(mut w, DUST, 6, cx, cy - 0.8, cz, 4.0, 3.0, if prado { 1.4 } else { 2.4 }, 1.8)
+        if w.act == 0 && !dead(w.rigs[i].mode) && w.rigs[i].mode != IDLE {
+            if head_into < 0.0 - 0.65 && closing > 6.5 {
+                let side: f32 = if fx * tx + fz * tz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                w.rigs[i].mode = BACKOFF
+                w.rigs[i].timer = between(mut w, 0.7, 1.3)
+                w.rigs[i].reverse_steer = (0.0 - side) * veh_max_steer(w.trucks[i])
+            } else if w.rigs[i].mode == CHARGE {
+                peel(mut w, i)
+            }
+        }
+    }
+}
+
+/// Proactive tangential steering around nearby solids + 3 iterations of hard OBB/circle resolution.
+priv fn resolve_vehicle_solids(mut w: World, ground: [f32], h: f32) {
+    let nb = w.box_count.to_u64()
+    let nc = w.obstacle_count.to_u64()
+    let nh = w.heap_count.to_u64()
+    let has_stage = w.act >= BLASTING
+    if nb == 0 && nc == 0 && nh == 0 && !has_stage { return }
+    let stage_box: [f32; 7] = if has_stage { doom_stage_box(w) } else { [0.0f32; 7] }
+    for i in 0..w.truck_count.to_u64() {
+        let t = w.trucks[i]
+        let pad_v: f32 = if is_prado(t) { 0.05 } else { 0.45 }
+        let hl = veh_half_long(t) + pad_v
+        let hw = veh_half_wide(t) + pad_v
+        let fx = std.f32.cos(t.heading)
+        let fz = 0.0 - std.f32.sin(t.heading)
+        let start_x = t.pos[0]
+        let start_z = t.pos[2]
+        // 1. Pre-pass: smooth tangential deflection before hitting walls/tanks/heaps (especially in glide acts).
+        let spd = len2(w.rigs[i].vx, w.rigs[i].vz)
+        if spd > 0.5 && h > 0.0 && h < 0.2 {
+            let look = hw + 3.5 + spd * 0.40
+            for k in 0..nb {
+                let b = w.box_list[k]
+                let rx = w.trucks[i].pos[0] - b[0]
+                let rz = w.trucks[i].pos[2] - b[1]
+                let lim = len2(b[4], b[5]) + look + hl
+                if rx * rx + rz * rz >= lim * lim { continue }
+                let lx = rx * b[2] + rz * b[3]
+                let lz = rz * b[2] - rx * b[3]
+                let clx = limit(lx, 0.0 - b[4], b[4])
+                let clz = limit(lz, 0.0 - b[5], b[5])
+                let dlx = lx - clx
+                let dlz = lz - clz
+                let d = len2(dlx, dlz)
+                if d <= 0.01 || d >= look { continue }
+                let nx = (b[2] * dlx - b[3] * dlz) / d
+                let nz = (b[3] * dlx + b[2] * dlz) / d
+                let into = 0.0 - (w.rigs[i].vx * nx + w.rigs[i].vz * nz)
+                if into > 0.0 {
+                    let u = limit((look - d) / look, 0.0, 1.0)
+                    let k2 = minf(1.0, h * 5.5) * u * u
+                    let side: f32 = if w.rigs[i].vx * (0.0 - nz) + w.rigs[i].vz * nx >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                    w.rigs[i].vx += (nx - nz * side) * into * k2
+                    w.rigs[i].vz += (nz + nx * side) * into * k2
+                }
+            }
+            for k in 0..nh {
+                let c = w.heaps[k]
+                let dx = w.trucks[i].pos[0] - c[0]
+                let dz = w.trucks[i].pos[2] - c[1]
+                let d = len2(dx, dz)
+                let keep = c[2] + hw + 2.0
+                if d >= keep + 10.0 || d < 0.01 { continue }
+                let nx = dx / d
+                let nz = dz / d
+                let into = 0.0 - (w.rigs[i].vx * nx + w.rigs[i].vz * nz)
+                if into > 0.0 {
+                    let u = limit((keep + 10.0 - d) / 10.0, 0.0, 1.0)
+                    let turn = minf(1.0, h * 4.5) * u
+                    let side: f32 = if w.rigs[i].vx * (0.0 - nz) + w.rigs[i].vz * nx >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                    w.rigs[i].vx += (nx - nz * side) * into * turn
+                    w.rigs[i].vz += (nz + nx * side) * into * turn
+                }
+            }
+        }
+        // 2. Four iterations of hard positional & velocity resolution; resolve soft heaps first and solid walls/buildings last.
+        for iter in 0u64..4u64 {
+            let ax = w.trucks[i].pos[0]
+            let az = w.trucks[i].pos[2]
+            for k in 0..nh {
+                let c = w.heaps[k]
+                let hit = obb_vs_circle(ax, az, fx, fz, hl, hw, c[0], c[1], c[2])
+                if hit.hit {
+                    apply_solid_hit(mut w, i, hit, h, iter)
+                    ax = w.trucks[i].pos[0]
+                    az = w.trucks[i].pos[2]
+                }
+            }
+            for k in 0..nc {
+                let c = w.obstacle_list[k]
+                let hit = obb_vs_circle(ax, az, fx, fz, hl, hw, c[0], c[1], c[2])
+                if hit.hit {
+                    apply_solid_hit(mut w, i, hit, h, iter)
+                    ax = w.trucks[i].pos[0]
+                    az = w.trucks[i].pos[2]
+                }
+            }
+            if has_stage {
+                let hit = obb_vs_obb(ax, az, fx, fz, hl, hw, stage_box[0], stage_box[1], stage_box[2], stage_box[3], stage_box[4], stage_box[5])
+                if hit.hit {
+                    apply_solid_hit(mut w, i, hit, h, iter)
+                    ax = w.trucks[i].pos[0]
+                    az = w.trucks[i].pos[2]
+                }
+            }
+            for k in 0..nb {
+                let b = w.box_list[k]
+                let hit = obb_vs_obb(ax, az, fx, fz, hl, hw, b[0], b[1], b[2], b[3], b[4], b[5])
+                if hit.hit {
+                    apply_solid_hit(mut w, i, hit, h, iter)
+                    ax = w.trucks[i].pos[0]
+                    az = w.trucks[i].pos[2]
+                }
+            }
+        }
+        if w.trucks[i].pos[0] != start_x || w.trucks[i].pos[2] != start_z {
+            if w.act != 0 {
+                let y = ground_height(ground, w.trucks[i].pos[0], w.trucks[i].pos[2])
+                w.trucks[i].pos[1] = y + w.hauls[i].hop + flip_lift(w.trucks[i], w.hauls[i].flip)
             }
         }
     }

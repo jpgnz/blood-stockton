@@ -10,7 +10,7 @@ priv fn slope() -> Vec<f32> {
     g
 }
 
-priv fn truck_at(x: f32, z: f32, heading: f32) -> Truck {
+priv fn truck_at(x: f32, z: f32, heading: f32, kind: f32 = VEH_HAUL) -> Truck {
     Truck {
         pos: [x, 0.0, z]
         heading
@@ -25,7 +25,7 @@ priv fn truck_at(x: f32, z: f32, heading: f32) -> Truck {
         seed: 0.0
         speed: 0.0
         wreck: 0.0
-        spare: 0.0
+        kind
     }
 }
 
@@ -48,19 +48,28 @@ test "ground is bilinear between sample centres and clamps off the grid" {
     assert n[0] < 0.0 && n[2] < 0.0 && n[1] > 0.9
 }
 
-test "truck footprints overlap along the shallow axis" {
+test "truck and prado footprints overlap along the shallow axis" {
     let a = truck_at(0.0, 0.0, 0.0)
-    assert !touching(a, truck_at(11.1, 0.0, 0.0)).hit
-    assert !touching(a, truck_at(0.0, 7.1, 0.0)).hit
-    let c = touching(a, truck_at(10.0, 1.0, 0.0))
+    assert !touching(a, truck_at(10.8, 0.0, 0.0)).hit
+    assert !touching(a, truck_at(0.0, 6.6, 0.0)).hit
+    let c = touching(a, truck_at(9.7, 1.0, 0.0))
     assert c.hit && close(c.nx, 1.0) && close(c.depth, 1.0) && c.px > 4.0 && c.px < 6.0
     assert touching(a, truck_at(0.0, 8.0, PI * 0.5)).hit
+    // Mixed Haul + Prado footprint
+    let p = truck_at(8.0, 0.0, 0.0, VEH_PRADO)
+    assert !touching(a, p).hit
+    let cp = touching(a, truck_at(7.3, 0.0, 0.0, VEH_PRADO))
+    assert cp.hit && close(cp.nx, 1.0) && close(cp.depth, 0.5)
 }
 
-test "a truck lying on its side or roof is raised to stay on top of the ground" {
-    assert close(flip_lift(0.0), 0.0)
-    assert close(flip_lift(PI * 0.5), 3.5)
-    assert close(flip_lift(PI), 6.0)
+test "a vehicle lying on its side or roof is raised to stay on top of the ground" {
+    let haul = truck_at(0.0, 0.0, 0.0, VEH_HAUL)
+    let prado = truck_at(0.0, 0.0, 0.0, VEH_PRADO)
+    assert close(flip_lift(haul, 0.0), 0.0)
+    assert close(flip_lift(haul, PI * 0.5), 3.25)
+    assert close(flip_lift(haul, PI), 6.0)
+    assert close(flip_lift(prado, PI * 0.5), 0.96)
+    assert close(flip_lift(prado, PI), 1.90)
     assert dead(WRECK) && dead(TIPPED) && !dead(CHARGE)
 }
 
@@ -76,7 +85,7 @@ test "catmull-rom passes through its middle points" {
 
 test "the contact normal points from the first truck to the second" {
     let a = truck_at(0.0, 0.0, 0.0)
-    let b = truck_at(0.0 - 10.0, 0.0, 0.0)
+    let b = truck_at(0.0 - 9.7, 0.0, 0.0)
     let c = touching(a, b, 0.0)
     assert c.hit && close(c.nx, 0.0 - 1.0) && close(c.depth, 1.0)
 }
@@ -94,4 +103,25 @@ test "heading off the middle of the pad is clear of the stage" {
     let f = facing(Arena { x: 733.0, z: 458.0, radius: 110.0, stack_x: 813.0, stack_z: 509.0 })
     assert close(f[0] * f[0] + f[1] * f[1], 1.0)
     assert lap_length() > 500.0
+}
+
+test "solid OBB walls stop fast vehicles without penetration" {
+    let hit = obb_vs_obb(0.0, 0.0, 1.0, 0.0, 5.35, 3.25, 10.0, 0.0, 1.0, 0.0, 5.0, 10.0)
+    assert hit.hit && close(hit.nx, 0.0 - 1.0) && close(hit.depth, 0.35)
+    let miss = obb_vs_obb(0.0, 0.0, 1.0, 0.0, 5.35, 3.25, 11.0, 0.0, 1.0, 0.0, 5.0, 10.0)
+    assert !miss.hit
+    let chit = obb_vs_circle(0.0, 0.0, 1.0, 0.0, 2.45, 0.96, 5.0, 0.0, 3.0)
+    assert chit.hit && close(chit.nx, 0.0 - 1.0) && close(chit.depth, 0.45)
+}
+
+test "rounded vehicle hull SDF has no oversized dead-zone around haul trucks or prados" {
+    // 1.5 m beside a haul truck (hw=3.25 -> across=4.75): outside tight hull (sdf > 1.0)
+    let qh = rbox_sdf(0.0, 4.75, 5.35, 3.25, 0.85)
+    assert qh[0] > 1.4
+    // 0.6 m beside a Prado (hw=0.96 -> across=1.56): outside tight hull (sdf > 0.5)
+    let qp = rbox_sdf(0.0, 1.56, 2.45, 0.96, 0.45)
+    assert qp[0] > 0.55
+    // Right at front-right corner of haul truck (along=5.35, across=3.25): rounded corner is clear (> 0)
+    let qc = rbox_sdf(5.35, 3.25, 5.35, 3.25, 0.85)
+    assert qc[0] > 0.3
 }

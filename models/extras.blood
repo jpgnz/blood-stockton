@@ -3,85 +3,148 @@ namespace models
 // Optional war gear for the truck. Each is its own mesh in the truck's space, using the
 // truck's part ids so truck_pose moves it with the body or the tray.
 
-const IRON: u32 = 0xff34363c
-const PLATE: u32 = 0xff48505c
-const SPIKE: u32 = 0xff9a9690
-const BONE: u32 = 0xffa8c4cc
-const SOCKET: u32 = 0xff100c0c
-const EYE: u32 = 0xff1040ff
-const FLAME: u32 = 0xff1878ff
-const FLAME_CORE: u32 = 0xff58d8ff
-const SCRAP_RUST: u32 = 0xff183660
+priv fn ex_iron() -> u32 { rgb(58, 54, 52) }
+priv fn ex_plate() -> u32 { rgb(90, 82, 74) }
+priv fn ex_spike() -> u32 { rgb(148, 146, 142) }
+priv fn ex_chrome() -> u32 { rgb(206, 210, 216) }
+priv fn ex_bone() -> u32 { rgb(204, 196, 168) }
+priv fn ex_horn() -> u32 { rgb(128, 112, 88) }
+priv fn ex_socket() -> u32 { rgb(14, 12, 16) }
+priv fn ex_eye() -> u32 { rgb(255, 64, 16) }
+priv fn ex_flame() -> u32 { rgb(255, 120, 24) }
+priv fn ex_flame_core() -> u32 { rgb(255, 216, 88) }
+priv fn ex_ember() -> u32 { rgb(225, 76, 12) }
+priv fn ex_rust() -> u32 { rgb(96, 54, 24) }
 
-fn mdl_iron(part: u32) -> Pen { Pen { color: IRON, mat: METAL, part } }
+fn mdl_iron(part: u32) -> Pen { Pen { color: ex_iron(), mat: METAL, part } }
+priv fn ex_chrome_pen(part: u32) -> Pen { Pen { color: ex_chrome(), mat: CHROME_MAT, part } }
 
 /// A skull `s` metres tall facing `dir` turns (radians about +y).
 pub fn Mesh.skull(mut m: Mesh, at: V3, s: f32, dir: f32, part: u32) {
     let mark: u64 = m.mark()
-    let bone: Pen = Pen { color: BONE, mat: MATTE, part }
-    let hole: Pen = Pen { color: SOCKET, mat: MATTE, part }
-    m.ball(at.add(v3(-0.05 * s, 0.1 * s, 0.0)), v3(0.42 * s, 0.4 * s, 0.36 * s), 8, 5, true, bone)
-    m.block(at.x + 0.05 * s, at.y - 0.42 * s, at.z - 0.2 * s, at.x + 0.34 * s, at.y - 0.14 * s, at.z + 0.2 * s, 0.05 * s, bone)
+    let bone: Pen = Pen { color: ex_bone(), mat: MATTE, part }
+    let hole: Pen = Pen { color: ex_socket(), mat: MATTE, part }
+    // Cranium, jaw, brow ridge and cheekbones.
+    m.ball(at.add(v3(-0.05 * s, 0.10 * s, 0.0)), v3(0.42 * s, 0.40 * s, 0.36 * s), 8, 5, true, bone)
+    m.block(at.x + 0.05 * s, at.y - 0.42 * s, at.z - 0.20 * s, at.x + 0.34 * s, at.y - 0.14 * s, at.z + 0.20 * s, 0.05 * s, bone)
+    m.block(at.x + 0.24 * s, at.y + 0.11 * s, at.z - 0.27 * s, at.x + 0.38 * s, at.y + 0.19 * s, at.z + 0.27 * s, 0.0, bone)
     for k in [-1.0f32, 1.0] {
         let e: V3 = at.add(v3(0.32 * s, 0.03 * s, k * 0.15 * s))
         m.ball(e, v3(0.08 * s, 0.11 * s, 0.11 * s), 6, 3, true, hole)
-        m.ball(e.add(v3(0.06 * s, 0.0, 0.0)), v3(0.04 * s, 0.045 * s, 0.045 * s), 5, 3, true, Pen { color: EYE, mat: GLOW, part })
+        m.ball(e.add(v3(0.06 * s, 0.0, 0.0)), v3(0.04 * s, 0.045 * s, 0.045 * s), 5, 3, true, Pen { color: ex_eye(), mat: GLOW, part })
+        let cz0: f32 = std.f32.min(at.z + k * 0.20 * s, at.z + k * 0.32 * s)
+        let cz1: f32 = std.f32.max(at.z + k * 0.20 * s, at.z + k * 0.32 * s)
+        m.block(at.x + 0.16 * s, at.y - 0.14 * s, cz0, at.x + 0.34 * s, at.y - 0.04 * s, cz1, 0.0, bone)
     }
     m.face(at.add(v3(0.375 * s, -0.04 * s, 0.0)), at.add(v3(0.36 * s, -0.18 * s, 0.06 * s)), at.add(v3(0.36 * s, -0.18 * s, -0.06 * s)), hole)
     for i in 0..4u32 {
         let z: f32 = at.z + (i.to_f32() - 1.5) * 0.09 * s
-        m.block(at.x + 0.3 * s, at.y - 0.34 * s, z - 0.015 * s, at.x + 0.36 * s, at.y - 0.22 * s, z + 0.015 * s, 0.0, hole)
+        m.block(at.x + 0.30 * s, at.y - 0.34 * s, z - 0.015 * s, at.x + 0.36 * s, at.y - 0.22 * s, z + 0.015 * s, 0.0, hole)
     }
     m.turn_since(mark, 1, dir, at)
 }
 
-/// Welded bull bar, ram spikes and riveted plates on the bumper.
+/// Welded steel mounting plate with chrome bolts seated flush onto a truck surface.
+priv fn ex_mount_plate(mut m: Mesh, x: f32, y: f32, z: f32, part: u32) {
+    let iron: Pen = mdl_iron(part)
+    let bolt: Pen = ex_chrome_pen(part)
+    m.block(x - 0.05, y - 0.16, z - 0.16, x + 0.05, y + 0.16, z + 0.16, 0.0, iron)
+    for dy in [-0.10f32, 0.10] {
+        for dz in [-0.10f32, 0.10] {
+            m.cyl(v3(x + 0.04, y + dy, z + dz), v3(x + 0.085, y + dy, z + dz), 0.026, 0.022, 4, true, bolt)
+        }
+    }
+}
+
+/// Welded bull bar, sharpened ram spikes, gusseted mounts and riveted plough plates on the bumper.
 pub fn truck_ram() -> Mesh {
     let m: Mesh = Mesh.new()
     let iron: Pen = mdl_iron(TRUCK_BODY)
-    let plate: Pen = Pen { color: PLATE, mat: METAL, part: TRUCK_BODY }
-    let tip: Pen = Pen { color: SPIKE, mat: METAL, part: TRUCK_BODY }
-    for y in [0.95f32, 1.65] { m.beam(v3(5.85, y, -3.35), v3(5.85, y, 3.35), 0.22, 0.22, 0.05, iron) }
-    for z in [-3.2f32, -2.0, -0.8, 0.4] {
-        m.beam(v3(5.85, 0.8, z), v3(5.85, 2.35, z + 0.25), 0.16, 0.16, 0.03, iron)
-        m.beam(v3(5.85, 1.65, z), v3(5.15, 1.75, z), 0.18, 0.18, 0.03, iron)
+    let plate: Pen = Pen { color: ex_plate(), mat: METAL, part: TRUCK_BODY }
+    let shaft: Pen = Pen { color: ex_spike(), mat: METAL, part: TRUCK_BODY }
+    let sharp: Pen = ex_chrome_pen(TRUCK_BODY)
+    // Heavy twin horizontal bullbar girders sitting cleanly ahead of front stairway (x = 5.90).
+    for y in [0.94f32, 1.68] { m.beam(v3(5.90, y, -3.38), v3(5.90, y, 3.38), 0.22, 0.22, 0.05, iron) }
+    // Vertical uprights, bolted bumper clamp plates, tie-back struts and weld gussets on both sides.
+    for z in [-3.18f32, -1.96, -0.76, 0.44] {
+        m.beam(v3(5.90, 0.78, z), v3(5.90, 2.34, z + 0.22), 0.16, 0.16, 0.0, iron)
+        m.beam(v3(5.90, 1.68, z), v3(5.20, 1.76, z), 0.18, 0.18, 0.0, iron)
+        m.beam(v3(5.90, 0.96, z), v3(5.20, 1.50, z), 0.14, 0.14, 0.0, iron)
+        ex_mount_plate(mut m, 5.23, 1.74, z, TRUCK_BODY)
+        // Diagonal weld gusset bracing upright to upper rail.
+        m.beam(v3(5.90, 1.98, z + 0.10), v3(5.90, 1.68, z + 0.34), 0.08, 0.08, 0.0, plate)
     }
-    m.beam(v3(5.85, 0.8, 1.6), v3(5.85, 1.8, 1.55), 0.16, 0.16, 0.03, iron)
-    m.beam(v3(5.85, 0.8, 3.2), v3(5.85, 2.0, 3.15), 0.16, 0.16, 0.03, iron)
+    // Right-side uprights routed cleanly around the diagonal stairway.
+    m.beam(v3(5.90, 0.78, 1.64), v3(5.90, 1.82, 1.58), 0.16, 0.16, 0.0, iron)
+    m.beam(v3(5.90, 0.98, 1.64), v3(5.20, 1.52, 1.64), 0.16, 0.16, 0.0, iron)
+    ex_mount_plate(mut m, 5.23, 1.54, 1.64, TRUCK_BODY)
+    m.beam(v3(5.90, 0.78, 3.18), v3(5.90, 2.02, 3.12), 0.16, 0.16, 0.0, iron)
+    m.beam(v3(5.90, 1.68, 3.18), v3(5.20, 1.74, 3.18), 0.18, 0.18, 0.0, iron)
+    m.beam(v3(5.90, 0.96, 3.18), v3(5.20, 1.52, 3.18), 0.14, 0.14, 0.0, iron)
+    ex_mount_plate(mut m, 5.23, 1.72, 3.18, TRUCK_BODY)
+    // Ram spikes with welded collars, forged steel shafts and gleaming CHROME_MAT sharpened tips.
     for i in 0..9u32 {
-        let z: f32 = -3.0 + i.to_f32() * 0.75
-        let y: f32 = if i % 2 == 0 { 0.95 } else { 1.65 }
+        let z: f32 = -3.00 + i.to_f32() * 0.75
+        let y: f32 = if i % 2 == 0 { 0.94 } else { 1.68 }
         let reach: f32 = 0.75 + 0.45 * noise(v3(z * 3.0, 0.0, 0.0))
-        m.cyl(v3(5.9, y, z), v3(6.0, y, z), 0.17, 0.17, 6, true, iron)
-        m.cyl(v3(5.98, y, z), v3(5.98 + reach, y + 0.08, z * 1.03), 0.12, 0.0, 5, false, tip)
+        let mid_x: f32 = 6.02 + reach * 0.55
+        let tip_x: f32 = 6.02 + reach
+        m.cyl(v3(5.94, y, z), v3(6.05, y, z), 0.17, 0.15, 6, true, iron)
+        m.cyl(v3(6.03, y, z), v3(mid_x, y + 0.045, z * 1.015), 0.125, 0.062, 6, false, shaft)
+        m.cyl(v3(mid_x, y + 0.045, z * 1.015), v3(tip_x, y + 0.08, z * 1.03), 0.062, 0.0, 6, false, sharp)
     }
-    // Wedge plough plates, slightly crooked, with rivets.
+    // Wedge plough plates, slightly crooked, with chrome rivets, gussets and ground lower scrape edge.
     for i in 0..4u32 {
-        let z: f32 = -2.9 + i.to_f32() * 1.2
+        let z: f32 = -2.90 + i.to_f32() * 1.20
         let mark: u64 = m.mark()
-        let sag: f32 = (noise(v3(z, 4.0, 1.0)) - 0.5) * 0.3
+        let sag: f32 = (noise(v3(z, 4.0, 1.0)) - 0.5) * 0.28
         m.hexa([
-            v3(5.95, 0.5, z), v3(6.08, 0.5, z), v3(5.75, 1.35 + sag, z), v3(5.88, 1.35 + sag, z),
-            v3(5.95, 0.55, z + 1.05), v3(6.08, 0.55, z + 1.05), v3(5.75, 1.3, z + 1.05), v3(5.88, 1.3, z + 1.05),
-        ], 0.03, plate)
+            v3(6.00, 0.50, z), v3(6.13, 0.50, z), v3(5.80, 1.36 + sag, z), v3(5.93, 1.36 + sag, z),
+            v3(6.00, 0.55, z + 1.05), v3(6.13, 0.55, z + 1.05), v3(5.80, 1.31, z + 1.05), v3(5.93, 1.31, z + 1.05),
+        ], 0.0, plate)
+        // Bright worn metallic cutting strip along the plough bottom edge.
+        m.hexa([
+            v3(6.04, 0.44, z + 0.02), v3(6.15, 0.46, z + 0.02), v3(6.00, 0.54, z + 0.02), v3(6.13, 0.54, z + 0.02),
+            v3(6.04, 0.49, z + 1.03), v3(6.15, 0.51, z + 1.03), v3(6.00, 0.58, z + 1.03), v3(6.13, 0.58, z + 1.03),
+        ], 0.0, sharp)
+        // Rear stiffening gusset brackets connecting plough plate back to lower bullbar.
+        for gz in [z + 0.22, z + 0.82] {
+            m.beam(v3(5.90, 0.94, gz), v3(6.02, 0.62, gz), 0.08, 0.12, 0.0, iron)
+        }
         for r in 0..4u32 {
             let rz: f32 = z + 0.12 + r.to_f32() * 0.27
-            m.cyl(v3(5.9, 1.18, rz), v3(5.99, 1.18, rz), 0.045, 0.02, 4, true, tip)
+            m.cyl(v3(5.95, 1.18, rz), v3(6.04, 1.18, rz), 0.042, 0.024, 4, true, sharp)
         }
-        m.turn_since(mark, 0, sag * 0.2, v3(5.9, 0.9, z + 0.5))
+        m.turn_since(mark, 0, sag * 0.2, v3(5.95, 0.90, z + 0.5))
     }
-    // Side blades on the front corners.
+    // Side swept blades welded onto front corner brackets with sharpened CHROME_MAT tips.
     for k in [-1.0f32, 1.0] {
-        for y in [1.2f32, 1.9] {
-            m.cyl(v3(5.2, y, 3.3 * k), v3(6.1, y + 0.1, 3.95 * k), 0.13, 0.0, 4, false, tip)
+        let z0: f32 = std.f32.min(3.16 * k, 3.38 * k)
+        let z1: f32 = std.f32.max(3.16 * k, 3.38 * k)
+        m.block(5.16, 1.10, z0, 5.92, 2.02, z1, 0.0, iron)
+        for y in [1.22f32, 1.90] {
+            let mid: V3 = v3(5.68, y + 0.05, 3.64 * k)
+            let tip: V3 = v3(6.14, y + 0.10, 3.96 * k)
+            m.cyl(v3(5.24, y, 3.32 * k), mid, 0.13, 0.075, 4, false, shaft)
+            m.cyl(mid, tip, 0.075, 0.0, 4, false, sharp)
         }
     }
-    m.weather(0.9, SCRAP_RUST, 2.0)
+    m.weather(0.88, ex_rust(), 2.0)
     m
 }
 
+/// Welded chain anchor eye with a bright steel shackle pin.
+priv fn ex_shackle(mut m: Mesh, at: V3, out: V3, part: u32) {
+    let iron: Pen = mdl_iron(part)
+    let pin: Pen = ex_chrome_pen(part)
+    let u: V3 = out.unit()
+    m.cyl(at.sub(u.mul(0.06)), at.add(u.mul(0.06)), 0.095, 0.085, 6, true, iron)
+    m.rod(at.add(u.mul(0.05)).add(v3(0.0, -0.06, 0.0)), at.add(u.mul(0.05)).add(v3(0.0, 0.06, 0.0)), 0.032, 5, pin)
+}
+
 fn mdl_chain(mut m: Mesh, a: V3, b: V3, sag: f32, part: u32) {
-    let pen: Pen = mdl_iron(part)
+    let iron: Pen = mdl_iron(part)
+    let worn: Pen = ex_chrome_pen(part)
     let n: u32 = (b.sub(a).length() * 6.0).to_u32() + 2
     let last: V3 = a
     for i in 1..=n {
@@ -89,50 +152,96 @@ fn mdl_chain(mut m: Mesh, a: V3, b: V3, sag: f32, part: u32) {
         let p: V3 = a.mix(b, t).add(v3(0.0, 0.0 - sag * 4.0 * t * (1.0 - t), 0.0))
         let over: V3 = p.sub(last).mul(0.18)
         let flat: bool = i % 2 == 0
-        m.beam(last.sub(over), p.add(over), if flat { 0.11 } else { 0.035 }, if flat { 0.035 } else { 0.11 }, 0.0, pen)
+        // Alternate scuffed bare-metal wear highlights on dragged chain links.
+        let pen: Pen = if i % 4 == 0 { worn } else { iron }
+        m.beam(last.sub(over), p.add(over), if flat { 0.115 } else { 0.038 }, if flat { 0.038 } else { 0.115 }, 0.0, pen)
         last = p
     }
 }
 
-/// Chains slung from the bumper, deck and tray.
+/// Heavy mining chains shackled cleanly to the bumper, deck fascia and tray ribs.
 pub fn truck_chains() -> Mesh {
     let m: Mesh = Mesh.new()
-    mdl_chain(mut m, v3(5.3, 1.55, -3.1), v3(5.35, 1.55, -0.6), 0.75, TRUCK_BODY)
-    mdl_chain(mut m, v3(5.3, 1.55, -0.6), v3(5.35, 1.55, 1.6), 0.55, TRUCK_BODY)
-    mdl_chain(mut m, v3(5.08, 3.4, -3.15), v3(5.08, 3.4, -1.0), 0.45, TRUCK_BODY)
+    // Front bumper chains anchored via welded shackle eyes on bumper face (x = 5.22).
+    let b0: V3 = v3(5.26, 1.56, -3.04)
+    let b1: V3 = v3(5.26, 1.56, -0.60)
+    let b2: V3 = v3(5.26, 1.56, 1.55)
+    ex_shackle(mut m, b0, v3(1.0, 0.0, 0.0), TRUCK_BODY)
+    ex_shackle(mut m, b1, v3(1.0, 0.0, 0.0), TRUCK_BODY)
+    ex_shackle(mut m, b2, v3(1.0, 0.0, 0.0), TRUCK_BODY)
+    mdl_chain(mut m, b0.add(v3(0.05, 0.0, 0.0)), b1.add(v3(0.05, 0.0, 0.0)), 0.72, TRUCK_BODY)
+    mdl_chain(mut m, b1.add(v3(0.05, 0.0, 0.0)), b2.add(v3(0.05, 0.0, 0.0)), 0.52, TRUCK_BODY)
+    // Upper deck fascia chain (x = 5.06).
+    let d0: V3 = v3(5.06, 3.42, -3.05)
+    let d1: V3 = v3(5.06, 3.42, -1.00)
+    ex_shackle(mut m, d0, v3(1.0, 0.0, 0.0), TRUCK_BODY)
+    ex_shackle(mut m, d1, v3(1.0, 0.0, 0.0), TRUCK_BODY)
+    mdl_chain(mut m, d0.add(v3(0.04, 0.0, 0.0)), d1.add(v3(0.04, 0.0, 0.0)), 0.44, TRUCK_BODY)
+    // Tray side chains anchored directly onto the outer rim ribs (hugging cleanly without floating).
     for k in [-1.0f32, 1.0] {
-        mdl_chain(mut m, v3(-3.9, 4.75, 3.65 * k), v3(-1.0, 5.0, 3.68 * k), 0.9, TRUCK_TRAY)
-        mdl_chain(mut m, v3(-1.0, 5.0, 3.68 * k), v3(1.6, 5.4, 3.65 * k), 0.7, TRUCK_TRAY)
-        mdl_chain(mut m, v3(-5.85, 4.6, 3.3 * k), v3(-5.9, 3.0, 3.1 * k), 0.1, TRUCK_TRAY)
+        let t0: V3 = v3(-3.90, 4.92, 3.45 * k)
+        let t1: V3 = v3(-1.00, 5.18, 3.50 * k)
+        let t2: V3 = v3(1.60, 5.54, 3.46 * k)
+        ex_shackle(mut m, t0, v3(0.0, 0.0, k), TRUCK_TRAY)
+        ex_shackle(mut m, t1, v3(0.0, 0.0, k), TRUCK_TRAY)
+        ex_shackle(mut m, t2, v3(0.0, 0.0, k), TRUCK_TRAY)
+        mdl_chain(mut m, t0.add(v3(0.0, 0.0, 0.06 * k)), t1.add(v3(0.0, 0.0, 0.06 * k)), 0.85, TRUCK_TRAY)
+        mdl_chain(mut m, t1.add(v3(0.0, 0.0, 0.06 * k)), t2.add(v3(0.0, 0.0, 0.06 * k)), 0.68, TRUCK_TRAY)
+        // Rear corner dangling chain anchored outboard of tail lamp cage.
+        let r0: V3 = v3(-5.78, 4.78, 3.30 * k)
+        ex_shackle(mut m, r0, v3(-1.0, 0.0, 0.0), TRUCK_TRAY)
+        mdl_chain(mut m, r0.add(v3(-0.05, 0.0, 0.0)), v3(-5.84, 3.05, 3.16 * k), 0.10, TRUCK_TRAY)
     }
-    m.weather(0.7, SCRAP_RUST, 3.0)
+    m.weather(0.70, ex_rust(), 3.0)
     m
 }
 
-/// Trophy skulls: a big horned one on the grille, others on poles along the canopy.
+/// Trophy skulls: a horned skull bolted to the grille, five on canopy pikes, and bumper corner trophies.
 pub fn truck_skulls() -> Mesh {
     let m: Mesh = Mesh.new()
-    m.skull(v3(5.95, 2.55, -0.2), 1.15, 0.0, TRUCK_BODY)
-    let horn: Pen = Pen { color: 0xff587080, mat: MATTE, part: TRUCK_BODY }
+    let iron_b: Pen = mdl_iron(TRUCK_BODY)
+    let iron_t: Pen = mdl_iron(TRUCK_TRAY)
+    let chrome_b: Pen = ex_chrome_pen(TRUCK_BODY)
+    let chrome_t: Pen = ex_chrome_pen(TRUCK_TRAY)
+    // Heavy bolted mounting pike tying the central horned skull cleanly to the radiator tie bar.
+    m.beam(v3(4.88, 2.78, -0.20), v3(5.82, 2.58, -0.20), 0.14, 0.14, 0.0, iron_b)
+    m.beam(v3(4.88, 2.40, -0.45), v3(5.72, 2.56, -0.20), 0.08, 0.08, 0.0, iron_b)
+    m.beam(v3(4.88, 2.40, 0.05), v3(5.72, 2.56, -0.20), 0.08, 0.08, 0.0, iron_b)
+    ex_mount_plate(mut m, 4.92, 2.78, -0.20, TRUCK_BODY)
+    m.block(5.62, 2.38, -0.44, 5.74, 2.84, 0.04, 0.0, iron_b)
+    m.skull(v3(5.94, 2.58, -0.20), 1.15, 0.0, TRUCK_BODY)
+    let horn: Pen = Pen { color: ex_horn(), mat: MATTE, part: TRUCK_BODY }
     for k in [-1.0f32, 1.0] {
-        let z: f32 = -0.2
-        m.cyl(v3(5.85, 2.75, z + 0.35 * k), v3(5.9, 3.0, z + 1.15 * k), 0.14, 0.1, 6, false, horn)
-        m.cyl(v3(5.9, 3.0, z + 1.15 * k), v3(6.15, 3.65, z + 1.45 * k), 0.1, 0.0, 6, false, horn)
+        let z: f32 = -0.20
+        m.cyl(v3(5.84, 2.76, z + 0.32 * k), v3(5.86, 2.82, z + 0.44 * k), 0.16, 0.15, 6, true, chrome_b)
+        m.cyl(v3(5.85, 2.78, z + 0.36 * k), v3(5.90, 3.02, z + 1.15 * k), 0.14, 0.10, 6, false, horn)
+        m.cyl(v3(5.90, 3.02, z + 1.15 * k), v3(6.15, 3.66, z + 1.45 * k), 0.10, 0.0, 6, false, horn)
     }
+    // Five canopy trophy pikes spaced cleanly between the twin canopy beacons (z = +/-2.65) and whip aerial.
     for i in 0..5u32 {
-        let z: f32 = -2.8 + i.to_f32() * 1.4
-        let h: f32 = 6.25 + 0.2 * noise(v3(z * 2.0, 1.0, 1.0))
-        m.rod(v3(4.85, 5.85, z), v3(4.95, h, z), 0.035, 4, mdl_iron(TRUCK_TRAY))
-        m.skull(v3(4.95, h + 0.16, z), 0.55, (noise(v3(z, 7.0, 0.0)) - 0.5) * 1.4, TRUCK_TRAY)
+        let z: f32 = -2.20 + i.to_f32() * 1.10
+        let h: f32 = 6.26 + 0.18 * noise(v3(z * 2.0, 1.0, 1.0))
+        // Welded flange collar bolted to the canopy front bolster.
+        m.cyl(v3(4.86, 5.93, z), v3(4.86, 6.00, z), 0.11, 0.09, 6, true, iron_t)
+        m.cyl(v3(4.86, 5.99, z), v3(4.86, 6.03, z), 0.06, 0.055, 5, true, chrome_t)
+        m.rod(v3(4.86, 5.94, z), v3(4.94, h, z), 0.036, 5, iron_t)
+        m.skull(v3(4.94, h + 0.16, z), 0.54, (noise(v3(z, 7.0, 0.0)) - 0.5) * 1.4, TRUCK_TRAY)
     }
-    for z in [-3.3f32, 3.3] { m.skull(v3(5.95, 2.1, z), 0.45, z * 0.15, TRUCK_BODY) }
-    m.weather(0.5, SCRAP_RUST, 1.0)
+    // Bumper side-corner trophy skulls mounted directly onto bumper end brackets (solid with or without ram).
+    for k in [-1.0f32, 1.0] {
+        let z_in: f32 = 3.20 * k
+        let z_out: f32 = 3.40 * k
+        m.beam(v3(5.06, 2.00, z_in), v3(5.16, 2.26, z_out), 0.09, 0.09, 0.0, iron_b)
+        m.rod(v3(5.16, 2.18, z_out), v3(5.18, 2.48, z_out), 0.034, 4, chrome_b)
+        m.skull(v3(5.20, 2.58, z_out), 0.44, k * 0.42, TRUCK_BODY)
+    }
+    m.weather(0.50, ex_rust(), 1.0)
     m
 }
 
 fn mdl_flame(mut m: Mesh, at: V3, r: f32, part: u32) {
-    let outer: Pen = Pen { color: FLAME, mat: GLOW, part }
-    let core: Pen = Pen { color: FLAME_CORE, mat: GLOW, part }
+    let outer: Pen = Pen { color: ex_flame(), mat: GLOW, part }
+    let core: Pen = Pen { color: ex_flame_core(), mat: GLOW, part }
     for i in 0..5u32 {
         let t: f32 = i.to_f32() * 1.26
         let foot: V3 = at.add(v3(t.cos() * r * 0.55, 0.0, t.sin() * r * 0.55))
@@ -145,23 +254,38 @@ fn mdl_flame(mut m: Mesh, at: V3, r: f32, part: u32) {
 /// Where the game should spawn fire particles for truck_fire().
 pub const TRUCK_FLAMES: [[f32; 3]; 4] = [[2.65, 6.8, 0.15], [2.65, 6.8, 0.85], [-5.3, 5.6, -3.2], [-5.3, 5.6, 3.2]]
 
-/// The flaming rig: fire baskets on the tray's tail and burning exhaust tips.
+/// The flaming rig: welded fire braziers on the tray's tail and burning exhaust tips.
 pub fn truck_fire() -> Mesh {
     let m: Mesh = Mesh.new()
     for i in 0..2u64 {
         let e: [f32; 3] = TRUCK_FLAMES[i]
-        mdl_flame(mut m, v3(e[0], e[1] - 0.1, e[2]), 0.24, TRUCK_BODY)
+        mdl_flame(mut m, v3(e[0], e[1] - 0.10, e[2]), 0.24, TRUCK_BODY)
     }
     let iron: Pen = mdl_iron(TRUCK_TRAY)
+    let chrome: Pen = ex_chrome_pen(TRUCK_TRAY)
+    let ember: Pen = Pen { color: ex_ember(), mat: GLOW, part: TRUCK_TRAY }
     for i in 2..4u64 {
         let e: [f32; 3] = TRUCK_FLAMES[i]
+        let side: f32 = if e[2] < 0.0 { -1.0 } else { 1.0 }
         let at: V3 = v3(e[0], e[1] - 0.25, e[2])
-        m.rod(v3(at.x, 4.75, at.z), at, 0.07, 5, iron)
-        m.cyl(at.add(v3(0.0, -0.3, 0.0)), at, 0.18, 0.34, 8, true, iron)
+        // Clamping steel saddle and angled gusset welded onto tray rim rail (y = 4.88).
+        m.block(at.x - 0.16, 4.76, at.z - 0.16, at.x + 0.16, 4.98, at.z + 0.16, 0.0, iron)
+        m.beam(v3(at.x, 4.86, at.z), v3(at.x + 0.34, 4.92, at.z + side * 0.04), 0.10, 0.12, 0.0, iron)
+        for dx in [-0.10f32, 0.10] {
+            m.cyl(v3(at.x + dx, 4.97, at.z), v3(at.x + dx, 5.01, at.z), 0.024, 0.020, 4, true, chrome)
+        }
+        // Brazier stem, flared fire basket, glowing ember bed and sharpened iron guard tines.
+        m.rod(v3(at.x, 4.84, at.z), at, 0.072, 6, iron)
+        m.cyl(at.add(v3(0.0, -0.30, 0.0)), at, 0.18, 0.35, 8, true, iron)
+        m.cyl(at.add(v3(0.0, -0.05, 0.0)), at.add(v3(0.0, 0.02, 0.0)), 0.365, 0.365, 8, false, chrome)
+        m.ball(at.add(v3(0.0, -0.02, 0.0)), v3(0.28, 0.10, 0.28), 6, 3, true, ember)
         for k in 0..6u32 {
             let t: f32 = k.to_f32() * std.f32.TAU / 6.0
             let p: V3 = at.add(v3(t.cos() * 0.33, 0.0, t.sin() * 0.33))
-            m.cyl(p, p.add(v3(t.cos() * 0.1, 0.32, t.sin() * 0.1)), 0.035, 0.0, 3, false, iron)
+            let mid: V3 = p.add(v3(t.cos() * 0.06, 0.18, t.sin() * 0.06))
+            let tip: V3 = p.add(v3(t.cos() * 0.11, 0.34, t.sin() * 0.11))
+            m.cyl(p, mid, 0.036, 0.022, 4, false, iron)
+            m.cyl(mid, tip, 0.022, 0.0, 4, false, chrome)
         }
         mdl_flame(mut m, at, 0.34, TRUCK_TRAY)
     }

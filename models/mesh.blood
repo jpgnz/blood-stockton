@@ -21,10 +21,20 @@ pub const RUBBER: u32 = 4
 pub const GLASS: u32 = 5
 /// A flat LED panel the renderer draws on: the vertex colour is (u, v, screen index).
 pub const SCREEN: u32 = 6
+/// Mine safety retro-reflective tape and hi-vis reflector bands.
+pub const REFLECT: u32 = 7
 /// Heaped coal; `surface` in the WGSL gives it its fine detail.
 pub const COAL_HEAP: u32 = 8
 /// The balloon's head: always clean, picked out by spotlights and faintly lit from inside by the burner.
 pub const BUST: u32 = 9
+/// Woven workwear fabric (shirts, jackets, trousers, vests, boots).
+pub const CLOTH: u32 = 10
+/// Polished or brushed bare metal (chrome, exhaust shields, hydraulic rods, bullbars).
+pub const CHROME_MAT: u32 = 11
+pub const MAX_MAT: u32 = 11
+
+/// Packs a moving part id (0..255) with an optional shader tag/color-group in bits 16..23.
+pub fn tagged(part: u32, tag: u32) -> u32 { (part & 255) | (tag << 16) }
 
 /// What the next primitive is made of.
 @derive(Copy)
@@ -495,8 +505,8 @@ pub fn Mesh.refine_since(mut m: Mesh, index_mark: u64, max: f32) {
 pub fn Mesh.weather(mut m: Mesh, amount: f32, rust: u32, height: f32) {
     for i in 0..m.verts.len() {
         let v: Vertex = m.verts[i]
-        let mat: u32 = v.part >> 8
-        if mat == GLOW || mat == GLASS || mat == SCREEN { continue }
+        let mat: u32 = (v.part >> 8) & 255
+        if mat == GLOW || mat == GLASS || mat == SCREEN || mat == REFLECT || mat == CHROME_MAT { continue }
         let p: V3 = vpos(v)
         let broad: f32 = noise(p.mul(0.9))
         let fine: f32 = noise(p.mul(3.7).add(v3(17.0, 5.0, 9.0)))

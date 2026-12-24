@@ -31,125 +31,272 @@ pub const TRUCK_EXHAUSTS: [[f32; 3]; 2] = [[2.7, 6.75, 0.15], [2.7, 6.75, 0.85]]
 /// Where headlight glows go.
 pub const TRUCK_HEADLIGHTS: [[f32; 3]; 4] = [[5.36, 1.95, -2.75], [5.36, 1.95, -2.2], [5.36, 1.95, 2.2], [5.36, 1.95, 2.75]]
 
-const YELLOW: u32 = 0xff14a4e0
-const YELLOW_DARK: u32 = 0xff0e7aac
-const STEEL: u32 = 0xff6a6660
-const DARK: u32 = 0xff2c2a28
-const BLACK: u32 = 0xff181616
-const CHROME: u32 = 0xffb8b4ac
-const TYRE: u32 = 0xff222021
-const COAL: u32 = 0xff1e1c1c
-const WINDOW: u32 = 0xff4a3a24
-const LAMP: u32 = 0xffd8f4ff
-const AMBER: u32 = 0xff1898ff
-const TAIL: u32 = 0xff2020ff
-const RUST: u32 = 0xff1c3c72
+priv fn c_yellow() -> u32 { rgb(228, 168, 22) }
+priv fn c_yellow_hi() -> u32 { rgb(242, 186, 36) }
+priv fn c_yellow_dark() -> u32 { rgb(174, 122, 16) }
+priv fn c_steel() -> u32 { rgb(106, 110, 116) }
+priv fn c_steel_dark() -> u32 { rgb(66, 70, 76) }
+priv fn c_dark() -> u32 { rgb(42, 44, 48) }
+priv fn c_black() -> u32 { rgb(22, 22, 24) }
+priv fn c_cab_int() -> u32 { rgb(30, 32, 36) }
+priv fn c_chrome() -> u32 { rgb(202, 206, 212) }
+priv fn c_tyre() -> u32 { rgb(33, 32, 34) }
+priv fn c_tyre_lug() -> u32 { rgb(41, 40, 42) }
+priv fn c_coal() -> u32 { rgb(30, 30, 32) }
+priv fn c_coal_heap() -> u32 { rgb(54, 52, 56) }
+priv fn c_window() -> u32 { rgb(36, 56, 70) }
+priv fn c_lamp() -> u32 { rgb(255, 246, 220) }
+priv fn c_amber() -> u32 { rgb(255, 162, 22) }
+priv fn c_tail() -> u32 { rgb(255, 34, 28) }
+priv fn c_rust() -> u32 { rgb(116, 60, 26) }
+priv fn c_fire_red() -> u32 { rgb(196, 30, 24) }
+priv fn c_refl_lime() -> u32 { rgb(220, 244, 44) }
+priv fn c_refl_silver() -> u32 { rgb(238, 242, 246) }
+priv fn c_refl_red() -> u32 { rgb(236, 36, 28) }
+priv fn c_flag_orange() -> u32 { rgb(248, 92, 18) }
+priv fn c_hose() -> u32 { rgb(28, 28, 30) }
+priv fn c_chock() -> u32 { rgb(244, 146, 18) }
 
 fn mdl_pen(color: u32, mat: u32, part: u32) -> Pen { Pen { color, mat, part } }
 
+/// Axis-aligned block that accepts min/max in either order along z.
+priv fn mdl_zblock(mut m: Mesh, x0: f32, y0: f32, za: f32, x1: f32, y1: f32, zb: f32, bevel: f32, pen: Pen) {
+    let z0: f32 = std.f32.min(za, zb)
+    let z1: f32 = std.f32.max(za, zb)
+    m.block(x0, y0, z0, x1, y1, z1, bevel, pen)
+}
+
 fn mdl_wheel(mut m: Mesh, centre: V3, side: f32, part: u32, detail: bool) {
     let out: V3 = v3(0.0, 0.0, side)
-    let rubber: Pen = mdl_pen(TYRE, RUBBER, part)
-    let rim: Pen = mdl_pen(YELLOW_DARK, METAL, part)
-    let n: u32 = if detail { 16 } else { 12 }
-    m.lathe(centre, out, [[0.94, -0.44], [1.30, -0.55], [1.52, -0.51], [1.57, -0.40], [1.57, 0.40], [1.52, 0.51], [1.30, 0.55], [0.94, 0.44]], n, rubber)
-    // Chevron tread blocks.
-    let lugs: u32 = if detail { 13 } else { 9 }
+    let rubber: Pen = mdl_pen(c_tyre(), RUBBER, part)
+    let lug_pen: Pen = mdl_pen(c_tyre_lug(), RUBBER, part)
+    let rim: Pen = mdl_pen(c_yellow_dark(), METAL, part)
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, part)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, part)
+    let n: u32 = if detail { 20 } else { 14 }
+    if detail {
+        m.lathe(centre, out, [
+            [0.94, -0.44], [1.25, -0.55], [1.50, -0.51], [1.57, -0.38],
+            [1.57, 0.38], [1.50, 0.51], [1.25, 0.55], [0.94, 0.44],
+        ], n, rubber)
+    } else {
+        m.lathe(centre, out, [
+            [0.94, -0.40], [1.26, -0.47], [1.51, -0.44], [1.57, -0.34],
+            [1.57, 0.34], [1.51, 0.44], [1.26, 0.47], [0.94, 0.40],
+        ], n, rubber)
+    }
+    // Deep angled chevron tread blocks with beveled outer tread shoulders.
+    let lugs: u32 = if detail { 14 } else { 10 }
+    let w_half: f32 = if detail { 0.54 } else { 0.46 }
     for i in 0..lugs {
         for half in 0..2u32 {
             let t: f32 = (i.to_f32() + half.to_f32() * 0.5) / lugs.to_f32() * std.f32.TAU
-            let h0: f32 = if half == 0 { -0.54 } else { 0.01 }
-            let h1: f32 = h0 + 0.53
+            let h0: f32 = if half == 0 { 0.0 - w_half } else { 0.015 }
+            let h1: f32 = if half == 0 { -0.015 } else { w_half }
             let c: [V3; 8] = [centre; 8]
             for k in 0..8u64 {
                 let h: f32 = if k & 4 == 4 { h1 } else { h0 }
-                let skew: f32 = (0.53 - h.abs()) * 0.32
-                let r: f32 = if k & 2 == 2 { TYRE_R } else { 1.53 }
-                let wide: f32 = if k & 2 == 2 { 0.085 } else { 0.11 }
+                let ah: f32 = h.abs()
+                let skew: f32 = (w_half - ah) * 0.38
+                let outer_edge: bool = ah > w_half - 0.04
+                let r_top: f32 = if outer_edge { TYRE_R - 0.026 } else { TYRE_R }
+                let r: f32 = if k & 2 == 2 { r_top } else { 1.52 }
+                let wide: f32 = if k & 2 == 2 { 0.072 } else { 0.102 }
                 let a: f32 = t + skew + if k & 1 == 1 { wide } else { 0.0 - wide }
                 c[k] = centre.add(v3(a.cos() * r, a.sin() * r, h * side))
             }
             // No inner face: it is buried in the carcass.
             let z: V3 = v3(0.0, 0.0, side)
-            m.quad_out(c[2], c[3], c[7], c[6], c[2].sub(centre), rubber)
-            m.quad_out(c[0], c[1], c[3], c[2], z.mul(-1.0), rubber)
-            m.quad_out(c[4], c[6], c[7], c[5], z, rubber)
+            m.quad_out(c[2], c[3], c[7], c[6], c[2].sub(centre), lug_pen)
+            m.quad_out(c[0], c[1], c[3], c[2], z.mul(-1.0), lug_pen)
+            m.quad_out(c[4], c[6], c[7], c[5], z, lug_pen)
             let along: V3 = c[1].sub(c[0])
-            m.quad_out(c[1], c[5], c[7], c[3], along, rubber)
-            m.quad_out(c[0], c[2], c[6], c[4], along.mul(-1.0), rubber)
+            m.quad_out(c[1], c[5], c[7], c[3], along, lug_pen)
+            m.quad_out(c[0], c[2], c[6], c[4], along.mul(-1.0), lug_pen)
         }
     }
     if !detail {
-        m.lathe(centre, out, [[0.92, 0.38], [0.0, 0.42]], n, rim)
+        m.lathe(centre, out, [[0.94, 0.36], [0.0, 0.40]], n, rim)
+        m.lathe(centre, v3(0.0, 0.0, 0.0 - side), [[0.94, 0.36], [0.0, 0.38]], n, cast)
         return
     }
-    // Sidewall ring, deep dished rim and hub.
-    m.lathe(centre, out, [[1.24, 0.54], [1.19, 0.60], [1.11, 0.54]], n, rubber)
-    m.lathe(centre, out, [[0.96, 0.42], [0.88, 0.52], [0.80, 0.18], [0.50, 0.16], [0.44, 0.42], [0.28, 0.62], [0.0, 0.64]], n, rim)
-    m.lathe(centre, v3(0.0, 0.0, 0.0 - side), [[0.92, 0.36], [0.0, 0.30]], n, mdl_pen(DARK, METAL, part))
+    // Sidewall scuff rib ring and radial shoulder buttresses.
+    m.lathe(centre, out, [[1.35, 0.54], [1.25, 0.60], [1.13, 0.53]], n, rubber)
+    for i in 0..10u32 {
+        let a0: f32 = i.to_f32() / 10.0 * std.f32.TAU
+        let da: f32 = 0.09
+        let p0: V3 = centre.add(v3((a0 - da).cos() * 1.33, (a0 - da).sin() * 1.33, side * 0.54))
+        let p1: V3 = centre.add(v3((a0 + da).cos() * 1.33, (a0 + da).sin() * 1.33, side * 0.54))
+        let p2: V3 = centre.add(v3((a0 + da * 0.7).cos() * 1.49, (a0 + da * 0.7).sin() * 1.49, side * 0.50))
+        let p3: V3 = centre.add(v3((a0 - da * 0.7).cos() * 1.49, (a0 - da * 0.7).sin() * 1.49, side * 0.50))
+        let q0: V3 = p0.add(out.mul(0.045))
+        let q1: V3 = p1.add(out.mul(0.045))
+        let q2: V3 = p2.add(out.mul(0.04))
+        let q3: V3 = p3.add(out.mul(0.04))
+        m.quad_out(q0, q1, q2, q3, out, lug_pen)
+        let dir: V3 = p1.sub(p0)
+        m.quad_out(p1, q1, q2, p2, dir, lug_pen)
+        m.quad_out(p0, p3, q3, q0, dir.mul(-1.0), lug_pen)
+    }
+    // Deep dished rim with beadlock flange.
+    m.lathe(centre, out, [
+        [0.96, 0.42], [0.91, 0.53], [0.84, 0.53], [0.80, 0.42], [0.75, 0.16], [0.50, 0.15],
+    ], n, rim)
+    // Heavy planetary final-drive hub housing.
+    m.lathe(centre, out, [
+        [0.50, 0.15], [0.47, 0.46], [0.38, 0.52], [0.32, 0.62], [0.24, 0.64],
+    ], 14, cast)
+    // Recessed bolted planetary hub center plate and oil sight cap.
+    m.lathe(centre, out, [
+        [0.24, 0.64], [0.21, 0.60], [0.09, 0.60], [0.0, 0.62],
+    ], 12, chrome)
+    m.cyl(centre.add(out.mul(0.59)), centre.add(out.mul(0.66)), 0.065, 0.055, 6, true, chrome)
+    // Backplate and inner brake drum.
+    m.lathe(centre, v3(0.0, 0.0, 0.0 - side), [
+        [0.94, 0.38], [0.72, 0.36], [0.68, 0.50], [0.0, 0.46],
+    ], 14, cast)
+    // Rim beadlock clamp bolts.
     for i in 0..8u32 {
         let t: f32 = i.to_f32() / 8.0 * std.f32.TAU
-        let p: V3 = centre.add(v3(t.cos() * 0.64, t.sin() * 0.64, side * 0.18))
-        m.cyl(p, p.add(out.mul(0.13)), 0.085, 0.06, 4, true, mdl_pen(CHROME, METAL, part))
+        let p: V3 = centre.add(v3(t.cos() * 0.67, t.sin() * 0.67, side * 0.16))
+        m.cyl(p, p.add(out.mul(0.13)), 0.074, 0.054, 4, true, chrome)
+    }
+    // Planetary cover lug bolts.
+    for i in 0..6u32 {
+        let t: f32 = (i.to_f32() + 0.5) / 6.0 * std.f32.TAU
+        let p: V3 = centre.add(v3(t.cos() * 0.38, t.sin() * 0.38, side * 0.50))
+        m.cyl(p, p.add(out.mul(0.085)), 0.046, 0.038, 4, true, chrome)
     }
 }
 
 fn mdl_wheels(mut m: Mesh) {
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_BODY)
+    let steel: Pen = mdl_pen(c_steel(), METAL, TRUCK_BODY)
     for s in 0..2u32 {
         let side: f32 = if s == 0 { -1.0 } else { 1.0 }
         let front: u32 = TRUCK_WHEEL_FL + s
         let rear: u32 = TRUCK_WHEEL_RL + s
         mdl_wheel(mut m, v3(FRONT_AXLE_X, TYRE_R, side * FRONT_TRACK), side, front, true)
-        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 2.5), side, rear, true)
-        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 1.36), side, rear, false)
-        // Knuckle: steers with the wheel but does not spin.
-        let k: Pen = mdl_pen(DARK, METAL, TRUCK_KNUCKLE_L + s)
-        m.block(FRONT_AXLE_X - 0.28, TYRE_R - 0.3, side * 2.12 - 0.22, FRONT_AXLE_X + 0.28, TYRE_R + 0.35, side * 2.12 + 0.22, 0.08, k)
-        m.rod(v3(FRONT_AXLE_X, TYRE_R, side * 2.0), v3(FRONT_AXLE_X, TYRE_R, side * 2.35), 0.3, 8, k)
+        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 2.54), side, rear, true)
+        mdl_wheel(mut m, v3(REAR_AXLE_X, TYRE_R, side * 1.40), side, rear, false)
+        // Spacer drum and brake housing between rear dual rims.
+        m.cyl(
+            v3(REAR_AXLE_X, TYRE_R, side * 1.82),
+            v3(REAR_AXLE_X, TYRE_R, side * 2.04),
+            0.88, 0.88, 12, false, mdl_pen(c_steel_dark(), METAL, rear),
+        )
+        // Rock ejector bar tucked cleanly in the dual-tyre slot (z = +/-1.95).
+        let ez: f32 = side * 1.95
+        m.beam(v3(REAR_AXLE_X - 0.15, TYRE_R, side * 1.10), v3(REAR_AXLE_X - 0.88, 2.38, ez), 0.12, 0.14, 0.0, cast)
+        m.beam(v3(REAR_AXLE_X - 0.85, 2.40, ez), v3(REAR_AXLE_X - 1.56, 1.32, ez), 0.08, 0.18, 0.0, steel)
+        m.beam(v3(REAR_AXLE_X - 1.56, 1.32, ez), v3(REAR_AXLE_X - 1.42, 0.92, ez), 0.07, 0.15, 0.0, cast)
+        // Steering knuckle: steers with the front wheel but does not spin.
+        let k: Pen = mdl_pen(c_dark(), METAL, TRUCK_KNUCKLE_L + s)
+        let kc: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_KNUCKLE_L + s)
+        let kch: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_KNUCKLE_L + s)
+        mdl_zblock(mut m, FRONT_AXLE_X - 0.30, TYRE_R - 0.34, side * 1.90, FRONT_AXLE_X + 0.30, TYRE_R + 0.38, side * 2.34, 0.06, k)
+        m.rod(v3(FRONT_AXLE_X, TYRE_R, side * 1.92), v3(FRONT_AXLE_X, TYRE_R, side * 2.36), 0.30, 10, k)
+        // Front brake caliper and kingpin boss.
+        mdl_zblock(mut m, FRONT_AXLE_X - 0.42, TYRE_R + 0.20, side * 2.18, FRONT_AXLE_X + 0.10, TYRE_R + 0.56, side * 2.44, 0.0, kc)
+        m.rod(v3(FRONT_AXLE_X, TYRE_R - 0.52, side * 2.12), v3(FRONT_AXLE_X, TYRE_R + 0.54, side * 2.12), 0.11, 8, kch)
     }
 }
 
 fn mdl_chassis(mut m: Mesh) {
-    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
-    let steel: Pen = mdl_pen(STEEL, METAL, TRUCK_BODY)
-    let chrome: Pen = mdl_pen(CHROME, METAL, TRUCK_BODY)
-    let paint: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_BODY)
+    let steel: Pen = mdl_pen(c_steel(), METAL, TRUCK_BODY)
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY)
+    let paint: Pen = mdl_pen(c_yellow_dark(), METAL, TRUCK_BODY)
+    let yellow: Pen = mdl_pen(c_yellow(), METAL, TRUCK_BODY)
+    let rubber: Pen = mdl_pen(c_black(), RUBBER, TRUCK_BODY)
+    let hose: Pen = mdl_pen(c_hose(), RUBBER, TRUCK_BODY)
+    let refl_red: Pen = mdl_pen(c_refl_red(), REFLECT, TRUCK_BODY)
+    let refl_sil: Pen = mdl_pen(c_refl_silver(), REFLECT, TRUCK_BODY)
     for s in 0..2u32 {
-        let z: f32 = if s == 0 { -0.85 } else { 0.85 }
-        m.block(-1.0, 1.35, z - 0.2, 4.4, 2.15, z + 0.2, 0.08, frame)
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let z: f32 = side * 0.85
+        m.block(-1.0, 1.35, z - 0.20, 4.45, 2.15, z + 0.20, 0.07, frame)
         m.hexa([
             v3(-4.3, 2.4, z - 0.18), v3(-1.0, 1.35, z - 0.18), v3(-4.3, 2.85, z - 0.18), v3(-1.0, 2.15, z - 0.18),
             v3(-4.3, 2.4, z + 0.18), v3(-1.0, 1.35, z + 0.18), v3(-4.3, 2.85, z + 0.18), v3(-1.0, 2.15, z + 0.18),
-        ], 0.06, frame)
-        // Front struts.
-        m.rod(v3(FRONT_AXLE_X, TYRE_R - 0.2, z * 2.05), v3(FRONT_AXLE_X - 0.1, 2.6, z * 1.9), 0.24, 10, paint)
-        m.rod(v3(FRONT_AXLE_X - 0.1, 2.5, z * 1.9), v3(FRONT_AXLE_X - 0.15, 3.4, z * 1.75), 0.14, 10, chrome)
-        m.beam(v3(FRONT_AXLE_X, 1.45, z), v3(FRONT_AXLE_X, 1.5, z * 2.3), 0.3, 0.3, 0.06, frame)
+        ], 0.05, frame)
+        // Front nitrogen-over-oil suspension struts.
+        m.rod(v3(FRONT_AXLE_X, TYRE_R - 0.2, z * 2.05), v3(FRONT_AXLE_X - 0.1, 2.62, z * 1.9), 0.24, 10, paint)
+        m.cyl(v3(FRONT_AXLE_X - 0.09, 2.55, z * 1.91), v3(FRONT_AXLE_X - 0.11, 2.68, z * 1.89), 0.27, 0.25, 10, true, frame)
+        m.rod(v3(FRONT_AXLE_X - 0.1, 2.60, z * 1.9), v3(FRONT_AXLE_X - 0.15, 3.42, z * 1.75), 0.14, 10, chrome)
+        m.beam(v3(FRONT_AXLE_X, 1.45, z), v3(FRONT_AXLE_X, 1.5, z * 2.3), 0.30, 0.30, 0.05, frame)
+        // Front tie rod / steering cylinder.
+        m.rod(v3(FRONT_AXLE_X - 0.55, 1.52, side * 0.45), v3(FRONT_AXLE_X - 0.48, 1.55, side * 1.55), 0.09, 6, paint)
+        m.rod(v3(FRONT_AXLE_X - 0.48, 1.55, side * 1.50), v3(FRONT_AXLE_X - 0.40, 1.58, side * 2.05), 0.055, 6, chrome)
         // Rear struts.
-        m.rod(v3(REAR_AXLE_X - 0.55, 1.6, z * 0.9), v3(-3.25, 2.55, z), 0.2, 8, paint)
-        m.rod(v3(-3.0, 2.2, z * 0.95), v3(-3.3, 2.65, z), 0.12, 8, chrome)
+        m.rod(v3(REAR_AXLE_X - 0.55, 1.6, z * 0.9), v3(-3.25, 2.55, z), 0.20, 8, paint)
+        m.rod(v3(-3.0, 2.2, z * 0.95), v3(-3.3, 2.65, z), 0.115, 8, chrome)
+        // Hydraulic supply hoses routed along the chassis to the hoist base trunnions.
+        let hz: f32 = side * 1.18
+        m.rod(v3(0.15, 1.72, hz), v3(-0.35, 1.50, hz), 0.042, 5, hose)
+        m.rod(v3(-0.35, 1.50, hz), v3(HOIST_BASE_X + 0.12, HOIST_BASE_Y + 0.08, side * 1.24), 0.042, 5, hose)
+        m.rod(v3(HOIST_BASE_X + 0.06, HOIST_BASE_Y + 0.05, side * 1.22), v3(HOIST_BASE_X + 0.16, HOIST_BASE_Y + 0.10, side * 1.25), 0.058, 5, chrome)
+        // Front mudflaps behind front tyres with steel clamping bar.
+        mdl_zblock(mut m, 0.96, 3.24, side * 2.05, 1.08, 3.38, side * 3.12, 0.0, steel)
+        mdl_zblock(mut m, 0.98, 1.48, side * 2.08, 1.05, 3.28, side * 3.10, 0.0, rubber)
+        // Rear mudflaps behind rear duals (clear of tyre rear edge at x = -3.96).
+        mdl_zblock(mut m, -4.22, 2.22, side * 1.12, -4.08, 2.36, side * 3.04, 0.0, frame)
+        m.beam(v3(-4.15, 2.32, side * 1.15), v3(-4.15, 2.62, side * 0.92), 0.10, 0.10, 0.0, frame)
+        mdl_zblock(mut m, -4.18, 0.68, side * 1.16, -4.11, 2.24, side * 3.00, 0.0, rubber)
+        // Retro-reflective safety strip across rear mudflap bar.
+        mdl_zblock(mut m, -4.24, 2.24, side * 1.35, -4.22, 2.34, side * 2.15, 0.0, refl_red)
+        mdl_zblock(mut m, -4.24, 2.24, side * 2.18, -4.22, 2.34, side * 2.95, 0.0, refl_sil)
     }
-    m.block(-4.45, 2.35, -1.05, -4.1, 2.9, 1.05, 0.08, frame)
+    // Frame crossmembers.
+    for x in [-0.6f32, 1.4, 3.5] {
+        m.block(x - 0.18, 1.48, -0.70, x + 0.18, 1.98, 0.70, 0.0, frame)
+    }
+    m.block(-4.45, 2.35, -1.05, -4.1, 2.9, 1.05, 0.07, frame)
     m.rod(v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, -1.35), v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, 1.35), 0.17, 10, steel)
-    m.rod(v3(REAR_AXLE_X, TYRE_R, -1.6), v3(REAR_AXLE_X, TYRE_R, 1.6), 0.42, 12, frame)
-    m.ball(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(0.75, 0.75, 0.6), 12, 6, false, frame)
-    m.rod(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(1.4, 1.8, 0.0), 0.16, 8, steel)
-    // Fuel tank and hydraulic tank slung between the axles.
-    m.rod(v3(-0.55, 2.0, 2.15), v3(0.95, 2.0, 2.15), 0.62, 12, mdl_pen(YELLOW, METAL, TRUCK_BODY))
-    for x in [-0.25f32, 0.65] { m.cyl(v3(x, 2.0, 2.15), v3(x + 0.1, 2.0, 2.15), 0.66, 0.66, 12, true, frame) }
-    m.rod(v3(0.4, 2.55, 2.45), v3(0.4, 2.75, 2.45), 0.1, 8, chrome)
-    m.block(-0.6, 1.45, -2.65, 0.95, 2.65, -1.65, 0.14, mdl_pen(YELLOW, METAL, TRUCK_BODY))
-    for i in 0..5u32 {
-        let x: f32 = -0.42 + i.to_f32() * 0.27
-        m.block(x, 1.7, -2.7, x + 0.1, 2.4, -2.63, 0.02, frame)
+    // Heavy rear axle, cast banjo differential housing, driveshaft and rock guards.
+    m.rod(v3(REAR_AXLE_X, TYRE_R, -1.65), v3(REAR_AXLE_X, TYRE_R, 1.65), 0.42, 12, cast)
+    m.ball(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(0.76, 0.76, 0.62), 12, 6, false, cast)
+    // Differential rear inspection plate with chrome bolts.
+    m.cyl(v3(REAR_AXLE_X - 0.72, TYRE_R, 0.0), v3(REAR_AXLE_X - 0.80, TYRE_R, 0.0), 0.44, 0.40, 10, true, frame)
+    for i in 0..6u32 {
+        let a: f32 = i.to_f32() / 6.0 * std.f32.TAU
+        let bp: V3 = v3(REAR_AXLE_X - 0.79, TYRE_R + a.sin() * 0.34, a.cos() * 0.34)
+        m.cyl(bp, bp.add(v3(-0.04, 0.0, 0.0)), 0.032, 0.028, 4, true, chrome)
     }
+    // Rear axle rock guard / skid shield protecting the differential and hoist mounts.
+    m.hexa([
+        v3(-2.65, 0.88, -0.95), v3(-1.55, 0.94, -0.95), v3(-2.85, 1.32, -0.95), v3(-1.45, 1.38, -0.95),
+        v3(-2.65, 0.88, 0.95), v3(-1.55, 0.94, 0.95), v3(-2.85, 1.32, 0.95), v3(-1.45, 1.38, 0.95),
+    ], 0.0, cast)
+    m.rod(v3(REAR_AXLE_X, TYRE_R, 0.0), v3(1.45, 1.82, 0.0), 0.16, 8, steel)
+    m.cyl(v3(REAR_AXLE_X + 0.82, TYRE_R + 0.04, 0.0), v3(REAR_AXLE_X + 1.06, TYRE_R + 0.05, 0.0), 0.23, 0.23, 8, true, frame)
+    // Right-side cylindrical diesel fuel tank slung between axles.
+    m.lathe(v3(0.20, 2.0, 2.18), v3(1.0, 0.0, 0.0), [
+        [0.0, -0.82], [0.46, -0.78], [0.62, -0.68], [0.62, 0.68], [0.46, 0.78], [0.0, 0.82],
+    ], 14, yellow)
+    for x in [-0.28f32, 0.64] {
+        m.cyl(v3(x, 2.0, 2.18), v3(x + 0.10, 2.0, 2.18), 0.65, 0.65, 14, false, frame)
+    }
+    m.rod(v3(0.42, 2.55, 2.48), v3(0.42, 2.80, 2.48), 0.10, 8, chrome)
+    m.cyl(v3(0.42, 2.78, 2.48), v3(0.42, 2.86, 2.48), 0.13, 0.13, 8, true, frame)
+    m.block(0.05, 1.72, 2.78, 0.15, 2.34, 2.82, 0.0, mdl_pen(c_window(), GLASS, TRUCK_BODY))
+    // Left-side hydraulic oil reservoir tank with cooling fins and oil sight gauges.
+    m.block(-0.62, 1.45, -2.66, 0.96, 2.65, -1.65, 0.12, yellow)
+    for i in 0..5u32 {
+        let x: f32 = -0.44 + i.to_f32() * 0.27
+        m.block(x, 1.72, -2.72, x + 0.09, 2.42, -2.65, 0.0, frame)
+    }
+    for y in [1.88f32, 2.26] {
+        m.cyl(v3(0.84, y, -2.64), v3(0.84, y, -2.71), 0.075, 0.075, 8, true, chrome)
+        m.cyl(v3(0.84, y, -2.70), v3(0.84, y, -2.72), 0.048, 0.048, 8, true, mdl_pen(c_window(), GLASS, TRUCK_BODY))
+    }
+    m.cyl(v3(0.20, 2.64, -2.18), v3(0.20, 2.92, -2.18), 0.14, 0.14, 8, true, frame)
     for s in 0..2u32 {
         let z: f32 = if s == 0 { -1.6 } else { 1.6 }
-        m.beam(v3(0.3, 2.0, z), v3(0.3, 1.8, z * 0.6), 0.2, 0.2, 0.0, frame)
-        // Mud flaps behind the front tyres.
-        m.block(0.98, 1.5, z * 1.3, 1.06, 3.35, z * 1.95, 0.03, mdl_pen(BLACK, RUBBER, TRUCK_BODY))
+        m.beam(v3(0.3, 2.0, z), v3(0.3, 1.8, z * 0.6), 0.20, 0.20, 0.0, frame)
     }
-    // Hoist rams, three nested stages each.
+    // Telescoping hoist rams (3 stages), hard-chromed middle and upper rods.
     let a: V3 = v3(HOIST_BASE_X, HOIST_BASE_Y, 0.0)
     let b: V3 = v3(HOIST_TOP_X, HOIST_TOP_Y, 0.0)
     let d: V3 = b.sub(a).unit()
@@ -157,11 +304,13 @@ fn mdl_chassis(mut m: Mesh) {
         let z: V3 = v3(0.0, 0.0, if s == 0 { -1.3 } else { 1.3 })
         let base: V3 = a.add(z)
         let top: V3 = b.add(z)
-        m.rod(base, base.add(d.mul(1.5)), 0.22, 10, mdl_pen(YELLOW, METAL, TRUCK_HOIST0))
-        m.rod(top.sub(d.mul(1.55)), top.sub(d.mul(0.05)), 0.16, 10, mdl_pen(CHROME, METAL, TRUCK_HOIST1))
-        m.rod(top.sub(d.mul(1.6)), top, 0.11, 8, mdl_pen(CHROME, METAL, TRUCK_HOIST2))
-        m.rod(top.add(v3(0.0, 0.0, -0.18)), top.add(v3(0.0, 0.0, 0.18)), 0.17, 8, mdl_pen(STEEL, METAL, TRUCK_HOIST2))
-        m.rod(base.add(v3(0.0, 0.0, -0.22)), base.add(v3(0.0, 0.0, 0.22)), 0.2, 8, frame)
+        m.rod(base, base.add(d.mul(1.50)), 0.22, 10, mdl_pen(c_yellow(), METAL, TRUCK_HOIST0))
+        m.cyl(base.add(d.mul(1.42)), base.add(d.mul(1.55)), 0.255, 0.24, 10, false, mdl_pen(c_dark(), METAL, TRUCK_HOIST0))
+        m.rod(top.sub(d.mul(1.55)), top.sub(d.mul(0.05)), 0.16, 10, mdl_pen(c_chrome(), CHROME_MAT, TRUCK_HOIST1))
+        m.cyl(top.sub(d.mul(0.14)), top.sub(d.mul(0.04)), 0.185, 0.175, 10, false, mdl_pen(c_dark(), METAL, TRUCK_HOIST1))
+        m.rod(top.sub(d.mul(1.60)), top, 0.11, 8, mdl_pen(c_chrome(), CHROME_MAT, TRUCK_HOIST2))
+        m.rod(top.add(v3(0.0, 0.0, -0.19)), top.add(v3(0.0, 0.0, 0.19)), 0.17, 8, mdl_pen(c_steel(), METAL, TRUCK_HOIST2))
+        m.rod(base.add(v3(0.0, 0.0, -0.23)), base.add(v3(0.0, 0.0, 0.23)), 0.21, 8, frame)
     }
 }
 
@@ -169,148 +318,439 @@ fn mdl_handrail(mut m: Mesh, a: V3, b: V3, posts: u32, pen: Pen) {
     let up: V3 = v3(0.0, 0.95, 0.0)
     for i in 0..=posts {
         let p: V3 = a.mix(b, i.to_f32() / posts.to_f32())
-        m.cyl(p, p.add(up), 0.035, 0.035, 4, false, pen)
+        m.cyl(p, p.add(up), 0.034, 0.034, 4, false, pen)
     }
-    m.cyl(a.add(up), b.add(up), 0.045, 0.045, 4, false, pen)
-    m.cyl(a.add(up.mul(0.5)), b.add(up.mul(0.5)), 0.028, 0.028, 3, false, pen)
+    m.cyl(a.add(up), b.add(up), 0.044, 0.044, 4, false, pen)
+    m.cyl(a.add(up.mul(0.5)), b.add(up.mul(0.5)), 0.028, 0.028, 4, false, pen)
 }
 
 fn mdl_lamp(mut m: Mesh, x: f32, y: f32, z: f32, size: f32, color: u32) {
     let hs: f32 = size * 0.5
-    m.block(x - 0.22, y - hs - 0.05, z - hs - 0.05, x, y + hs + 0.05, z + hs + 0.05, 0.05, mdl_pen(DARK, METAL, TRUCK_BODY))
-    m.cyl(v3(x, y, z), v3(x + 0.05, y, z), hs, hs * 0.8, 8, true, mdl_pen(color, GLOW, TRUCK_BODY))
+    m.block(x - 0.24, y - hs - 0.06, z - hs - 0.06, x, y + hs + 0.06, z + hs + 0.06, 0.0, mdl_pen(c_dark(), METAL, TRUCK_BODY))
+    m.cyl(v3(x - 0.01, y, z), v3(x + 0.03, y, z), hs + 0.025, hs + 0.01, 8, false, mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY))
+    m.cyl(v3(x, y, z), v3(x + 0.055, y, z), hs * 0.92, hs * 0.78, 8, true, mdl_pen(color, GLOW, TRUCK_BODY))
+}
+
+/// A triangular polyurethane wheel chock racked in a steel holster.
+priv fn mdl_wheel_chock(mut m: Mesh, x: f32, y: f32, z: f32) {
+    let chock: Pen = mdl_pen(c_chock(), MATTE, TRUCK_BODY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY)
+    // Steel tray holster.
+    m.block(x - 0.22, y, z - 0.16, x + 0.22, y + 0.05, z + 0.16, 0.0, frame)
+    m.block(x - 0.22, y + 0.05, z - 0.16, x - 0.18, y + 0.20, z + 0.16, 0.0, frame)
+    // Sloped wedge chock block.
+    m.hexa([
+        v3(x - 0.17, y + 0.05, z - 0.13), v3(x + 0.18, y + 0.05, z - 0.13),
+        v3(x - 0.17, y + 0.27, z - 0.12), v3(x + 0.02, y + 0.15, z - 0.12),
+        v3(x - 0.17, y + 0.05, z + 0.13), v3(x + 0.18, y + 0.05, z + 0.13),
+        v3(x - 0.17, y + 0.27, z + 0.12), v3(x + 0.02, y + 0.15, z + 0.12),
+    ], 0.0, chock)
+    // Grab handle bar.
+    m.rod(v3(x - 0.19, y + 0.22, z - 0.08), v3(x - 0.19, y + 0.22, z + 0.08), 0.016, 4, chrome)
+}
+
+/// Pressurized red mine fire-suppression cylinder in bolted steel brackets.
+priv fn mdl_fire_bottle(mut m: Mesh, x: f32, y: f32, z: f32) {
+    let red: Pen = mdl_pen(c_fire_red(), MATTE, TRUCK_BODY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY)
+    let hose: Pen = mdl_pen(c_hose(), RUBBER, TRUCK_BODY)
+    m.lathe(v3(x, y, z), v3(0.0, 1.0, 0.0), [
+        [0.0, 0.02], [0.145, 0.02], [0.15, 0.72], [0.11, 0.84], [0.05, 0.88], [0.0, 0.88],
+    ], 10, red)
+    // Mounting cradle bands and backplate.
+    m.block(x - 0.20, y, z - 0.16, x - 0.15, y + 0.76, z + 0.16, 0.0, frame)
+    for hy in [0.22f32, 0.56] {
+        m.cyl(v3(x, y + hy, z), v3(x, y + hy + 0.05, z), 0.162, 0.162, 10, false, frame)
+    }
+    // Actuator valve head and discharge line.
+    m.cyl(v3(x, y + 0.87, z), v3(x, y + 0.96, z), 0.052, 0.044, 6, true, chrome)
+    m.rod(v3(x, y + 0.93, z), v3(x - 0.14, y + 0.96, z), 0.022, 4, chrome)
+    m.rod(v3(x - 0.14, y + 0.96, z), v3(x - 0.22, y + 0.70, z + 0.04), 0.020, 4, hose)
 }
 
 fn mdl_front(mut m: Mesh) {
-    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_BODY)
-    let paint2: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY)
-    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
-    let black: Pen = mdl_pen(BLACK, MATTE, TRUCK_BODY)
-    let chrome: Pen = mdl_pen(STEEL, METAL, TRUCK_BODY)
-    // Bumper with hazard chevrons.
-    m.block(4.55, 1.45, -3.2, 5.2, 2.2, 3.2, 0.14, paint)
+    let paint: Pen = mdl_pen(c_yellow(), METAL, TRUCK_BODY)
+    let paint_hi: Pen = mdl_pen(c_yellow_hi(), METAL, TRUCK_BODY)
+    let paint2: Pen = mdl_pen(c_yellow_dark(), METAL, TRUCK_BODY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_BODY)
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_BODY)
+    let black: Pen = mdl_pen(c_black(), MATTE, TRUCK_BODY)
+    let steel: Pen = mdl_pen(c_steel(), METAL, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY)
+    let rubber: Pen = mdl_pen(c_black(), RUBBER, TRUCK_BODY)
+    let refl_lime: Pen = mdl_pen(c_refl_lime(), REFLECT, TRUCK_BODY)
+    let refl_sil: Pen = mdl_pen(c_refl_silver(), REFLECT, TRUCK_BODY)
+    let refl_red: Pen = mdl_pen(c_refl_red(), REFLECT, TRUCK_BODY)
+    // Heavy front bumper with recessed end channels and hazard chevrons.
+    m.block(4.55, 1.45, -3.22, 5.22, 2.22, 3.22, 0.12, paint)
     for i in 0..7u32 {
-        let z: f32 = -1.6 + i.to_f32() * 0.48
-        m.quad(v3(5.21, 1.55, z + 0.24), v3(5.21, 1.55, z), v3(5.21, 2.08, z + 0.2), v3(5.21, 2.08, z + 0.44), black)
+        let z: f32 = -1.60 + i.to_f32() * 0.48
+        m.quad(v3(5.235, 1.56, z + 0.24), v3(5.235, 1.56, z), v3(5.235, 2.08, z + 0.20), v3(5.235, 2.08, z + 0.44), black)
     }
+    // Ground-level emergency isolation and jump-start panel on bumper.
+    m.block(5.18, 1.58, -1.96, 5.26, 2.02, -1.64, 0.0, frame)
+    m.cyl(v3(5.25, 1.84, -1.80), v3(5.30, 1.84, -1.80), 0.055, 0.048, 6, true, mdl_pen(c_fire_red(), MATTE, TRUCK_BODY))
+    // Sloped belly skid plate with steel stiffening ribs.
     m.hexa([
-        v3(4.2, 0.95, -1.4), v3(4.7, 1.05, -1.4), v3(4.4, 1.5, -1.6), v3(5.05, 1.5, -1.6),
-        v3(4.2, 0.95, 1.4), v3(4.7, 1.05, 1.4), v3(4.4, 1.5, 1.6), v3(5.05, 1.5, 1.6),
+        v3(4.2, 0.95, -1.42), v3(4.72, 1.05, -1.42), v3(4.4, 1.50, -1.62), v3(5.06, 1.50, -1.62),
+        v3(4.2, 0.95, 1.42), v3(4.72, 1.05, 1.42), v3(4.4, 1.50, 1.62), v3(5.06, 1.50, 1.62),
     ], 0.05, frame)
+    for z in [-0.95f32, 0.0, 0.95] {
+        m.beam(v3(4.72, 1.05, z), v3(5.06, 1.48, z), 0.08, 0.08, 0.0, cast)
+    }
     for s in 0..2u32 {
         let k: f32 = if s == 0 { -1.0 } else { 1.0 }
-        for z in [2.2f32, 2.75] { mdl_lamp(mut m, 5.3, 1.95, z * k, 0.34, LAMP) }
-        mdl_lamp(mut m, 5.3, 1.72, 3.05 * k, 0.16, AMBER)
-        mdl_lamp(mut m, 5.22, 3.4, 2.85 * k, 0.26, LAMP)
-        // Tow eyes.
-        m.rod(v3(5.2, 1.6, 1.85 * k), v3(5.42, 1.6, 1.85 * k), 0.13, 8, frame)
+        for z in [2.20f32, 2.75] { mdl_lamp(mut m, 5.30, 1.95, z * k, 0.34, c_lamp()) }
+        mdl_lamp(mut m, 5.30, 1.72, 3.05 * k, 0.16, c_amber())
+        mdl_lamp(mut m, 5.22, 3.40, 2.85 * k, 0.26, c_lamp())
+        // Heavy tow clevis pockets and forged steel pins.
+        mdl_zblock(mut m, 5.18, 1.48, k * 1.72, 5.44, 1.72, k * 1.98, 0.0, frame)
+        m.rod(v3(5.34, 1.46, k * 1.85), v3(5.34, 1.76, k * 1.85), 0.055, 6, steel)
+        // High-visibility retro-reflective striping on bumper ends and side wraps.
+        mdl_zblock(mut m, 5.22, 1.50, k * 2.02, 5.25, 1.62, k * 2.58, 0.0, refl_lime)
+        mdl_zblock(mut m, 5.22, 1.50, k * 2.60, 5.25, 1.62, k * 3.14, 0.0, refl_sil)
+        mdl_zblock(mut m, 4.62, 1.66, k * 3.22, 5.16, 1.82, k * 3.25, 0.0, refl_lime)
+        mdl_zblock(mut m, 4.62, 1.84, k * 3.22, 5.16, 1.98, k * 3.25, 0.0, refl_red)
+        // Safety wheel chocks racked on bumper wings.
+        mdl_wheel_chock(mut m, 4.86, 2.22, k * 2.72)
     }
-    // Radiator and grille.
-    m.block(4.25, 2.15, -1.45, 4.75, 3.45, 1.45, 0.1, paint)
-    m.block(4.7, 2.28, -1.25, 4.78, 3.32, 1.25, 0.0, black)
-    for i in 0..13u32 {
-        let z: f32 = -1.2 + i.to_f32() * 0.2
-        m.block(4.76, 2.3, z - 0.035, 4.86, 3.3, z + 0.035, 0.015, chrome)
+    // Multi-layered radiator surround, recessed dark core, louvres and intake mesh.
+    m.block(4.24, 2.15, -1.52, 4.80, 3.46, 1.52, 0.08, paint)
+    m.block(4.66, 2.26, -1.36, 4.82, 3.36, 1.36, 0.0, black)
+    // Horizontal recessed intake louvres.
+    for j in 0..5u32 {
+        let y: f32 = 2.40 + j.to_f32() * 0.21
+        m.block(4.76, y - 0.025, -1.32, 4.85, y + 0.025, 1.32, 0.0, cast)
     }
-    m.block(4.74, 2.72, -1.3, 4.9, 2.86, 1.3, 0.03, paint2)
-    // Engine bay.
-    m.block(1.9, 2.1, -1.15, 4.25, 3.2, 1.15, 0.2, paint2)
+    // Vertical heavy radiator grille bars.
+    for i in 0..15u32 {
+        let z: f32 = -1.26 + i.to_f32() * 0.18
+        m.block(4.80, 2.28, z - 0.028, 4.90, 3.34, z + 0.028, 0.0, steel)
+    }
+    // Heavy central tie bar with bolted end plates (no company logos).
+    m.block(4.78, 2.74, -1.40, 4.94, 2.88, 1.40, 0.0, paint2)
+    for z in [-1.25f32, -0.45, 0.45, 1.25] {
+        m.cyl(v3(4.93, 2.81, z), v3(4.97, 2.81, z), 0.032, 0.028, 4, true, chrome)
+    }
+    // Engine bay cowling with access door panels and louvered side intakes.
+    m.block(1.88, 2.10, -1.16, 4.26, 3.22, 1.16, 0.16, paint2)
+    m.block(2.05, 2.20, -1.20, 4.10, 3.12, 1.20, 0.0, paint_hi)
     for i in 0..6u32 {
-        let x: f32 = 2.2 + i.to_f32() * 0.32
-        m.block(x, 2.35, -1.2, x + 0.14, 3.0, 1.2, 0.02, black)
+        let x: f32 = 2.20 + i.to_f32() * 0.31
+        m.block(x, 2.34, -1.23, x + 0.13, 3.00, 1.23, 0.0, black)
     }
-    // Deck and fenders.
-    m.block(1.6, 3.38, -3.15, 4.95, 3.58, 3.15, 0.06, paint)
-    m.block(4.82, 3.15, -3.18, 5.05, 3.62, 3.18, 0.06, paint)
+    // Main upper deck slab, front fascia beam, perforated deck toe-kick and grating slats.
+    m.block(1.60, 3.38, -3.16, 4.96, 3.58, 3.16, 0.05, paint)
+    m.block(4.82, 3.16, -3.18, 5.06, 3.62, 3.18, 0.05, paint_hi)
+    // Anti-slip recessed catwalk grating bed and steel grating slats behind front fascia lip.
+    m.block(4.36, 3.57, -3.06, 4.82, 3.60, 3.06, 0.0, black)
+    for i in 0..15u32 {
+        let z: f32 = -2.94 + i.to_f32() * 0.42
+        m.block(4.38, 3.59, z - 0.04, 4.81, 3.63, z + 0.04, 0.0, cast)
+    }
+    // Perforated deck edge kick-plate along front rim.
+    m.block(4.94, 3.60, -3.08, 5.00, 3.74, -0.88, 0.0, paint2)
+    m.block(4.94, 3.60, -0.05, 5.00, 3.74, 3.08, 0.0, paint2)
+    // Retro-reflective safety striping along front fascia (between upper work lamps) and deck side skirts.
+    for i in 0..6u32 {
+        let z0: f32 = -2.56 + i.to_f32() * 0.88
+        let p_rf: Pen = if i % 2 == 0 { refl_lime } else { refl_sil }
+        m.block(5.05, 3.24, z0, 5.085, 3.35, z0 + 0.74, 0.0, p_rf)
+    }
     for s in 0..2u32 {
         let k: f32 = if s == 0 { -1.0 } else { 1.0 }
-        m.hexa(box_corners(v3(4.55, 2.2, k * 1.45 - 0.14), v3(4.8, 3.2, k * 1.45 + 0.14)), 0.06, paint)
-        // Sloped fender skirts at each end of the front tyre.
+        // Side deck skirt reflective bands.
+        for i in 0..4u32 {
+            let x0: f32 = 1.78 + i.to_f32() * 0.80
+            let p_rf: Pen = if i % 2 == 0 { refl_lime } else { refl_sil }
+            mdl_zblock(mut m, x0, 3.42, k * 3.16, x0 + 0.68, 3.54, k * 3.195, 0.0, p_rf)
+        }
+        mdl_zblock(mut m, 4.55, 2.20, k * 1.45 - 0.14, 4.80, 3.22, k * 1.45 + 0.14, 0.05, paint)
+        // Sloped fender skirts over front tyres with black rubber flare edging.
+        let z_lo: f32 = std.f32.min(k * 2.1 - 1.0, k * 2.1 + 1.0)
+        let z_hi: f32 = std.f32.max(k * 2.1 - 1.0, k * 2.1 + 1.0)
         m.hexa([
-            v3(4.45, 2.75, k * 2.1 - 1.0), v3(4.85, 2.7, k * 2.1 - 1.0), v3(3.9, 3.38, k * 2.1 - 1.0), v3(4.95, 3.38, k * 2.1 - 1.0),
-            v3(4.45, 2.75, k * 2.1 + 1.0), v3(4.85, 2.7, k * 2.1 + 1.0), v3(3.9, 3.38, k * 2.1 + 1.0), v3(4.95, 3.38, k * 2.1 + 1.0),
-        ], 0.06, paint)
-        m.block(1.55, 2.9, k * 2.6 - 0.55, 1.75, 3.4, k * 2.6 + 0.55, 0.05, paint2)
+            v3(4.45, 2.75, z_lo), v3(4.85, 2.70, z_lo), v3(3.90, 3.38, z_lo), v3(4.95, 3.38, z_lo),
+            v3(4.45, 2.75, z_hi), v3(4.85, 2.70, z_hi), v3(3.90, 3.38, z_hi), v3(4.95, 3.38, z_hi),
+        ], 0.05, paint)
+        mdl_zblock(mut m, 1.55, 2.90, k * 2.60 - 0.55, 1.75, 3.40, k * 2.60 + 0.55, 0.04, paint2)
+        mdl_zblock(mut m, 1.65, 3.34, k * 3.14, 4.92, 3.44, k * 3.24, 0.0, rubber)
     }
+    // Twin red fire suppression cylinders in brackets on front-center deck.
+    mdl_fire_bottle(mut m, 3.48, 3.58, -0.40)
+    mdl_fire_bottle(mut m, 3.48, 3.58, 0.02)
+    // Heavy battery and electrical isolation cabinet on right upper deck (clear of headboard and air cleaners).
+    m.block(2.25, 3.58, 1.72, 2.92, 4.36, 2.90, 0.0, paint2)
+    m.block(2.33, 3.66, 2.89, 2.84, 4.28, 2.93, 0.0, frame)
+    for i in 0..4u32 {
+        let y: f32 = 3.73 + i.to_f32() * 0.135
+        m.block(2.40, y, 2.92, 2.78, y + 0.045, 2.95, 0.0, black)
+    }
+    m.block(2.91, 3.88, 2.68, 2.96, 4.14, 2.82, 0.0, chrome)
+    m.cyl(v3(2.92, 4.20, 2.30), v3(2.99, 4.20, 2.30), 0.055, 0.048, 6, true, mdl_pen(c_fire_red(), MATTE, TRUCK_BODY))
+    m.block(2.27, 4.29, 2.90, 2.90, 4.36, 2.94, 0.0, refl_lime)
     // Diagonal stairway across the radiator, the haul truck's signature.
     let lo: V3 = v3(5.45, 1.15, 2.35)
     let hi: V3 = v3(5.45, 3.55, -0.75)
     for dx in [-0.22f32, 0.22] {
         let off: V3 = v3(dx, 0.0, 0.0)
-        m.beam(lo.add(off), hi.add(off), 0.07, 0.2, 0.02, chrome)
+        m.beam(lo.add(off), hi.add(off), 0.07, 0.20, 0.0, steel)
     }
-    for i in 0..10u32 {
-        let p: V3 = lo.mix(hi, (i.to_f32() + 0.5) / 10.0)
-        m.block(5.2, p.y - 0.03, p.z - 0.2, 5.7, p.y + 0.04, p.z + 0.2, 0.015, chrome)
+    for i in 0..11u32 {
+        let p: V3 = lo.mix(hi, (i.to_f32() + 0.5) / 11.0)
+        m.block(5.20, p.y - 0.03, p.z - 0.19, 5.70, p.y + 0.035, p.z + 0.19, 0.0, steel)
+        m.block(5.68, p.y - 0.025, p.z - 0.18, 5.72, p.y + 0.038, p.z + 0.18, 0.0, paint)
     }
-    mdl_handrail(mut m, v3(5.7, 1.2, 2.35), v3(5.7, 3.6, -0.75), 4, paint)
-    for dz in [2.2f32, 2.65] { m.rod(v3(5.42, 0.55, dz), v3(5.42, 1.3, dz), 0.035, 5, chrome) }
-    for y in [0.65f32, 0.95, 1.22] { m.rod(v3(5.42, y, 2.2), v3(5.42, y, 2.65), 0.035, 5, chrome) }
+    mdl_handrail(mut m, v3(5.70, 1.20, 2.35), v3(5.70, 3.60, -0.75), 4, paint)
+    // Lower flexible drop-down boarding ladder.
+    for dz in [2.20f32, 2.65] { m.rod(v3(5.42, 0.55, dz), v3(5.42, 1.30, dz), 0.034, 5, rubber) }
+    for y in [0.66f32, 0.96, 1.22] { m.rod(v3(5.42, y, 2.20), v3(5.42, y, 2.65), 0.034, 5, steel) }
     // Handrails round the deck.
-    mdl_handrail(mut m, v3(4.95, 3.58, -0.9), v3(4.95, 3.58, -3.05), 3, chrome)
-    mdl_handrail(mut m, v3(4.95, 3.58, 3.05), v3(4.95, 3.58, -0.1), 4, chrome)
-    mdl_handrail(mut m, v3(4.9, 3.58, -3.08), v3(2.4, 3.58, -3.08), 3, chrome)
-    mdl_handrail(mut m, v3(4.9, 3.58, 3.08), v3(2.4, 3.58, 3.08), 3, chrome)
-    // Mirrors.
+    mdl_handrail(mut m, v3(4.95, 3.58, -0.90), v3(4.95, 3.58, -3.05), 3, paint)
+    mdl_handrail(mut m, v3(4.95, 3.58, 3.05), v3(4.95, 3.58, -0.08), 4, paint)
+    mdl_handrail(mut m, v3(4.90, 3.58, -3.08), v3(2.40, 3.58, -3.08), 3, steel)
+    mdl_handrail(mut m, v3(4.90, 3.58, 3.08), v3(2.40, 3.58, 3.08), 3, steel)
+    // Dual-arm mirrors with lower convex spotter mirror.
     for s in 0..2u32 {
         let k: f32 = if s == 0 { -1.0 } else { 1.0 }
-        m.rod(v3(4.9, 4.5, k * 3.0), v3(5.3, 4.75, k * 3.35), 0.035, 5, frame)
-        m.block(5.22, 4.45, k * 3.4 - 0.16, 5.36, 5.15, k * 3.4 + 0.16, 0.05, frame)
-        m.quad(v3(5.21, 4.5, k * 3.4 - 0.12), v3(5.21, 4.5, k * 3.4 + 0.12), v3(5.21, 5.1, k * 3.4 + 0.12), v3(5.21, 5.1, k * 3.4 - 0.12), mdl_pen(CHROME, GLASS, TRUCK_BODY))
+        m.rod(v3(4.90, 4.52, k * 3.00), v3(5.28, 4.78, k * 3.36), 0.032, 5, frame)
+        m.rod(v3(4.90, 4.10, k * 3.00), v3(5.28, 4.22, k * 3.36), 0.028, 5, frame)
+        mdl_zblock(mut m, 5.22, 4.46, k * 3.40 - 0.16, 5.36, 5.16, k * 3.40 + 0.16, 0.0, frame)
+        m.quad(
+            v3(5.205, 4.50, k * 3.40 - 0.12), v3(5.205, 4.50, k * 3.40 + 0.12),
+            v3(5.205, 5.12, k * 3.40 + 0.12), v3(5.205, 5.12, k * 3.40 - 0.12),
+            mdl_pen(c_chrome(), GLASS, TRUCK_BODY),
+        )
+        // Lower wide-angle spotter mirror.
+        mdl_zblock(mut m, 5.23, 4.12, k * 3.38 - 0.13, 5.35, 4.38, k * 3.38 + 0.13, 0.0, frame)
+        m.quad(
+            v3(5.215, 4.15, k * 3.38 - 0.10), v3(5.215, 4.15, k * 3.38 + 0.10),
+            v3(5.215, 4.35, k * 3.38 + 0.10), v3(5.215, 4.35, k * 3.38 - 0.10),
+            mdl_pen(c_chrome(), GLASS, TRUCK_BODY),
+        )
     }
 }
 
 fn mdl_cab(mut m: Mesh) {
-    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_BODY)
-    let frame: Pen = mdl_pen(DARK, METAL, TRUCK_BODY)
-    let glass: Pen = mdl_pen(WINDOW, GLASS, TRUCK_BODY)
-    let chrome: Pen = mdl_pen(CHROME, METAL, TRUCK_BODY)
+    let paint: Pen = mdl_pen(c_yellow(), METAL, TRUCK_BODY)
+    let paint_hi: Pen = mdl_pen(c_yellow_hi(), METAL, TRUCK_BODY)
+    let paint2: Pen = mdl_pen(c_yellow_dark(), METAL, TRUCK_BODY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_BODY)
+    let steel: Pen = mdl_pen(c_steel(), METAL, TRUCK_BODY)
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_BODY)
+    let black: Pen = mdl_pen(c_black(), MATTE, TRUCK_BODY)
+    let cab_int: Pen = mdl_pen(c_cab_int(), MATTE, TRUCK_BODY)
+    let glass: Pen = mdl_pen(c_window(), GLASS, TRUCK_BODY)
+    let chrome: Pen = mdl_pen(c_chrome(), CHROME_MAT, TRUCK_BODY)
+    let rubber: Pen = mdl_pen(c_dark(), RUBBER, TRUCK_BODY)
+    let refl_lime: Pen = mdl_pen(c_refl_lime(), REFLECT, TRUCK_BODY)
+    let refl_sil: Pen = mdl_pen(c_refl_silver(), REFLECT, TRUCK_BODY)
     let z0: f32 = -2.75
     let z1: f32 = -0.85
-    m.block(2.4, 3.58, z0, 4.35, 4.3, z1, 0.1, paint)
-    // Glazed upper half with a raked windscreen.
-    m.hexa([
-        v3(2.45, 4.3, z0 + 0.05), v3(4.3, 4.3, z0 + 0.05), v3(2.45, 5.25, z0 + 0.1), v3(4.02, 5.25, z0 + 0.1),
-        v3(2.45, 4.3, z1 - 0.05), v3(4.3, 4.3, z1 - 0.05), v3(2.45, 5.25, z1 - 0.1), v3(4.02, 5.25, z1 - 0.1),
-    ], 0.05, paint)
-    m.quad(v3(4.32, 4.42, z1 - 0.18), v3(4.32, 4.42, z0 + 0.18), v3(4.09, 5.14, z0 + 0.22), v3(4.09, 5.14, z1 - 0.22), glass)
+    // Lower cab tub with door seam, step recess, hinges and side grab rails.
+    m.block(2.40, 3.58, z0, 4.35, 4.32, z1, 0.08, paint)
+    // Door panel outline, hinges, recessed step pocket and chrome latch handle.
+    m.block(2.74, 3.68, z0 - 0.035, 3.74, 4.28, z0, 0.0, paint_hi)
+    m.block(2.72, 3.66, z0 - 0.045, 2.75, 4.29, z0 - 0.01, 0.0, frame)
+    m.block(3.73, 3.66, z0 - 0.045, 3.76, 4.29, z0 - 0.01, 0.0, frame)
+    m.block(2.96, 3.60, z0 - 0.06, 3.52, 3.74, z0 - 0.01, 0.0, black)
+    m.block(2.98, 3.61, z0 - 0.075, 3.50, 3.65, z0 - 0.02, 0.0, steel)
+    m.block(2.86, 4.04, z0 - 0.09, 3.12, 4.12, z0 - 0.03, 0.0, chrome)
+    for hy in [3.78f32, 4.16] {
+        m.block(3.70, hy, z0 - 0.065, 3.80, hy + 0.07, z0 - 0.02, 0.0, frame)
+    }
+    // Vertical entry grab rails along cab door frame.
+    for gx in [2.62f32, 3.84] {
+        m.rod(v3(gx, 3.76, z0 - 0.11), v3(gx, 4.48, z0 - 0.11), 0.024, 5, chrome)
+        m.rod(v3(gx, 3.80, z0), v3(gx, 3.80, z0 - 0.11), 0.020, 4, frame)
+        m.rod(v3(gx, 4.44, z0), v3(gx, 4.44, z0 - 0.11), 0.020, 4, frame)
+    }
+    // Reflective safety band along cab lower sill (split cleanly around door step pocket).
+    m.block(2.46, 3.61, z0 - 0.025, 2.92, 3.67, z0, 0.0, refl_lime)
+    m.block(3.56, 3.61, z0 - 0.025, 4.30, 3.67, z0, 0.0, refl_lime)
+    // Hollow 3D ROPS upper cab frame (pillars, bulkhead, sill, header and gaskets).
+    m.block(2.42, 4.30, z0 + 0.03, 2.62, 5.26, z1 - 0.03, 0.04, paint)
+    m.block(4.16, 4.30, z0 + 0.03, 4.34, 4.42, z1 - 0.03, 0.0, paint2)
+    m.block(3.94, 5.14, z0 + 0.03, 4.12, 5.26, z1 - 0.03, 0.0, paint)
+    // Raked front A-pillars and vertical C/B-pillars.
     for k in 0..2u32 {
-        let z: f32 = if k == 0 { z0 + 0.03 } else { z1 - 0.03 }
-        let a: V3 = v3(2.62, 4.42, z)
-        let b: V3 = v3(4.1, 4.42, z)
-        let c: V3 = v3(3.92, 5.12, z + if k == 0 { 0.03 } else { -0.03 })
-        let d: V3 = v3(2.62, 5.12, z + if k == 0 { 0.03 } else { -0.03 })
-        if k == 0 { m.quad(b, a, d, c, glass) } else { m.quad(a, b, c, d, glass) }
-        m.block(3.28, 4.38, z - 0.03, 3.38, 5.18, z + 0.03, 0.0, frame)
+        let pz: f32 = if k == 0 { z0 + 0.09 } else { z1 - 0.09 }
+        m.beam(v3(4.26, 4.32, pz), v3(4.02, 5.24, pz), 0.13, 0.14, 0.0, paint)
+        m.block(2.44, 4.30, pz - 0.08, 2.64, 5.26, pz + 0.08, 0.0, paint)
+        m.block(3.31, 4.32, pz - 0.055, 3.41, 5.24, pz + 0.055, 0.0, frame)
+        // Side window sill and top rail.
+        m.block(2.58, 4.30, pz - 0.06, 4.22, 4.41, pz + 0.06, 0.0, frame)
+        m.block(2.58, 5.15, pz - 0.06, 4.04, 5.26, pz + 0.06, 0.0, frame)
     }
-    // Door, handle and wiper.
-    m.block(2.75, 3.66, z0 - 0.05, 3.7, 4.26, z0, 0.02, mdl_pen(YELLOW_DARK, METAL, TRUCK_BODY))
-    m.block(2.85, 4.05, z0 - 0.1, 3.1, 4.12, z0 - 0.04, 0.01, chrome)
-    m.rod(v3(4.38, 4.42, -1.5), v3(4.2, 4.95, -2.1), 0.022, 4, frame)
-    // Roof and light bar.
-    m.block(2.3, 5.25, z0 - 0.05, 4.35, 5.45, z1 + 0.05, 0.08, paint)
-    m.block(4.18, 5.45, -2.65, 4.42, 5.56, -0.95, 0.03, frame)
+    // Rubber window gasket framing front windscreen.
+    m.beam(v3(4.21, 4.41, z0 + 0.16), v3(4.00, 5.15, z0 + 0.16), 0.045, 0.045, 0.0, rubber)
+    m.beam(v3(4.21, 4.41, z1 - 0.16), v3(4.00, 5.15, z1 - 0.16), 0.045, 0.045, 0.0, rubber)
+    m.block(4.18, 4.39, z0 + 0.14, 4.24, 4.44, z1 - 0.14, 0.0, rubber)
+    m.block(3.98, 5.12, z0 + 0.14, 4.04, 5.17, z1 - 0.14, 0.0, rubber)
+    // Dark cab interior behind glass and visible through the open sliding driver window.
+    m.block(2.60, 4.31, z0 + 0.12, 2.66, 5.22, z1 - 0.12, 0.0, cab_int)
+    m.block(2.62, 4.31, z0 + 0.12, 4.14, 4.35, z1 - 0.12, 0.0, cab_int)
+    m.block(2.62, 5.19, z0 + 0.12, 3.98, 5.24, z1 - 0.12, 0.0, cab_int)
+    // Inner dark backing behind right-side glass and windscreen so open window never shows back-faces.
+    m.hexa([
+        v3(2.62, 4.36, z1 - 0.15), v3(4.14, 4.36, z1 - 0.15), v3(2.62, 5.20, z1 - 0.15), v3(3.96, 5.20, z1 - 0.15),
+        v3(2.62, 4.36, z1 - 0.11), v3(4.14, 4.36, z1 - 0.11), v3(2.62, 5.20, z1 - 0.11), v3(3.96, 5.20, z1 - 0.11),
+    ], 0.0, cab_int)
+    m.quad_out(
+        v3(4.17, 4.41, z0 + 0.16), v3(4.17, 4.41, z1 - 0.16),
+        v3(3.96, 5.15, z1 - 0.16), v3(3.96, 5.15, z0 + 0.16),
+        v3(-1.0, -0.3, 0.0), cab_int,
+    )
+    // Internal ROPS roll-cage bracing.
+    m.rod(v3(2.72, 4.38, z0 + 0.20), v3(2.72, 5.16, z1 - 0.20), 0.036, 5, frame)
+    m.rod(v3(2.72, 5.15, z0 + 0.20), v3(3.92, 5.15, z0 + 0.20), 0.034, 5, frame)
+    // Operator seat silhouette (pedestal, cushion, high backrest, headrest).
+    m.block(2.96, 4.34, -2.02, 3.24, 4.52, -1.58, 0.0, frame)
+    m.block(2.94, 4.50, -2.08, 3.42, 4.62, -1.52, 0.0, cab_int)
+    m.hexa([
+        v3(2.88, 4.56, -2.06), v3(3.04, 4.56, -2.06), v3(2.80, 5.06, -2.04), v3(2.96, 5.06, -2.04),
+        v3(2.88, 4.56, -1.54), v3(3.04, 4.56, -1.54), v3(2.80, 5.06, -1.56), v3(2.96, 5.06, -1.56),
+    ], 0.0, cab_int)
+    m.block(2.82, 5.06, -1.94, 2.96, 5.19, -1.66, 0.0, cab_int)
+    // Instrument dash console and subtle backlit display bar.
+    m.hexa([
+        v3(3.78, 4.34, -2.56), v3(4.16, 4.34, -2.56), v3(3.84, 4.64, -2.54), v3(4.12, 4.56, -2.54),
+        v3(3.78, 4.34, -1.04), v3(4.16, 4.34, -1.04), v3(3.84, 4.64, -1.06), v3(4.12, 4.56, -1.06),
+    ], 0.0, frame)
+    m.block(3.78, 4.50, -2.04, 3.82, 4.58, -1.62, 0.0, mdl_pen(rgb(80, 220, 125), GLOW, TRUCK_BODY))
+    // Steering column and steering wheel ring.
+    let sw: V3 = v3(3.56, 4.72, -1.80)
+    m.rod(v3(3.90, 4.46, -1.80), sw, 0.042, 6, frame)
+    m.cyl(sw.add(v3(-0.02, 0.01, 0.0)), sw.add(v3(0.03, -0.02, 0.0)), 0.055, 0.055, 6, true, frame)
+    let sw_u: V3 = v3(0.62, 0.78, 0.0).unit()
+    let sw_v: V3 = v3(0.0, 0.0, 1.0)
+    for i in 0..8u32 {
+        let a0: f32 = i.to_f32() / 8.0 * std.f32.TAU
+        let a1: f32 = (i + 1).to_f32() / 8.0 * std.f32.TAU
+        let p0: V3 = sw.add(sw_u.mul(a0.cos() * 0.17)).add(sw_v.mul(a0.sin() * 0.17))
+        let p1: V3 = sw.add(sw_u.mul(a1.cos() * 0.17)).add(sw_v.mul(a1.sin() * 0.17))
+        m.rod(p0, p1, 0.022, 4, frame)
+    }
+    // Recessed tinted front windscreen (GLASS).
+    m.quad_out(
+        v3(4.21, 4.41, z1 - 0.16), v3(4.21, 4.41, z0 + 0.16),
+        v3(4.00, 5.15, z0 + 0.16), v3(4.00, 5.15, z1 - 0.16),
+        v3(1.0, 0.3, 0.0), glass,
+    )
+    // Recessed right-side window (GLASS, facing +z).
+    m.quad_out(
+        v3(2.62, 4.40, z1 - 0.08), v3(4.14, 4.40, z1 - 0.08),
+        v3(3.96, 5.15, z1 - 0.08), v3(2.62, 5.15, z1 - 0.08),
+        v3(0.0, 0.0, 1.0), glass,
+    )
+    // Left-side driver window: rear pane glazed + front sliding pane partially open.
+    m.quad_out(
+        v3(3.32, 4.40, z0 + 0.08), v3(2.62, 4.40, z0 + 0.08),
+        v3(2.62, 5.15, z0 + 0.08), v3(3.32, 5.15, z0 + 0.08),
+        v3(0.0, 0.0, -1.0), glass,
+    )
+    m.quad_out(
+        v3(3.68, 4.41, z0 + 0.10), v3(3.36, 4.41, z0 + 0.10),
+        v3(3.36, 5.14, z0 + 0.10), v3(3.68, 5.14, z0 + 0.10),
+        v3(0.0, 0.0, -1.0), glass,
+    )
+    m.block(3.66, 4.40, z0 + 0.07, 3.71, 5.15, z0 + 0.12, 0.0, frame)
+    // Double windshield wipers proud of the raked windscreen.
+    for wz in [-2.18f32, -1.36] {
+        m.rod(v3(4.28, 4.42, wz), v3(4.11, 4.98, wz - 0.22), 0.018, 4, frame)
+        m.rod(v3(4.19, 4.72, wz - 0.12), v3(4.06, 5.12, wz - 0.28), 0.020, 4, black)
+    }
+    // External metal sun visor over the windscreen with side mounting gussets.
+    m.hexa([
+        v3(4.04, 5.26, z0 - 0.02), v3(4.52, 5.14, z0 + 0.02), v3(4.04, 5.34, z0 - 0.02), v3(4.52, 5.20, z0 + 0.02),
+        v3(4.04, 5.26, z1 + 0.02), v3(4.52, 5.14, z1 - 0.02), v3(4.04, 5.34, z1 + 0.02), v3(4.52, 5.20, z1 - 0.02),
+    ], 0.0, paint2)
+    for vz in [z0 + 0.04, z1 - 0.04] {
+        m.beam(v3(4.06, 5.16, vz), v3(4.42, 5.16, vz), 0.04, 0.06, 0.0, frame)
+    }
+    // Heavy-duty mine A/C condenser unit on inner right cab wall (clear of tray headboard and ribs).
+    m.block(2.58, 4.34, z1 - 0.02, 3.42, 5.14, z1 + 0.36, 0.0, paint2)
+    m.block(2.66, 4.44, z1 + 0.34, 3.34, 5.04, z1 + 0.38, 0.0, black)
+    for fx in [2.84f32, 3.16] {
+        m.cyl(v3(fx, 4.74, z1 + 0.34), v3(fx, 4.74, z1 + 0.41), 0.14, 0.14, 10, false, frame)
+        m.cyl(v3(fx, 4.74, z1 + 0.36), v3(fx, 4.74, z1 + 0.39), 0.04, 0.04, 6, true, steel)
+    }
+    // Roof slab, low-profile HVAC intake shroud and front LED work-light bar.
+    m.block(2.32, 5.24, z0 - 0.05, 4.36, 5.45, z1 + 0.05, 0.07, paint)
+    m.block(3.08, 5.44, -2.42, 3.86, 5.60, -1.18, 0.0, paint2)
+    m.block(4.18, 5.45, -2.65, 4.42, 5.56, -0.95, 0.0, frame)
     for i in 0..6u32 {
-        let z: f32 = -2.5 + i.to_f32() * 0.28
-        m.block(4.36, 5.47, z - 0.09, 4.47, 5.6, z + 0.09, 0.03, mdl_pen(LAMP, GLOW, TRUCK_BODY))
+        let z: f32 = -2.50 + i.to_f32() * 0.28
+        m.block(4.36, 5.47, z - 0.09, 4.47, 5.59, z + 0.09, 0.0, mdl_pen(c_lamp(), GLOW, TRUCK_BODY))
     }
-    m.rod(v3(2.6, 5.45, -2.5), v3(2.6, 5.6, -2.5), 0.07, 6, frame)
-    m.ball(v3(2.6, 5.64, -2.5), v3(0.11, 0.09, 0.11), 8, 4, false, mdl_pen(AMBER, GLOW, TRUCK_BODY))
-    m.rod(v3(2.35, 5.4, -1.0), v3(2.2, 6.0, -1.0), 0.012, 3, frame)
-    // Air cleaner canisters and exhaust stacks on the other side.
-    for z in [1.45f32, 2.5] {
-        m.rod(v3(3.0, 4.05, z), v3(4.25, 4.05, z), 0.4, 10, paint)
-        m.cyl(v3(4.25, 4.05, z), v3(4.45, 4.05, z), 0.36, 0.22, 10, true, frame)
-        m.block(3.25, 3.58, z - 0.25, 3.45, 3.75, z + 0.25, 0.02, frame)
-        m.rod(v3(3.0, 4.05, z), v3(2.7, 3.6, z), 0.16, 8, frame)
+    // Cab roof amber safety beacon (tucked cleanly under front canopy).
+    m.rod(v3(4.24, 5.54, -2.58), v3(4.24, 5.60, -2.58), 0.065, 6, frame)
+    m.ball(v3(4.24, 5.64, -2.58), v3(0.085, 0.060, 0.085), 8, 4, false, mdl_pen(c_amber(), GLOW, TRUCK_BODY))
+    // Tall flexible mine whip aerial mounted on front-right bumper corner (clear of lamps, canopy and mirror).
+    let wx0: V3 = v3(5.16, 2.22, 3.12)
+    let wx1: V3 = v3(5.26, 3.40, 3.13)
+    let wx2: V3 = v3(5.36, 4.65, 3.14)
+    let wx3: V3 = v3(5.44, 5.80, 3.15)
+    let wx4: V3 = v3(5.48, 6.82, 3.16)
+    m.cyl(wx0, wx0.add(v3(0.02, 0.18, 0.0)), 0.054, 0.036, 6, true, chrome)
+    m.cyl(wx0.add(v3(0.02, 0.16, 0.0)), wx1, 0.025, 0.021, 5, false, frame)
+    m.cyl(wx1, wx2, 0.021, 0.017, 5, false, refl_sil)
+    m.cyl(wx2, wx3, 0.017, 0.013, 5, false, frame)
+    m.cyl(wx3, wx4, 0.013, 0.010, 5, false, refl_sil)
+    m.ball(wx4.add(v3(0.0, 0.025, 0.0)), v3(0.036, 0.036, 0.036), 6, 4, false, mdl_pen(c_amber(), GLOW, TRUCK_BODY))
+    // High-visibility orange triangular pennant flag streaming aft with retro-reflective stripe.
+    let flag_pen: Pen = mdl_pen(c_flag_orange(), CLOTH, TRUCK_BODY)
+    m.hexa([
+        v3(4.92, 6.53, 3.145), v3(5.48, 6.34, 3.145), v3(4.92, 6.58, 3.145), v3(5.48, 6.76, 3.145),
+        v3(4.92, 6.53, 3.175), v3(5.48, 6.34, 3.175), v3(4.92, 6.58, 3.175), v3(5.48, 6.76, 3.175),
+    ], 0.0, flag_pen)
+    for k in [-1.0f32, 1.0] {
+        let fz: f32 = 3.16 + k * 0.026
+        m.quad_out(
+            v3(5.40, 6.43, fz), v3(5.40, 6.67, fz),
+            v3(5.12, 6.59, fz), v3(5.12, 6.49, fz),
+            v3(0.0, 0.0, k), refl_sil,
+        )
     }
-    // Tall stacks punched up through the canopy.
+    // Dual air cleaner canisters with pre-cleaners, chrome clamp straps and rubber intake elbows.
+    for z in [1.45f32, 2.50] {
+        m.rod(v3(3.04, 4.05, z), v3(4.25, 4.05, z), 0.40, 12, paint)
+        for bx in [3.28f32, 3.92] {
+            m.cyl(v3(bx, 4.05, z), v3(bx + 0.07, 4.05, z), 0.42, 0.42, 12, false, chrome)
+        }
+        m.cyl(v3(4.25, 4.05, z), v3(4.48, 4.05, z), 0.37, 0.22, 10, true, frame)
+        m.block(3.25, 3.58, z - 0.25, 3.45, 3.76, z + 0.25, 0.0, frame)
+        m.rod(v3(3.16, 4.05, z), v3(3.00, 3.58, z), 0.16, 8, rubber)
+        // Top pre-cleaner dust bowl intake cap.
+        m.cyl(v3(3.60, 4.42, z), v3(3.60, 4.66, z), 0.13, 0.13, 8, false, frame)
+        m.cyl(v3(3.60, 4.64, z), v3(3.60, 4.78, z), 0.20, 0.18, 8, true, cast)
+    }
+    // Tall exhaust stacks with brushed CHROME_MAT heat shields, perforated louver rings and rain flapper caps.
     for e in TRUCK_EXHAUSTS {
-        m.rod(v3(2.2, 2.9, e[2]), v3(e[0], 3.9, e[2]), 0.18, 8, mdl_pen(STEEL, METAL, TRUCK_BODY))
-        m.cyl(v3(e[0], 3.85, e[2]), v3(e[0], 5.2, e[2]), 0.25, 0.25, 10, true, chrome)
-        m.cyl(v3(e[0], 5.2, e[2]), v3(e[0], e[1] - 0.15, e[2]), 0.17, 0.17, 8, false, mdl_pen(STEEL, METAL, TRUCK_BODY))
-        m.cyl(v3(e[0], e[1] - 0.22, e[2]), v3(e[0] - 0.1, e[1], e[2]), 0.19, 0.23, 8, false, frame)
-        m.cyl(v3(e[0] - 0.1, e[1], e[2]), v3(e[0] - 0.02, e[1] - 0.15, e[2]), 0.21, 0.0, 8, false, mdl_pen(BLACK, MATTE, TRUCK_BODY))
+        let ex: f32 = e[0]
+        let ey: f32 = e[1]
+        let ez: f32 = e[2]
+        m.rod(v3(2.20, 2.90, ez), v3(ex, 3.92, ez), 0.18, 8, cast)
+        // Main muffler core inside heat shield.
+        m.cyl(v3(ex, 3.88, ez), v3(ex, 5.26, ez), 0.21, 0.21, 10, true, cast)
+        // Brushed bare-metal heat shield with perforated dark bands and chrome clamping straps.
+        m.cyl(v3(ex, 3.94, ez), v3(ex, 5.20, ez), 0.26, 0.26, 10, false, chrome)
+        for j in 0..4u32 {
+            let sy: f32 = 4.06 + j.to_f32() * 0.28
+            m.cyl(v3(ex, sy, ez), v3(ex, sy + 0.09, ez), 0.266, 0.266, 10, false, black)
+        }
+        for sy in [3.92f32, 4.54, 5.18] {
+            m.cyl(v3(ex, sy, ez), v3(ex, sy + 0.05, ez), 0.275, 0.275, 10, false, chrome)
+        }
+        // Upper exhaust pipe, curved bell mouth, dark throat and hinged rain flapper cap.
+        m.cyl(v3(ex, 5.24, ez), v3(ex, ey - 0.16, ez), 0.17, 0.17, 10, false, steel)
+        m.cyl(v3(ex, ey - 0.22, ez), v3(ex - 0.09, ey, ez), 0.185, 0.22, 10, false, frame)
+        m.cyl(v3(ex - 0.09, ey, ez), v3(ex - 0.02, ey - 0.16, ez), 0.20, 0.0, 10, false, black)
+        // Hinged rain flapper disc tilted open under exhaust pressure (y <= 6.87).
+        m.rod(v3(ex + 0.16, ey - 0.08, ez), v3(ex + 0.19, ey + 0.04, ez), 0.022, 4, chrome)
+        m.cyl(v3(ex - 0.03, ey + 0.02, ez), v3(ex - 0.018, ey + 0.048, ez), 0.22, 0.21, 10, true, chrome)
     }
 }
 
@@ -323,89 +763,268 @@ const TRAY: [[f32; 5]; 5] = [
     [1.85, 4.02, 5.68, 2.2, 3.4],
 ]
 
+/// Interpolates [floor_y, rim_y, floor_w, rim_w] at longitudinal position `x`.
+priv fn mdl_tray_at(x: f32) -> [f32; 4] {
+    for i in 0..4u64 {
+        let a: [f32; 5] = TRAY[i]
+        let b: [f32; 5] = TRAY[i + 1]
+        if x <= b[0] || i == 3 {
+            let t: f32 = std.f32.clamp((x - a[0]) / (b[0] - a[0]), 0.0, 1.0)
+            return [
+                std.f32.lerp(a[1], b[1], t),
+                std.f32.lerp(a[2], b[2], t),
+                std.f32.lerp(a[3], b[3], t),
+                std.f32.lerp(a[4], b[4], t),
+            ]
+        }
+    }
+    [3.5, 5.2, 2.2, 3.4]
+}
+
+/// Realistic heaped coal load tucked cleanly inside the tray walls and below the rim/headboard.
+priv fn mdl_coal_heap(mut m: Mesh) {
+    let nx: u32 = 14
+    let nz: u32 = 12
+    let cols: u32 = nz + 1
+    let base: u32 = m.verts.len().to_u32()
+    for ix in 0..=nx {
+        let u: f32 = ix.to_f32() / nx.to_f32()
+        let x: f32 = std.f32.lerp(-5.45, 1.88, u)
+        let st: [f32; 4] = mdl_tray_at(x)
+        let fy: f32 = st[0]
+        let ry: f32 = st[1]
+        let fw: f32 = st[2]
+        let rw: f32 = st[3] - 0.16
+        let wall_h: f32 = ry - fy
+        // Perimeter rises against the side walls in the middle and tucks into the floor at rear.
+        let dome_x: f32 = (u * std.f32.PI).sin()
+        let front_bank: f32 = std.f32.clamp((u - 0.72) / 0.28, 0.0, 1.0)
+        let y_wall: f32 = fy + wall_h * (0.48 * dome_x + 0.18 * front_bank) - (1.0 - dome_x) * (1.0 - front_bank) * 0.02
+        let frac_wall: f32 = std.f32.clamp((y_wall - fy) / wall_h, 0.0, 1.0)
+        // Tuck 2 cm into the 15 cm thick inner wall so there are zero gaps and zero poke-through.
+        let half_w: f32 = std.f32.lerp(fw, rw, frac_wall) + 0.02
+        for iz in 0..=nz {
+            let v: f32 = iz.to_f32() / nz.to_f32() * 2.0 - 1.0
+            let z: f32 = v * half_w
+            let across: f32 = std.f32.max(1.0 - v * v, 0.0)
+            // Twin excavator bucket lobes peaking gently below the rim line.
+            let d1: f32 = (u - 0.42) * 3.0
+            let d2: f32 = (u - 0.72) * 3.4
+            let lobes: f32 = 0.72 * (0.0 - d1 * d1).exp() + 0.86 * (0.0 - d2 * d2).exp()
+            let crown: f32 = std.f32.min(lobes, 1.0) * across.sqrt()
+            let lump1: f32 = noise(v3(x * 0.95 + 11.0, 2.3, z * 0.95 + 5.0)) - 0.5
+            let lump2: f32 = noise(v3(x * 2.8 + 31.0, 7.1, z * 2.8 + 19.0)) - 0.5
+            let interior: f32 = across * dome_x
+            let lift: f32 = crown * (wall_h * 0.48) + (lump1 * 0.34 + lump2 * 0.18) * interior
+            // Keep strictly below rim and headboard top so tipping stays clean.
+            let y: f32 = std.f32.clamp(y_wall + lift, fy - 0.02, ry - 0.05)
+            // Keep R < 60 so m.weather never applies rust to coal.
+            let k: f32 = std.f32.clamp(0.84 + 0.24 * crown + 0.22 * lump2, 0.72, 1.08)
+            let col: u32 = shade(c_coal_heap(), k)
+            let _ = m.vert(v3(x, y, z), v3(0.0, 1.0, 0.0), mdl_pen(col, COAL_HEAP, TRUCK_TRAY))
+        }
+    }
+    // Smooth outward normals from grid neighbours: dz x dx points +y.
+    for ix in 0..=nx {
+        let i0: u32 = if ix == 0 { 0 } else { ix - 1 }
+        let i1: u32 = std.num.min(ix + 1, nx)
+        for iz in 0..=nz {
+            let j0: u32 = if iz == 0 { 0 } else { iz - 1 }
+            let j1: u32 = std.num.min(iz + 1, nz)
+            let dx: V3 = vpos(m.verts[(base + i1 * cols + iz).to_u64()]).sub(vpos(m.verts[(base + i0 * cols + iz).to_u64()]))
+            let dz: V3 = vpos(m.verts[(base + ix * cols + j1).to_u64()]).sub(vpos(m.verts[(base + ix * cols + j0).to_u64()]))
+            let nrm: V3 = dz.cross(dx).unit()
+            let at: u64 = (base + ix * cols + iz).to_u64()
+            m.verts[at] = Vertex { nrm: [nrm.x, nrm.y, nrm.z], ..m.verts[at] }
+        }
+    }
+    for ix in 0..nx {
+        for iz in 0..nz {
+            let a: u32 = base + ix * cols + iz
+            let b: u32 = a + 1
+            let c: u32 = base + (ix + 1) * cols + iz + 1
+            let d: u32 = base + (ix + 1) * cols + iz
+            m.quad_at(a, b, c, d)
+        }
+    }
+    // Chunky angular coal boulders half-embedded along the crest for crisp close-up silhouettes.
+    let rocks: [[f32; 4]; 8] = [
+        [-2.8, -0.75, 0.34, 0.24], [-2.1, 0.85, 0.38, 0.26], [-1.35, -0.25, 0.42, 0.28],
+        [-0.70, 0.95, 0.36, 0.25], [-0.15, -1.05, 0.38, 0.25], [0.25, 0.15, 0.40, 0.27],
+        [0.72, -0.55, 0.35, 0.24], [-3.45, 0.15, 0.30, 0.21],
+    ]
+    for r in rocks {
+        let st: [f32; 4] = mdl_tray_at(r[0])
+        let cy: f32 = st[1] - 0.30 - 0.12 * r[1].abs()
+        let col: u32 = shade(c_coal_heap(), 0.88 + 0.18 * noise(v3(r[0] * 3.0, r[1] * 3.0, 2.0)))
+        m.ball(v3(r[0], cy, r[1]), v3(r[2], r[3], r[2] * 0.88), 5, 3, true, mdl_pen(col, COAL_HEAP, TRUCK_TRAY))
+    }
+}
+
+/// Twin canopy-mounted amber safety strobe beacon with wire guard ring.
+priv fn mdl_canopy_beacon(mut m: Mesh, x: f32, y: f32, z: f32) {
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_TRAY)
+    let amber: Pen = mdl_pen(c_amber(), GLOW, TRUCK_TRAY)
+    m.cyl(v3(x, y, z), v3(x, y + 0.08, z), 0.10, 0.09, 8, true, frame)
+    m.cyl(v3(x, y + 0.08, z), v3(x, y + 0.24, z), 0.082, 0.072, 8, false, amber)
+    m.ball(v3(x, y + 0.24, z), v3(0.072, 0.048, 0.072), 8, 4, false, amber)
+    // Protective wire guard bars around strobe dome.
+    for i in 0..4u32 {
+        let a: f32 = i.to_f32() / 4.0 * std.f32.TAU
+        let p0: V3 = v3(x + a.cos() * 0.10, y + 0.06, z + a.sin() * 0.10)
+        let p1: V3 = v3(x + a.cos() * 0.10, y + 0.27, z + a.sin() * 0.10)
+        m.rod(p0, p1, 0.012, 3, frame)
+    }
+    m.cyl(v3(x, y + 0.26, z), v3(x, y + 0.29, z), 0.105, 0.105, 8, false, frame)
+}
+
 fn mdl_tray(mut m: Mesh) {
-    let paint: Pen = mdl_pen(YELLOW, METAL, TRUCK_TRAY)
-    let paint2: Pen = mdl_pen(YELLOW_DARK, METAL, TRUCK_TRAY)
-    let inner: Pen = mdl_pen(COAL, MATTE, TRUCK_TRAY)
+    let paint: Pen = mdl_pen(c_yellow(), METAL, TRUCK_TRAY)
+    let paint_hi: Pen = mdl_pen(c_yellow_hi(), METAL, TRUCK_TRAY)
+    let paint2: Pen = mdl_pen(c_yellow_dark(), METAL, TRUCK_TRAY)
+    let cast: Pen = mdl_pen(c_steel_dark(), METAL, TRUCK_TRAY)
+    let frame: Pen = mdl_pen(c_dark(), METAL, TRUCK_TRAY)
+    let inner: Pen = mdl_pen(c_coal(), MATTE, TRUCK_TRAY)
+    let refl_lime: Pen = mdl_pen(c_refl_lime(), REFLECT, TRUCK_TRAY)
+    let refl_sil: Pen = mdl_pen(c_refl_silver(), REFLECT, TRUCK_TRAY)
+    let refl_red: Pen = mdl_pen(c_refl_red(), REFLECT, TRUCK_TRAY)
     let start: u64 = m.indices.len()
     let vmark: u64 = m.mark()
     let imark: u64 = m.indices.len()
     for i in 0..4u64 {
         let a: [f32; 5] = TRAY[i]
         let b: [f32; 5] = TRAY[i + 1]
-        // Side wall, then its dirty inner skin.
+        // Side wall and its coal-dusted inner wear liner.
         m.hexa([
             v3(a[0], a[1] - 0.16, a[3]), v3(b[0], b[1] - 0.16, b[3]), v3(a[0], a[2], a[4] - 0.14), v3(b[0], b[2], b[4] - 0.14),
             v3(a[0], a[1] - 0.16, a[3] + 0.16), v3(b[0], b[1] - 0.16, b[3] + 0.16), v3(a[0], a[2], a[4]), v3(b[0], b[2], b[4]),
-        ], 0.04, paint)
+        ], 0.04, if i % 2 == 0 { paint } else { paint_hi })
         m.quad(v3(a[0], a[1], a[3] - 0.01), v3(a[0], a[2], a[4] - 0.15), v3(b[0], b[2], b[4] - 0.15), v3(b[0], b[1], b[3] - 0.01), inner)
-        // Rim rail.
-        m.beam(v3(a[0] - 0.05, a[2], a[4] - 0.05), v3(b[0] + 0.05, b[2], b[4] - 0.05), 0.3, 0.24, 0.07, paint)
+        // Heavy upper wear-liner rib along visible inner wall near the rim.
+        let wa_y: f32 = std.f32.lerp(a[1], a[2], 0.78)
+        let wb_y: f32 = std.f32.lerp(b[1], b[2], 0.78)
+        let wa_z: f32 = std.f32.lerp(a[3], a[4] - 0.16, 0.78)
+        let wb_z: f32 = std.f32.lerp(b[3], b[4] - 0.16, 0.78)
+        m.beam(v3(a[0], wa_y, wa_z - 0.02), v3(b[0], wb_y, wb_z - 0.02), 0.06, 0.16, 0.0, cast)
+        // Heavy top rim rail.
+        m.beam(v3(a[0] - 0.05, a[2], a[4] - 0.05), v3(b[0] + 0.05, b[2], b[4] - 0.05), 0.30, 0.24, 0.06, paint)
     }
-    // Ribs down the outside of each wall.
+    // Deep sculpted structural vertical ribs with lower/upper gussets down the outside of each wall.
     for i in 0..9u64 {
         let k: u64 = std.num.min(i / 2, 3)
         let t: f32 = if i == 8 { 1.0 } else { (i % 2).to_f32() * 0.5 }
         let a: [f32; 5] = TRAY[k]
         let b: [f32; 5] = TRAY[k + 1]
         let x: f32 = std.f32.lerp(a[0], b[0], t)
-        let foot: V3 = v3(x, std.f32.lerp(a[1], b[1], t) - 0.1, std.f32.lerp(a[3], b[3], t) + 0.2)
-        let head: V3 = v3(x, std.f32.lerp(a[2], b[2], t) - 0.1, std.f32.lerp(a[4], b[4], t) + 0.03)
-        m.beam(foot, head, 0.2, 0.16, 0.04, if i % 2 == 0 { paint2 } else { paint })
+        let fy: f32 = std.f32.lerp(a[1], b[1], t)
+        let ry: f32 = std.f32.lerp(a[2], b[2], t)
+        let fz: f32 = std.f32.lerp(a[3], b[3], t)
+        let rz: f32 = std.f32.lerp(a[4], b[4], t)
+        let foot: V3 = v3(x, fy - 0.12, fz + 0.24)
+        let head: V3 = v3(x, ry - 0.08, rz + 0.06)
+        m.beam(foot, head, 0.22, 0.20, 0.0, if i % 2 == 0 { paint2 } else { paint })
+        // Lower gusset bracket tying vertical rib into tray floor bolster.
+        m.beam(v3(x, fy - 0.20, fz + 0.04), v3(x, fy + 0.18, fz + 0.36), 0.14, 0.16, 0.0, paint2)
     }
-    m.beam(v3(-5.7, 3.72, 2.18), v3(-3.9, 3.26, 2.4), 0.2, 0.2, 0.05, paint2)
-    m.beam(v3(-3.9, 3.26, 2.4), v3(0.4, 3.3, 2.5), 0.2, 0.2, 0.05, paint2)
-    m.beam(v3(0.4, 3.3, 2.5), v3(1.9, 3.85, 2.4), 0.2, 0.2, 0.05, paint2)
-    for r in [-5.3f32, -4.6] { m.beam(v3(r, 3.95, 2.75), v3(r + 0.02, 4.4, 3.07), 0.12, 0.1, 0.03, paint2) }
-    // Tail lamps.
-    m.block(-5.9, 4.45, 3.0, -5.78, 4.65, 3.2, 0.03, mdl_pen(TAIL, GLOW, TRUCK_TRAY))
+    // Lower horizontal bolster rail and mid-wall stiffener rib.
+    m.beam(v3(-5.70, 3.72, 2.22), v3(-3.90, 3.26, 2.44), 0.22, 0.22, 0.0, paint2)
+    m.beam(v3(-3.90, 3.26, 2.44), v3(0.40, 3.30, 2.54), 0.22, 0.22, 0.0, paint2)
+    m.beam(v3(0.40, 3.30, 2.54), v3(1.90, 3.85, 2.44), 0.22, 0.22, 0.0, paint2)
+    m.beam(v3(-5.65, 4.30, 2.86), v3(-3.90, 4.22, 2.98), 0.12, 0.12, 0.0, paint2)
+    m.beam(v3(-3.90, 4.22, 2.98), v3(1.80, 4.78, 2.98), 0.12, 0.12, 0.0, paint2)
+    // Mine safety retro-reflective striping along lower tray bolster rail.
+    for i in 0..6u32 {
+        let u0: f32 = i.to_f32() / 6.0
+        let u1: f32 = (i.to_f32() + 0.78) / 6.0
+        let x0: f32 = std.f32.lerp(-3.75, 0.30, u0)
+        let x1: f32 = std.f32.lerp(-3.75, 0.30, u1)
+        let y0: f32 = std.f32.lerp(3.26, 3.30, u0)
+        let y1: f32 = std.f32.lerp(3.26, 3.30, u1)
+        let z0: f32 = std.f32.lerp(2.58, 2.67, u0)
+        let z1: f32 = std.f32.lerp(2.58, 2.67, u1)
+        let p_rf: Pen = if i % 2 == 0 { refl_lime } else { refl_sil }
+        m.quad_out(
+            v3(x0, y0 - 0.055, z0), v3(x1, y1 - 0.055, z1),
+            v3(x1, y1 + 0.055, z1), v3(x0, y0 + 0.055, z0),
+            v3(0.0, 0.0, 1.0), p_rf,
+        )
+    }
+    for r in [-5.3f32, -4.6] { m.beam(v3(r, 3.95, 2.75), v3(r + 0.02, 4.42, 3.09), 0.12, 0.10, 0.0, paint2) }
+    // Recessed rear tail/brake/indicator/reverse lamp housing cage and red reflective corner strip.
+    m.block(-5.90, 4.30, 2.92, -5.74, 4.78, 3.26, 0.0, frame)
+    m.block(-5.92, 4.54, 2.97, -5.85, 4.73, 3.21, 0.0, mdl_pen(c_tail(), GLOW, TRUCK_TRAY))
+    m.block(-5.92, 4.35, 3.09, -5.85, 4.50, 3.21, 0.0, mdl_pen(c_amber(), GLOW, TRUCK_TRAY))
+    m.block(-5.92, 4.35, 2.97, -5.85, 4.50, 3.07, 0.0, mdl_pen(c_lamp(), GLOW, TRUCK_TRAY))
+    m.block(-5.91, 3.96, 2.86, -5.86, 4.26, 3.08, 0.0, refl_red)
     m.mirror_since(vmark, imark)
+    // Tray floor plates and coal liner.
     for i in 0..4u64 {
         let a: [f32; 5] = TRAY[i]
         let b: [f32; 5] = TRAY[i + 1]
         m.hexa([
-            v3(a[0], a[1] - 0.2, 0.0 - a[3] - 0.1), v3(b[0], b[1] - 0.2, 0.0 - b[3] - 0.1), v3(a[0], a[1], 0.0 - a[3]), v3(b[0], b[1], 0.0 - b[3]),
-            v3(a[0], a[1] - 0.2, a[3] + 0.1), v3(b[0], b[1] - 0.2, b[3] + 0.1), v3(a[0], a[1], a[3]), v3(b[0], b[1], b[3]),
-        ], 0.03, paint2)
+            v3(a[0], a[1] - 0.22, 0.0 - a[3] - 0.1), v3(b[0], b[1] - 0.22, 0.0 - b[3] - 0.1),
+            v3(a[0], a[1], 0.0 - a[3]), v3(b[0], b[1], 0.0 - b[3]),
+            v3(a[0], a[1] - 0.22, a[3] + 0.1), v3(b[0], b[1] - 0.22, b[3] + 0.1),
+            v3(a[0], a[1], a[3]), v3(b[0], b[1], b[3]),
+        ], 0.0, paint2)
         m.quad(v3(a[0], a[1] + 0.01, a[3]), v3(b[0], b[1] + 0.01, b[3]), v3(b[0], b[1] + 0.01, 0.0 - b[3]), v3(a[0], a[1] + 0.01, 0.0 - a[3]), inner)
     }
-    // Headboard sloping forward into the canopy.
+    // Sloped rear ducktail spill-guard lip with steel wear plate and rear red/amber reflective tape.
     m.hexa([
-        v3(1.75, 3.8, -2.25), v3(1.98, 3.8, -2.25), v3(2.35, 5.75, -3.35), v3(2.6, 5.72, -3.35),
-        v3(1.75, 3.8, 2.25), v3(1.98, 3.8, 2.25), v3(2.35, 5.75, 3.35), v3(2.6, 5.72, 3.35),
+        v3(-5.96, 3.84, -2.10), v3(-5.74, 3.74, -2.10), v3(-5.96, 4.04, -2.04), v3(-5.74, 3.96, -2.04),
+        v3(-5.96, 3.84, 2.10), v3(-5.74, 3.74, 2.10), v3(-5.96, 4.04, 2.04), v3(-5.74, 3.96, 2.04),
+    ], 0.0, cast)
+    for i in 0..6u32 {
+        let z0: f32 = -1.92 + i.to_f32() * 0.66
+        let p_rf: Pen = if i % 2 == 0 { refl_red } else { refl_lime }
+        m.block(-5.98, 3.86, z0, -5.95, 4.00, z0 + 0.54, 0.0, p_rf)
+    }
+    // Headboard sloping forward into the canopy with external vertical stiffeners and inner wear ribs.
+    m.hexa([
+        v3(1.75, 3.80, -2.25), v3(1.98, 3.80, -2.25), v3(2.35, 5.75, -3.35), v3(2.60, 5.72, -3.35),
+        v3(1.75, 3.80, 2.25), v3(1.98, 3.80, 2.25), v3(2.35, 5.75, 3.35), v3(2.60, 5.72, 3.35),
     ], 0.04, paint)
     m.quad(v3(1.74, 3.95, 2.18), v3(2.33, 5.68, 3.25), v3(2.33, 5.68, -3.25), v3(1.74, 3.95, -2.18), inner)
+    for hz in [-2.0f32, -0.70, 0.70, 2.0] {
+        m.beam(v3(1.98, 3.92, hz * 0.85), v3(2.58, 5.68, hz), 0.14, 0.14, 0.0, paint2)
+    }
+    m.beam(v3(2.22, 5.36, -2.95), v3(2.22, 5.36, 2.95), 0.08, 0.14, 0.0, cast)
     // Canopy over the cab.
     m.hexa([
-        v3(2.3, 5.62, -3.42), v3(4.85, 5.78, -3.3), v3(2.3, 5.82, -3.42), v3(4.85, 5.95, -3.3),
-        v3(2.3, 5.62, 3.42), v3(4.85, 5.78, 3.3), v3(2.3, 5.82, 3.42), v3(4.85, 5.95, 3.3),
+        v3(2.30, 5.62, -3.42), v3(4.85, 5.78, -3.30), v3(2.30, 5.82, -3.42), v3(4.85, 5.95, -3.30),
+        v3(2.30, 5.62, 3.42), v3(4.85, 5.78, 3.30), v3(2.30, 5.82, 3.42), v3(4.85, 5.95, 3.30),
     ], 0.06, paint)
-    m.beam(v3(4.85, 5.82, -3.38), v3(4.85, 5.82, 3.38), 0.3, 0.3, 0.08, paint)
-    for z in [-3.35f32, -2.0, -0.67, 0.67, 2.0, 3.35] {
-        m.beam(v3(2.35, 5.88, z), v3(4.85, 6.0, z * 0.98), 0.16, 0.14, 0.04, paint2)
+    m.beam(v3(4.85, 5.82, -3.38), v3(4.85, 5.82, 3.38), 0.30, 0.30, 0.07, paint_hi)
+    // Longitudinal canopy ribs spaced clear of exhaust stacks (z = 0.15, 0.85) and beacons (z = +/-2.65).
+    for z in [-3.35f32, -2.05, -0.75, 1.40, 2.05, 3.35] {
+        m.beam(v3(2.35, 5.88, z), v3(4.85, 6.00, z * 0.98), 0.16, 0.14, 0.0, paint2)
     }
     for s in 0..2u32 {
         let z: f32 = if s == 0 { -3.38 } else { 3.38 }
         m.face(v3(1.95, 5.0, z), v3(4.1, 5.74, z), v3(2.3, 5.75, z), paint2)
         m.face(v3(1.95, 5.0, z), v3(2.3, 5.75, z), v3(4.1, 5.74, z), paint2)
-        m.beam(v3(1.95, 5.0, z), v3(4.1, 5.72, z), 0.14, 0.12, 0.03, paint)
+        m.beam(v3(1.95, 5.0, z), v3(4.1, 5.72, z), 0.14, 0.12, 0.0, paint)
         mdl_lamp_tray(mut m, 4.98, 5.84, z * 0.82)
+        // Twin amber flashing safety beacons on canopy roof corners.
+        mdl_canopy_beacon(mut m, 4.55, 5.92, if s == 0 { -2.65 } else { 2.65 })
     }
-    // Spine beams and the pivot lugs under the floor.
+    // Spine beams and pivot lugs under the floor.
     for s in 0..2u32 {
         let z: f32 = if s == 0 { -1.3 } else { 1.3 }
-        m.beam(v3(-4.3, 3.1, z), v3(-0.3, 3.14, z), 0.26, 0.28, 0.05, paint2)
-        m.beam(v3(TRAY_PIVOT_X - 0.15, TRAY_PIVOT_Y - 0.05, z * 1.14), v3(TRAY_PIVOT_X + 0.15, 3.3, z * 1.14), 0.24, 0.3, 0.05, paint2)
+        m.beam(v3(-4.30, 3.10, z), v3(-0.30, 3.14, z), 0.26, 0.28, 0.0, paint2)
+        m.beam(v3(TRAY_PIVOT_X - 0.15, TRAY_PIVOT_Y - 0.05, z * 1.14), v3(TRAY_PIVOT_X + 0.15, 3.30, z * 1.14), 0.24, 0.30, 0.0, paint2)
     }
-    m.block(-5.9, 3.6, -2.2, -5.72, 3.9, 2.2, 0.05, paint2)
+    m.block(-5.90, 3.60, -2.20, -5.72, 3.86, 2.20, 0.0, paint2)
+    // Refine large painted tray plates before adding the already-dense coal heap.
     m.refine_since(start, 1.4)
+    mdl_coal_heap(mut m)
 }
 
 fn mdl_lamp_tray(mut m: Mesh, x: f32, y: f32, z: f32) {
-    m.block(x - 0.08, y - 0.09, z - 0.14, x + 0.04, y + 0.09, z + 0.14, 0.03, mdl_pen(AMBER, GLOW, TRUCK_TRAY))
+    m.block(x - 0.08, y - 0.09, z - 0.14, x + 0.04, y + 0.09, z + 0.14, 0.0, mdl_pen(c_amber(), GLOW, TRUCK_TRAY))
 }
 
-/// A rigid-frame mining haul truck facing +x, about 11.5 by 7 by 6 metres.
+/// A rigid-frame mining haul truck facing +x, about 11.8 by 7 by 6.9 metres.
 pub fn truck() -> Mesh {
     let m: Mesh = Mesh.new()
     mdl_wheels(mut m)
@@ -415,7 +1034,7 @@ pub fn truck() -> Mesh {
     mdl_cab(mut m)
     m.refine_since(body, 1.6)
     mdl_tray(mut m)
-    m.weather(0.85, RUST, 4.5)
+    m.weather(0.82, c_rust(), 4.5)
     m
 }
 
@@ -427,9 +1046,23 @@ pub fn wreck() -> Mesh {
     let pivot: V3 = v3(TRAY_PIVOT_X, TRAY_PIVOT_Y, 0.0)
     for v in mut m.verts {
         let part: u32 = v.part & 255
-        let mat: u32 = v.part >> 8
+        let mat: u32 = (v.part >> 8) & 255
         let p: V3 = vpos(v)
         let n: V3 = vnrm(v)
+        // Melted/snapped mine whip aerial drooping forward over the front-right corner.
+        if part == TRUCK_BODY && p.x > 4.88 && p.z > 2.95 && p.y > 5.25 {
+            let droop: f32 = (p.y - 5.25) * 0.36
+            p = v3(p.x - droop * 0.40, p.y - droop, p.z - droop * 0.20)
+        }
+        // Charred rubber mudflaps curl and droop smoothly without self-intersection.
+        if part == TRUCK_BODY && mat == RUBBER && p.y < 3.4 {
+            let curl: f32 = (noise(v3(p.y * 1.5, p.z * 1.5, 4.0)) - 0.5) * 0.14
+            p = v3(p.x + curl, p.y - 0.08, p.z)
+        }
+        // Collapsed charred coal load inside the tray before tilting.
+        if mat == COAL_HEAP {
+            p = v3(p.x, p.y - 0.16 - 0.14 * noise(p.mul(1.8)), p.z)
+        }
         if part == TRUCK_TRAY || part == TRUCK_HOIST2 {
             p = p.sub(pivot).turned(2, tray_turn).add(pivot).turned(0, 0.03)
             n = n.turned(2, tray_turn).turned(0, 0.03)
@@ -455,8 +1088,23 @@ pub fn wreck() -> Mesh {
         let k: f32 = noise(p.mul(1.1))
         let color: u32 = blend(rgb(24, 22, 22), rgb(92, 50, 30), (k - 0.46) * 2.4)
         color = blend(color, rgb(110, 104, 98), (noise(p.mul(2.3).add(v3(9.0, 2.0, 4.0))) - 0.66) * 4.0)
-        let out_mat: u32 = if mat == GLASS || mat == GLOW { MATTE } else { METAL }
-        if noise(p.mul(1.7).add(v3(40.0, 8.0, 3.0))) > 0.82 && p.y > 1.8 && n.y > -0.2 {
+        let out_mat: u32 = if mat == GLASS || mat == GLOW || mat == REFLECT || mat == CLOTH {
+            MATTE
+        } else if mat == COAL_HEAP {
+            COAL_HEAP
+        } else {
+            METAL
+        }
+        if mat == COAL_HEAP {
+            color = blend(rgb(26, 24, 26), rgb(64, 52, 46), (k - 0.4) * 1.4)
+            if noise(p.mul(1.9).add(v3(19.0, 4.0, 11.0))) > 0.75 && n.y > 0.1 {
+                color = rgb(215, 72, 10)
+                out_mat = GLOW
+            }
+        } else if mat == CHROME_MAT {
+            // Heat-blued/scorched metal on burnt exhaust shields and rods.
+            color = blend(rgb(36, 38, 46), rgb(88, 62, 48), k)
+        } else if noise(p.mul(1.7).add(v3(40.0, 8.0, 3.0))) > 0.82 && p.y > 1.8 && n.y > -0.2 {
             color = rgb(190, 60, 8)
             out_mat = GLOW
         }

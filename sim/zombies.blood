@@ -152,7 +152,25 @@ priv fn blast_zombies(mut w: World, x: f32, z: f32, reach: f32) {
     }
 }
 
-/// Truck against zombie: fast trucks throw them, slow ones are climbed and mobbed.
+/// Signed distance and local unit outward normal [sdf, g_along, g_across]
+/// from local point (along, across) to rounded vehicle hull (hl, hw, cr).
+priv fn rbox_sdf(along: f32, across: f32, hl: f32, hw: f32, cr: f32) -> [f32; 3] {
+    let qx = absf(along) - (hl - cr)
+    let qz = absf(across) - (hw - cr)
+    let sx: f32 = if along >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+    let sz: f32 = if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+    if qx > 0.0 || qz > 0.0 {
+        let ox = maxf(qx, 0.0)
+        let oz = maxf(qz, 0.0)
+        let d = len2(ox, oz)
+        let inv = 1.0 / maxf(d, 0.0001)
+        return [d - cr, sx * ox * inv, sz * oz * inv]
+    }
+    if qx > qz { [qx - cr, sx, 0.0] } else { [qz - cr, 0.0, sz] }
+}
+
+/// Vehicle against zombie: fast vehicles throw them on actual body contact, slow ones are climbed
+/// and mobbed right up against their tight rounded hull (no oversized rectangular dead-zone).
 priv fn trample(mut w: World, h: f32) {
     let cell = w.cell
     let lox = w.arena.x - cell * 128.0
@@ -160,15 +178,22 @@ priv fn trample(mut w: World, h: f32) {
     for t in 0..w.truck_count.to_u64() {
         let truck = w.trucks[t]
         let r = motion(w.rigs[t])
+        let prado = is_prado(truck)
+        let hl = veh_half_long(truck)
+        let hw = veh_half_wide(truck)
+        let cr: f32 = if prado { 0.45 } else { 0.85 }
+        let max_climbers: u32 = if prado { 10 } else { 48 }
         let x = truck.pos[0]
         let z = truck.pos[2]
         let c = std.f32.cos(truck.heading)
         let s = 0.0 - std.f32.sin(truck.heading)
-        let pace = len2(r.vx, r.vz) + absf(r.yaw) * 4.0
-        let x0 = cell_axis(x - 8.0, lox, cell)
-        let x1 = cell_axis(x + 8.0, lox, cell)
-        let z0 = cell_axis(z - 8.0, loz, cell)
-        let z1 = cell_axis(z + 8.0, loz, cell)
+        let pace = len2(r.vx, r.vz) + absf(r.yaw) * (if prado { 2.5 } else { 4.0 })
+        let fwd = r.vx * c + r.vz * s
+        let sr = len2(hl + 0.8, hw + 0.8)
+        let x0 = cell_axis(x - sr, lox, cell)
+        let x1 = cell_axis(x + sr, lox, cell)
+        let z0 = cell_axis(z - sr, loz, cell)
+        let z1 = cell_axis(z + sr, loz, cell)
         let climbers: u32 = w.rigs[t].climbers
         for cz in z0..=z1 {
             let from = w.cell_start[cz * 256 + x0].to_u64()
@@ -178,47 +203,53 @@ priv fn trample(mut w: World, h: f32) {
                 let dz = w.sorted_z[k] - z
                 let along = dx * c + dz * s
                 let across = dz * c - dx * s
-                if absf(along) > 7.6 || absf(across) > 5.6 { continue }
+                if absf(along) > hl + 0.75 || absf(across) > hw + 0.75 { continue }
                 let i = w.sorted[k].to_u64()
                 let mode = w.bodies[i].mode
                 if mode == FLUNG || mode == CLIMBING { continue }
-                let inside = absf(along) < 5.8 && absf(across) < 3.8
-                if pace > 3.5 && !(pace < 19.0 && !inside && !dead(r.mode) && climbers < 48 && mode == ACTIVE) {
-                    if !inside { continue }
-                    let out: f32 = if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
-                    let kick = between(mut w, 0.15, 0.55) * pace
-                    let carry = between(mut w, 0.6, 1.25)
-                    let up = between(mut w, 2.5, 5.0) + pace * between(mut w, 0.15, 0.75)
-                    fling(mut w, i, r.vx * carry - s * out * kick, up, r.vz * carry + c * out * kick)
+                let q = rbox_sdf(along, across, hl, hw, cr)
+                let sdf = q[0]
+                if sdf >= 0.55 { continue }
+                let gl = q[1]
+                let ga = q[2]
+                let wnx = c * gl - s * ga
+                let wnz = s * gl + c * ga
+                let inside = sdf < 0.15
+                let front_hit = (along > hl - 0.8 && fwd > 3.5) || (along < 0.0 - hl + 0.8 && fwd < 0.0 - 3.5)
+                if (inside && pace > 3.5) || (sdf < 0.35 && front_hit && pace > 5.0) {
+                    let kick = between(mut w, 0.25, 0.65) * pace
+                    let carry = between(mut w, 0.55, 1.15)
+                    let up = between(mut w, 2.2, 4.6) + pace * between(mut w, 0.14, 0.65)
+                    fling(mut w, i, r.vx * carry + wnx * kick, up, r.vz * carry + wnz * kick)
                     let y = w.zombies[i].pos[1] + 0.8
                     if roll(mut w) < 0.5 { spray(mut w, BLOOD, 4, w.sorted_x[k], y, w.sorted_z[k], 4.0, 5.0, 0.55, 1.2) }
                     if roll(mut w) < 0.08 { post(mut w, EVENT_SPLAT, pace / 18.0, w.sorted_x[k], y, w.sorted_z[k]) }
-                } else if mode == ACTIVE && !dead(r.mode) && climbers < 48 {
+                } else if mode == ACTIVE && !dead(r.mode) && climbers < max_climbers && sdf < 0.52 && !front_hit && pace < 16.0 {
                     climbers += 1
                     w.bodies[i].mode = CLIMBING
                     w.bodies[i].target = t.to_u32()
                     w.bodies[i].timer = 0.0
-                    w.bodies[i].local_x = limit(along, 0.0 - 5.6, 5.6)
-                    w.bodies[i].local_z = limit(across, 0.0 - 3.6, 3.6)
+                    let snap = 0.04 - sdf
+                    w.bodies[i].local_x = limit(along + gl * snap, 0.0 - hl, hl)
+                    w.bodies[i].local_z = limit(across + ga * snap, 0.0 - hw, hw)
                     w.zombies[i].state = ATTACK
-                } else if inside {
-                    let px = 5.8 - absf(along)
-                    let pz = 3.8 - absf(across)
-                    if px < pz {
-                        let way: f32 = if along >= 0.0 { px } else { 0.0 - px }
-                        w.zombies[i].pos[0] += c * way
-                        w.zombies[i].pos[2] += s * way
-                    } else {
-                        let way: f32 = if across >= 0.0 { pz } else { 0.0 - pz }
-                        w.zombies[i].pos[0] -= s * way
-                        w.zombies[i].pos[2] += c * way
+                } else if sdf < 0.20 {
+                    let push = 0.20 - sdf
+                    let slide: f32 = if w.zombies[i].seed < 0.5 { 0.0 - 0.35 } else { 0.35 }
+                    w.zombies[i].pos[0] += (wnx - wnz * slide) * push
+                    w.zombies[i].pos[2] += (wnz + wnx * slide) * push
+                    let vn = w.bodies[i].vx * wnx + w.bodies[i].vz * wnz
+                    if vn < 0.0 {
+                        w.bodies[i].vx -= wnx * vn
+                        w.bodies[i].vz -= wnz * vn
                     }
                 }
             }
         }
         w.rigs[t].climbers = climbers
         if !dead(r.mode) && climbers > 0 && w.trucks[t].hp > 0.05 {
-            w.trucks[t].hp -= climbers.to_f32() * 0.00009 * h
+            let drain: f32 = if prado { 0.00035 } else { 0.00009 }
+            w.trucks[t].hp -= climbers.to_f32() * drain * h
         }
     }
 }
@@ -309,7 +340,7 @@ priv fn walk(mut w: World, ground: [f32], i: u64, h: f32) {
             goal_x = dx / d * pace
             goal_z = dz / d * pace
         }
-        if b.banger == 0 && d < 22.0 { state = ATTACK }
+        if b.banger == 0 && w.truck_count > 0 && d < veh_half_long(w.trucks[w.bodies[i].target.to_u64()]) + 14.0 { state = ATTACK }
         w.zombies[i].state = state
         w.zombies[i].phase = frac(w.zombies[i].phase + h * pace * 0.7)
     }
@@ -335,13 +366,16 @@ priv fn climb(mut w: World, i: u64, h: f32) {
     let t = w.bodies[i].target.to_u64()
     let truck = w.trucks[t]
     let r = motion(w.rigs[t])
+    let prado = is_prado(truck)
     let c = std.f32.cos(truck.heading)
     let s = 0.0 - std.f32.sin(truck.heading)
-    let pace = len2(r.vx, r.vz) + absf(r.yaw) * 4.0
+    let pace = len2(r.vx, r.vz) + absf(r.yaw) * (if prado { 2.5 } else { 4.0 })
     w.bodies[i].timer += h
     let lx = w.bodies[i].local_x
     let lz = w.bodies[i].local_z
-    if pace > 22.0 || dead(r.mode) || w.bodies[i].timer > 12.0 {
+    let shake_speed: f32 = if prado { 19.0 } else { 22.0 }
+    let stay: f32 = if prado { 9.0 } else { 12.0 }
+    if pace > shake_speed || dead(r.mode) || w.bodies[i].timer > stay {
         let out: f32 = if lz >= 0.0 { 1.0 } else { 0.0 - 1.0 }
         let kick = between(mut w, 2.0, 7.0)
         let up = between(mut w, 2.0, 7.0)
@@ -351,7 +385,9 @@ priv fn climb(mut w: World, i: u64, h: f32) {
     }
     let x = truck.pos[0] + c * lx - s * lz
     let z = truck.pos[2] + s * lx + c * lz
-    let height = minf(w.bodies[i].timer * 1.1, 1.0 + w.zombies[i].seed * 3.6)
+    let climb_rate: f32 = if prado { 0.85 } else { 1.1 }
+    let max_h: f32 = if prado { 0.65 + w.zombies[i].seed * 1.15 } else { 1.0 + w.zombies[i].seed * 3.6 }
+    let height = minf(w.bodies[i].timer * climb_rate, max_h)
     w.zombies[i].pos = [x, truck.pos[1] + height, z]
     w.zombies[i].heading = heading_of(truck.pos[0] - x, truck.pos[2] - z)
     w.zombies[i].phase = frac(w.zombies[i].phase + h * 2.0)

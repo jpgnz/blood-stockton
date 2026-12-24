@@ -67,10 +67,46 @@ fn Game.begin(mut g: Game) {
 /// Puts everyone in the north pit, once its heights are known.
 fn Game.settle(mut g: Game, ground: [f32]) {
     g.stage.y = sim.ground_height(ground, g.stage.x, g.stage.z) - 0.5
-    sim.init(mut g.world, ground, g.arena, BANGERS, TRUCKS, 666)
-    sim.obstacles(mut g.world, models.CHPP_FOOTPRINTS)
-    sim.truck_obstacles(mut g.world, models.CHPP_CONES)
     g.battle.dress(ground, g.arena, g.stage)
+    sim.init(mut g.world, ground, g.arena, BANGERS, TRUCKS, 666)
+    // Round solid obstacles: all 35 CHPP footprints + 7 North Pit light towers.
+    let circles: [[f32; 4]; 42] = [[0.0; 4]; 42]
+    let ci: u64 = 0
+    for c in models.CHPP_FOOTPRINTS {
+        circles[ci] = c
+        ci += 1
+    }
+    let towers = g.battle.groups[1]
+    for i in 0..towers.count.to_u64() {
+        let p = g.battle.prop_list[towers.first.to_u64() + i]
+        circles[ci] = [p.pos[0], p.pos[2], 2.2, 10.0]
+        ci += 1
+    }
+    sim.obstacles(mut g.world, circles[0..ci])
+    // Rectangular solid structures: all 85 CHPP boxes + North Pit speaker stack + 3 site huts + 5 parked Prados.
+    let boxes: [[f32; 7]; 96] = [[0.0; 7]; 96]
+    let bi: u64 = 0
+    for b in models.CHPP_BOXES {
+        boxes[bi] = b
+        bi += 1
+    }
+    let stack = g.battle.prop_list[g.battle.groups[0].first.to_u64()]
+    boxes[bi] = [stack.pos[0], stack.pos[2], std.f32.cos(stack.heading), -std.f32.sin(stack.heading), 6.0, 34.0, 48.0]
+    bi += 1
+    let huts = g.battle.groups[3]
+    for i in 0..huts.count.to_u64() {
+        let p = g.battle.prop_list[huts.first.to_u64() + i]
+        boxes[bi] = [p.pos[0], p.pos[2], std.f32.cos(p.heading), -std.f32.sin(p.heading), 2.2, 4.4, 4.5]
+        bi += 1
+    }
+    let prados = g.battle.groups[PARKED_PRADOS]
+    for i in 0..prados.count.to_u64() {
+        let p = g.battle.prop_list[prados.first.to_u64() + i]
+        boxes[bi] = [p.pos[0], p.pos[2], std.f32.cos(p.heading), -std.f32.sin(p.heading), 2.45, 0.96, 2.0]
+        bi += 1
+    }
+    sim.box_obstacles(mut g.world, boxes[0..bi])
+    sim.truck_obstacles(mut g.world, models.CHPP_ALL_HEAPS)
 }
 
 @export("gm_resize")
@@ -228,7 +264,8 @@ fn Game.mix_sound(g: Game) needs { Host } {
             let t = g.world.trucks[i]
             if t.wreck > 0.5 { continue }
             let near = math.Vec3.new(t.pos[0], t.pos[1], t.pos[2]).distance(g.story.eye)
-            engines += (0.4 + t.speed.abs() * 0.05) / (1.0 + near * near * 0.002)
+            let weight: f32 = if t.kind > 0.5 { 0.35 } else { 1.0 }
+            engines += weight * (0.4 + t.speed.abs() * 0.05) / (1.0 + near * near * 0.002)
         }
         let centre = math.Vec3.new(g.arena.x, g.stage.y, g.arena.z)
         horde = 1.0 - ease(g.arena.radius * 0.6, 900.0, centre.distance(g.story.eye))
@@ -245,7 +282,7 @@ pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
         g.story.caption = caption
         Host.caption(if caption != 0 { "DJ GecKo" } else { "" })
     }
-    let home: u32 = if g.act == RAVE && g.beat >= LAST_HIT { 1 } else { 0 }
+    let home: u32 = if g.act == RAVE && g.beat >= HOME { 1 } else { 0 }
     if home != g.home {
         g.home = home
         Host.offer_home(home)

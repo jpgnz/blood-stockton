@@ -20,11 +20,45 @@ pub const TERRAIN: str = r#"
 @group(1) @binding(11) var i_gorge: texture_2d<f32>;
 @group(1) @binding(12) var i_arena: texture_2d<f32>;
 @group(1) @binding(13) var i_plant: texture_2d<f32>;
+@group(1) @binding(14) var i_flight: texture_2d_array<f32>;
 
 const CORR = vec4f(-27728.0, -6016.0, 32768.0, 26624.0);
 const PLANT = vec4f(104.0, -128.0, 1024.0, 1024.0);
 const GORGE = vec4f(-20352.0, 15616.0, 4096.0, 4096.0);
 const MINE = vec4f(-2048.0, -2048.0, 4096.0, 4096.0);
+
+// 28 high-resolution flight-path & haul-road tiles (x0, z0, size_m) matching tools/bake/common.py.
+// 0..17: 2048 m (1.0 m/px) corridor ribbon; 18..24: 768 m (0.375 m/px) hero tiles; 25..27: 512 m (0.25 m/px) haul road.
+const FLIGHT_BOXES = array<vec3f, 28>(
+  vec3f(-21120.0, 14848.0, 2048.0),
+  vec3f(-21888.0, 13440.0, 2048.0),
+  vec3f(-22400.0, 11840.0, 2048.0),
+  vec3f(-22656.0, 10240.0, 2048.0),
+  vec3f(-20352.0,  6528.0, 2048.0),
+  vec3f(-18752.0,  6528.0, 2048.0),
+  vec3f(-17152.0,  6464.0, 2048.0),
+  vec3f(-15616.0,  6080.0, 2048.0),
+  vec3f(-14144.0,  5568.0, 2048.0),
+  vec3f(-12736.0,  4928.0, 2048.0),
+  vec3f(-11392.0,  4096.0, 2048.0),
+  vec3f(-10048.0,  3200.0, 2048.0),
+  vec3f( -8768.0,  2240.0, 2048.0),
+  vec3f( -7488.0,  1344.0, 2048.0),
+  vec3f( -6144.0,   576.0, 2048.0),
+  vec3f( -4864.0,  -256.0, 2048.0),
+  vec3f( -3712.0,  -704.0, 2048.0),
+  vec3f( -2688.0,  -384.0, 2048.0),
+  vec3f(-17536.0, 17984.0,  768.0),
+  vec3f(-20160.0, 16064.0,  768.0),
+  vec3f(-22208.0,  9472.0,  768.0),
+  vec3f(-21888.0,  8704.0,  768.0),
+  vec3f(-21248.0,  7488.0,  768.0),
+  vec3f( -1600.0,  -128.0,  768.0),
+  vec3f(  -960.0,  -640.0,  768.0),
+  vec3f(   144.0,  -960.0,  512.0),
+  vec3f(   336.0,  -720.0,  512.0),
+  vec3f(   448.0,  -480.0,  512.0),
+);
 
 fn sample_h(t: texture_2d<u32>, uv: vec2f) -> f32 {
   let size = vec2i(textureDimensions(t));
@@ -135,15 +169,41 @@ fn unpack(t: vec4f) -> vec3f {
   let wa = inside(ua, arena.z, 64.0);
   var albedo = textureSampleGrad(i_corr, smooth_s, uc, dx / CORR.zw, dy / CORR.zw).rgb;
   var packed = textureSampleGrad(n_corr, smooth_s, uc, dx / CORR.zw, dy / CORR.zw);
+  // Tier 1 flight corridor ribbon (1.0 m/px) eliminates 4.0 m/px corridor gaps along the flight path.
+  for (var fi = 0u; fi < 18u; fi++) {
+    let b = FLIGHT_BOXES[fi];
+    let uf = (xz - b.xy) / b.z;
+    if (uf.x > 0.0 && uf.x < 1.0 && uf.y > 0.0 && uf.y < 1.0) {
+      let wf = inside(uf, b.z, 128.0);
+      if (wf > 0.0) {
+        albedo = mix(albedo, textureSampleGrad(i_flight, smooth_s, uf, i32(fi), dx / b.z, dy / b.z).rgb, wf);
+      }
+    }
+  }
   albedo = mix(albedo, textureSampleGrad(i_mine, smooth_s, um, dx / 4096.0, dy / 4096.0).rgb, wm);
   packed = mix(packed, textureSampleGrad(n_mine, smooth_s, um, dx / 4096.0, dy / 4096.0), wm);
   albedo = mix(albedo, textureSampleGrad(i_west, smooth_s, uw, dx / west.z, dy / west.z).rgb, ww);
   packed = mix(packed, textureSampleGrad(n_west, smooth_s, uw, dx / west.z, dy / west.z), ww);
   albedo = mix(albedo, textureSampleGrad(i_gorge, smooth_s, ug, dx / 4096.0, dy / 4096.0).rgb, wg);
   packed = mix(packed, textureSampleGrad(n_gorge, smooth_s, ug, dx / 4096.0, dy / 4096.0), wg);
+  var hi_res = 0.0;
+  // Tier 2 hero tiles (0.375 m/px over Gorge, Westport 0.075 m source, Ridge; 0.25 m/px over March Haul Road).
+  for (var fi = 18u; fi < 28u; fi++) {
+    let b = FLIGHT_BOXES[fi];
+    let uf = (xz - b.xy) / b.z;
+    if (uf.x > 0.0 && uf.x < 1.0 && uf.y > 0.0 && uf.y < 1.0) {
+      let wf = inside(uf, b.z, select(48.0, 32.0, fi >= 25u));
+      if (wf > 0.0) {
+        albedo = mix(albedo, textureSampleGrad(i_flight, smooth_s, uf, i32(fi), dx / b.z, dy / b.z).rgb, wf);
+        hi_res = max(hi_res, wf);
+      }
+    }
+  }
   albedo = mix(albedo, textureSampleGrad(i_arena, smooth_s, ua, dx / arena.z, dy / arena.z).rgb, wa);
   let up = place(xz, PLANT);
-  albedo = mix(albedo, textureSampleGrad(i_plant, smooth_s, up, dx / 1024.0, dy / 1024.0).rgb, inside(up, 1024.0, 64.0));
+  let wp = inside(up, 1024.0, 64.0);
+  albedo = mix(albedo, textureSampleGrad(i_plant, smooth_s, up, dx / 1024.0, dy / 1024.0).rgb, wp);
+  hi_res = max(hi_res, max(wa, wp));
   let blast = distance(xz, f.nova.xz);
   let scorch = select(0.0, smoothstep(190.0, 30.0, blast + (noise(xz * 0.06) - 0.5) * 70.0), f.nova.w > 0.0);
   albedo *= 1.0 - 0.8 * scorch;
@@ -154,8 +214,8 @@ fn unpack(t: vec4f) -> vec3f {
   let view = -v.rel / dist;
   let sea = (1.0 - smoothstep(0.05, 0.5, v.world.y)) * (1.0 - wm);
 
-  // Photos blur up close: add grit and small bumps that fade in near the camera.
-  let near = (1.0 - smoothstep(40.0, 420.0, dist)) * (1.0 - sea);
+  // Subtle micro-relief bumps and grain up close; dialed back over crisp 0.25-0.375 m/px imagery so detail stays sharp.
+  let near = (1.0 - smoothstep(28.0, 260.0, dist)) * (1.0 - sea);
   if (near > 0.0) {
     let green = smoothstep(0.0, 0.06, albedo.g - max(albedo.r, albedo.b));
     let e = 0.18;
@@ -165,10 +225,10 @@ fn unpack(t: vec4f) -> vec3f {
     let a = grit(q, 4, wide * 0.9) + coarse;
     let b = grit(q + vec2f(e, 0), 4, wide * 0.9) + coarse;
     let c = grit(q + vec2f(0, e), 4, wide * 0.9) + coarse;
-    let bump = mix(0.75, 1.2, green) * near;
-    n = normalize(n + vec3f(a - b, 0.0, a - c) * bump * 2.2);
-    let grain = mix(1.0, 0.55 + a * 0.95, near * 0.8);
-    let fine = 1.0 + (noise(xz * 7.0) - 0.5) * 0.35 * (1.0 - smoothstep(8.0, 70.0, dist)) * (1.0 - smoothstep(0.4, 1.0, wide * 7.0));
+    let bump = mix(0.65, 1.05, green) * near;
+    n = normalize(n + vec3f(a - b, 0.0, a - c) * bump * 1.9);
+    let grain = mix(1.0, 0.74 + a * 0.52, near * mix(0.70, 0.38, hi_res));
+    let fine = 1.0 + (noise(xz * 7.0) - 0.5) * 0.24 * (1.0 - smoothstep(6.0, 55.0, dist)) * (1.0 - smoothstep(0.4, 1.0, wide * 7.0));
     albedo *= grain * fine;
   }
 

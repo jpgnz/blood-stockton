@@ -11,6 +11,8 @@ pub const IMAGE_WEST: u32 = 9
 pub const IMAGE_GORGE: u32 = 10
 pub const IMAGE_ARENA: u32 = 11
 pub const IMAGE_PLANT: u32 = 12
+pub const IMAGE_FLIGHT: u32 = 16
+pub const FLIGHT_LAYERS: u32 = 28
 
 const HDR: str = "rgba16float"
 const DEPTH: str = "depth32float"
@@ -36,6 +38,7 @@ pub struct Gpu {
     heights: [u32; 4]
     normal_maps: [u32; 4]
     images: [u32; 6]
+    flight: u32
     post_layout: u32
     bright: u32
     down: u32
@@ -119,7 +122,7 @@ pub fn Gpu.start(mut g: Gpu) needs { Host } {
           {"binding":3,"visibility":2,"sampler":{"type":"comparison"}}]}
         """)
     g.frame_buffer = buffer(FRAME_FLOATS * 4, USE_UNIFORM)
-    let sampler = Host.create(SAMPLER, "{\"minFilter\":\"linear\",\"magFilter\":\"linear\",\"mipmapFilter\":\"linear\",\"maxAnisotropy\":8}")
+    let sampler = Host.create(SAMPLER, "{\"minFilter\":\"linear\",\"magFilter\":\"linear\",\"mipmapFilter\":\"linear\",\"maxAnisotropy\":16}")
     let compare = Host.create(SAMPLER, "{\"minFilter\":\"linear\",\"magFilter\":\"linear\",\"compare\":\"less-equal\"}")
     let shadow = texture_view(target(SHADOW_SIZE, SHADOW_SIZE, 1, DEPTH))
     let blank = texture_view(target(1, 1, 1, DEPTH))
@@ -154,7 +157,28 @@ fn Gpu.start_terrain(mut g: Gpu) needs { Host } {
         g.images[i] = if i == 0 { texture(8192, 6656, 13, "rgba8unorm-srgb") } else { texture(4096, 4096, 12, "rgba8unorm-srgb") }
         views.push(texture_view(g.images[i]))
     }
-    let layout = texture_layout(["uint", "uint", "uint", "uint", "float", "float", "float", "float", "float", "float", "float", "float", "float", "float"])
+    g.flight = texture_array(2048, 2048, FLIGHT_LAYERS, 12, "rgba8unorm-srgb")
+    views.push(texture_array_view(g.flight))
+    // Keep height maps vertex-only (visibility 1) and imagery/normals fragment-only (visibility 2)
+    // so fragment sampled texture count stays well under WebGPU's 16-texture limit.
+    let layout = Host.create(BIND_LAYOUT, """
+        {"entries":[
+          {"binding":0,"visibility":1,"texture":{"sampleType":"uint"}},
+          {"binding":1,"visibility":1,"texture":{"sampleType":"uint"}},
+          {"binding":2,"visibility":1,"texture":{"sampleType":"uint"}},
+          {"binding":3,"visibility":1,"texture":{"sampleType":"uint"}},
+          {"binding":4,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":5,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":6,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":7,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":8,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":9,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":10,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":11,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":12,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":13,"visibility":2,"texture":{"sampleType":"float"}},
+          {"binding":14,"visibility":2,"texture":{"sampleType":"float","viewDimension":"2d-array"}}]}
+        """)
     g.terrain_group = texture_group(layout, views)
     let module = Host.shader("${COMMON}const GRID = ${GRID}u;\n$TERRAIN")
     let solid = "\"primitive\":{\"cullMode\":\"back\"},\"depthStencil\":{\"format\":\"$DEPTH\",\"depthCompare\":\"greater\",\"depthWriteEnabled\":true}"
@@ -184,6 +208,10 @@ fn Gpu.start_terrain(mut g: Gpu) needs { Host } {
     Host.image(IMAGE_GORGE, g.images[3], 0, 0, "data/gorge.webp")
     Host.image(IMAGE_ARENA, g.images[4], 0, 0, "data/arena.webp")
     Host.image(IMAGE_PLANT, g.images[5], 0, 0, "data/plant.webp")
+    for i in 0..FLIGHT_LAYERS {
+        let pad = if i < 10 { "0" } else { "" }
+        Host.image_layer(IMAGE_FLIGHT + i, g.flight, i, "data/flight_${pad}$i.webp")
+    }
 }
 
 fn Gpu.start_post(mut g: Gpu) needs { Host } {
@@ -247,6 +275,10 @@ fn Gpu.keep_target(mut g: Gpu, id: u32) -> u32 needs { Host } {
 }
 
 pub fn Gpu.image_loaded(mut g: Gpu, id: u32) needs { Host } {
+    if id >= IMAGE_FLIGHT {
+        Host.mips_layer(g.flight, id - IMAGE_FLIGHT)
+        return
+    }
     if id >= IMAGE_MINE {
         Host.mips(g.images[(id - IMAGE_MINE + 1).to_u64()])
         return

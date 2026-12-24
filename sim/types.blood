@@ -1,9 +1,13 @@
 namespace sim
 
 pub const MAX_ZOMBIES: u64 = 16384
-pub const MAX_TRUCKS: u64 = 24
+pub const MAX_TRUCKS: u64 = 30
+pub const MAX_BOXES: u64 = 128
 pub const MAX_PARTICLES: u64 = 16384
 pub const MAX_EVENTS: u64 = 64
+
+pub const VEH_HAUL: f32 = 0.0
+pub const VEH_PRADO: f32 = 1.0
 
 pub const EVENT_CRASH: u32 = 0
 pub const EVENT_EXPLOSION: u32 = 1
@@ -41,7 +45,7 @@ pub struct Truck {
     seed: f32
     speed: f32
     wreck: f32
-    spare: f32
+    kind: f32
 }
 
 /// GPU instance, 32 bytes. `size` is the full width in metres, `rgb` linear.
@@ -170,7 +174,7 @@ pub struct Haul {
 @repr(C)
 pub struct World {
     zombies: [Zombie; 16384]
-    trucks: [Truck; 24]
+    trucks: [Truck; 30]
     particles: [Particle; 16384]
     events: [Event; 64]
     zombie_count: u32
@@ -197,14 +201,14 @@ pub struct World {
     focus: [f32; 3]
     arena: Arena
     bodies: [Body; 16384]
-    rigs: [Rig; 24]
+    rigs: [Rig; 30]
     motes: [Mote; 16384]
     cell_start: [u32; 65537]
     cell_of: [u32; 16384]
     sorted: [u32; 16384]
     sorted_x: [f32; 16384]
     sorted_z: [f32; 16384]
-    hauls: [Haul; 24]
+    hauls: [Haul; 30]
     act: u32
     act_time: f32
     gaze_x: f32
@@ -224,6 +228,11 @@ pub struct World {
     obstacle_origin: [f32; 2]
     obstacle_list: [[f32; 4]; 128]
     obstacle_mask: [u64; 8192]
+    box_count: u32
+    box_cell: f32
+    box_origin: [f32; 2]
+    box_list: [[f32; 7]; 128]
+    box_mask: [u64; 8192]
     heap_count: u32
     heaps: [[f32; 4]; 16]
 }
