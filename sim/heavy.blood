@@ -1,0 +1,342 @@
+namespace sim
+
+priv fn heavy_puffs(mut w: World, rate: f32, dt: f32) -> u64 {
+    if !(dt > 0.0) || !(rate > 0.0) { return 0 }
+    let want: f32 = rate * minf(dt, 0.1)
+    let whole: u64 = std.f32.floor(want).to_u64()
+    if chance(mut w) < want - whole.to_f32() { whole + 1 } else { whole }
+}
+
+/// Komatsu D575A-2 Super Dozer slot-dozing through the crowd: carves a persistent dark empty
+/// slot walled by dense flanking windrow berms, rolls a live wave of zombies right on the front
+/// face of the 7.4 m Semi-U blade while flinging ~22% over the wings, enforces hull/track
+/// exclusion, and emits low cutting-edge dust plus diesel exhaust and grouser dust.
+pub fn dozer_crowd(mut w: World, ground: [f32], dt: f32, x: f32, z: f32, heading: f32, speed: f32, pushing: bool) {
+    let fx: f32 = std.f32.cos(heading)
+    let fz: f32 = 0.0 - std.f32.sin(heading)
+    let rx: f32 = std.f32.sin(heading)
+    let rz: f32 = std.f32.cos(heading)
+    let pace: f32 = maxf(absf(speed), 3.0)
+    let step_dt: f32 = minf(dt, 0.05)
+    let count: u64 = w.zombie_count.to_u64()
+
+    for i in 0..count {
+        let zx: f32 = w.zombies[i].pos[0]
+        let zz: f32 = w.zombies[i].pos[2]
+        let dx: f32 = zx - x
+        let dz: f32 = zz - z
+        if absf(dx) > 12.0 || absf(dz) > 12.0 { continue }
+        if w.bodies[i].mode == FLUNG { continue }
+
+        let ahead: f32 = dx * fx + dz * fz
+        let across: f32 = dx * rx + dz * rz
+        let side: f32 = if absf(across) > 0.05 {
+            if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+        } else if w.zombies[i].seed < 0.5 {
+            0.0 - 1.0
+        } else {
+            1.0
+        }
+
+        // Permanent carved slot + tall flanking windrow berms:
+        // Push any zombie inside the slot width so its home sits cleanly on the flanking windrow wall.
+        if ahead >= 0.0 - 6.5 && ahead <= 8.5 && absf(across) <= 4.4 {
+            let hdx: f32 = w.bodies[i].home_x - x
+            let hdz: f32 = w.bodies[i].home_z - z
+            let hahead: f32 = hdx * fx + hdz * fz
+            let hacross: f32 = hdx * rx + hdz * rz
+            if absf(hacross) < 4.9 {
+                let berm_lat: f32 = side * between(mut w, 5.0, 7.6)
+                w.bodies[i].home_x = x + fx * hahead + rx * berm_lat
+                w.bodies[i].home_z = z + fz * hahead + rz * berm_lat
+            }
+        }
+
+        // 7.4 m wide Semi-U blade front capture pocket: live rolling wave + dramatic wing fountains
+        if pushing && ahead >= 3.2 && ahead <= 7.6 && absf(across) <= 4.15 {
+            let fresh: bool = w.bodies[i].mode != DOWN
+            let pop_wing: bool = !fresh && absf(across) > 2.2 && roll(mut w) < 0.35 * step_dt
+            if (fresh && roll(mut w) < 0.22) || pop_wing {
+                let fwd_v: f32 = maxf(speed, 4.0) * between(mut w, 1.0, 1.7) + between(mut w, 3.5, 8.5)
+                let lat_v: f32 = side * between(mut w, 4.5, 11.5)
+                let up: f32 = between(mut w, 5.5, 12.5)
+                fling(mut w, i, fx * fwd_v + rx * lat_v, up, fz * fwd_v + rz * lat_v)
+                let zy: f32 = w.zombies[i].pos[1]
+                if roll(mut w) < 0.35 {
+                    spray(mut w, DUST, 2, zx, zy + 0.8, zz, 3.0, 4.0, 0.8, 1.0)
+                }
+                if roll(mut w) < 0.08 {
+                    post(mut w, EVENT_SPLAT, limit(pace / 10.0, 0.35, 1.0), zx, zy + 0.8, zz)
+                }
+            } else if absf(across) < 3.1 {
+                // Physically bulldozed & rolling right on the front face of the pushed coal wave
+                let seed: f32 = w.zombies[i].seed
+                let wave_ah: f32 = 5.65 + seed * 1.15 + 0.25 * std.f32.sin(seed * 17.0 + w.clock * 4.0)
+                let new_ahead: f32 = limit(maxf(ahead, wave_ah), 5.6, 7.1)
+                let drift: f32 = between(mut w, 0.75, 1.55) * step_dt
+                let new_across: f32 = across + side * drift
+                let nx: f32 = x + fx * new_ahead + rx * new_across
+                let nz: f32 = z + fz * new_ahead + rz * new_across
+                let heap_t: f32 = limit(1.0 - absf(new_across) / 3.2, 0.0, 1.0)
+                let roll_h: f32 = 0.10 + heap_t * (0.42 + 0.68 * (0.5 + 0.5 * std.f32.sin(seed * 19.0 + w.clock * 5.2)))
+                w.zombies[i].pos[0] = nx
+                w.zombies[i].pos[2] = nz
+                w.zombies[i].pos[1] = ground_height(ground, nx, nz) + roll_h
+                w.bodies[i].mode = DOWN
+                w.bodies[i].vx = fx * pace * 0.9 + rx * side * 1.4
+                w.bodies[i].vz = fz * pace * 0.9 + rz * side * 1.4
+                if seed < 0.65 {
+                    w.bodies[i].timer = between(mut w, 0.45, 1.0)
+                    w.zombies[i].state = LYING
+                    w.zombies[i].heading = wrap_angle(w.zombies[i].heading + side * 3.8 * step_dt)
+                } else {
+                    w.bodies[i].timer = 0.35
+                    w.zombies[i].state = RUN
+                    w.zombies[i].phase = frac(w.zombies[i].phase + step_dt * 6.5)
+                    w.zombies[i].heading = heading_of(fx * 0.7 + rx * side * 0.7, fz * 0.7 + rz * side * 0.7)
+                }
+            } else {
+                // Spill cleanly off the blade's angled Semi-U end wings onto the flanking windrow walls
+                let new_ahead: f32 = limit(maxf(ahead, 5.3), 5.2, 7.2)
+                let new_across: f32 = side * between(mut w, 4.6, 6.4)
+                let nx: f32 = x + fx * new_ahead + rx * new_across
+                let nz: f32 = z + fz * new_ahead + rz * new_across
+                w.zombies[i].pos[0] = nx
+                w.zombies[i].pos[2] = nz
+                w.zombies[i].pos[1] = ground_height(ground, nx, nz)
+                w.bodies[i].vx = fx * pace * 0.5 + rx * side * 3.5
+                w.bodies[i].vz = fz * pace * 0.5 + rz * side * 3.5
+                let wall_lat: f32 = side * between(mut w, 5.0, 7.4)
+                w.bodies[i].home_x = x + fx * new_ahead + rx * wall_lat
+                w.bodies[i].home_z = z + fz * new_ahead + rz * wall_lat
+                if w.bodies[i].mode == DOWN {
+                    w.bodies[i].timer = minf(w.bodies[i].timer, 0.55)
+                }
+            }
+            continue
+        }
+
+        // When the blade lifts to dump, settle any zombies that were riding the pushed heap cleanly back to ground
+        if !pushing && ahead >= 3.0 && ahead <= 8.0 && absf(across) <= 4.4 {
+            let gy: f32 = ground_height(ground, zx, zz)
+            if w.zombies[i].pos[1] > gy + 0.05 {
+                w.zombies[i].pos[1] = maxf(gy, w.zombies[i].pos[1] - 6.0 * step_dt)
+            }
+        }
+
+        // Hull & track solid exclusion zone
+        if ahead >= 0.0 - 6.4 && ahead <= 4.6 && absf(across) <= 3.2 {
+            if absf(speed) > 1.5 {
+                let fwd_v: f32 = speed * between(mut w, 0.5, 1.0)
+                let lat_v: f32 = side * between(mut w, 5.0, 10.0)
+                let up: f32 = between(mut w, 4.0, 9.0)
+                fling(mut w, i, fx * fwd_v + rx * lat_v, up, fz * fwd_v + rz * lat_v)
+                if roll(mut w) < 0.08 {
+                    post(mut w, EVENT_SPLAT, limit(absf(speed) / 10.0, 0.3, 1.0), zx, w.zombies[i].pos[1] + 0.8, zz)
+                }
+            } else {
+                let out_across: f32 = side * 4.5
+                let nx: f32 = x + fx * ahead + rx * out_across
+                let nz: f32 = z + fz * ahead + rz * out_across
+                w.zombies[i].pos[0] = nx
+                w.zombies[i].pos[2] = nz
+                w.zombies[i].pos[1] = ground_height(ground, nx, nz)
+            }
+        }
+    }
+
+    // Gritty rolling dirt/coal spray hugging the bottom of the 7.4 m cutting edge without obscuring the dozer
+    if pushing {
+        let wave_n: u64 = heavy_puffs(mut w, 48.0, dt)
+        for _ in 0..wave_n {
+            let across: f32 = between(mut w, 0.0 - 3.6, 3.6)
+            let ahead: f32 = 5.4 + between(mut w, 0.0 - 0.35, 0.65)
+            let px: f32 = x + fx * ahead + rx * across
+            let pz: f32 = z + fz * ahead + rz * across
+            let py: f32 = ground_height(ground, px, pz) + between(mut w, 0.25, 0.85)
+            let side: f32 = if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+            let fwd_v: f32 = maxf(speed, 2.0) * between(mut w, 0.35, 0.85) + between(mut w, 0.8, 2.2)
+            let lat_v: f32 = side * between(mut w, 1.5, 4.2) + between(mut w, 0.0 - 0.8, 0.8)
+            let vy: f32 = between(mut w, 0.7, 2.2)
+            let vx: f32 = fx * fwd_v + rx * lat_v
+            let vz: f32 = fz * fwd_v + rz * lat_v
+            if chance(mut w) < 0.60 {
+                emit(mut w, DUST, px, py, pz, vx, vy, vz, between(mut w, 0.7, 1.45), between(mut w, 0.65, 1.25))
+            } else {
+                emit(mut w, SMOKE, px, py, pz, vx * 0.75, vy * 0.85, vz * 0.75, between(mut w, 0.7, 1.35), between(mut w, 0.7, 1.35))
+            }
+        }
+    }
+
+    // Diesel exhaust smoke & grouser track dust while moving
+    if absf(speed) > 0.5 {
+        let exh_n: u64 = heavy_puffs(mut w, 18.0, dt)
+        let ex_base: f32 = x + fx * 1.05 + rx * 0.25
+        let ez_base: f32 = z + fz * 1.05 + rz * 0.25
+        let ey_base: f32 = ground_height(ground, ex_base, ez_base) + 4.45
+        for _ in 0..exh_n {
+            let ox: f32 = ex_base + between(mut w, 0.0 - 0.15, 0.15)
+            let oz: f32 = ez_base + between(mut w, 0.0 - 0.15, 0.15)
+            let vx: f32 = fx * speed * 0.3 + between(mut w, 0.0 - 0.8, 0.8)
+            let vz: f32 = fz * speed * 0.3 + between(mut w, 0.0 - 0.8, 0.8)
+            emit(mut w, SMOKE, ox, ey_base, oz, vx, between(mut w, 3.5, 6.5), vz, between(mut w, 0.45, 0.95), between(mut w, 1.2, 2.2))
+        }
+
+        let trk_n: u64 = heavy_puffs(mut w, 28.0, dt)
+        for _ in 0..trk_n {
+            let tside: f32 = if chance(mut w) < 0.5 { 1.0 } else { 0.0 - 1.0 }
+            let tahead: f32 = if speed >= 0.0 { between(mut w, 0.0 - 3.6, 0.0 - 1.6) } else { between(mut w, 1.6, 3.6) }
+            let tacross: f32 = tside * between(mut w, 1.5, 2.3)
+            let tx: f32 = x + fx * tahead + rx * tacross
+            let tz: f32 = z + fz * tahead + rz * tacross
+            let ty: f32 = ground_height(ground, tx, tz) + between(mut w, 0.2, 0.8)
+            emit(mut w, DUST, tx, ty, tz, between(mut w, 0.0 - 1.5, 1.5), between(mut w, 0.8, 2.5), between(mut w, 0.0 - 1.5, 1.5), between(mut w, 0.8, 1.6), between(mut w, 0.9, 1.8))
+        }
+    }
+}
+
+/// EX8000-7 excavator CHPP demolition impacts, persistent burning wreckage, massive crawler
+/// exclusion, and 360-degree spinning bucket/counterweight crowd mayhem.
+pub fn excavator_mayhem(mut w: World, ground: [f32], dt: f32, x: f32, z: f32, heading: f32, slew: f32, speed: f32, spinning: bool, chpp_dmg: f32, smash_event: u32) {
+    let count: u64 = w.zombie_count.to_u64()
+
+    // 1. CHPP destruction impact bursts
+    if smash_event > 0 {
+        let tx: f32 = if smash_event == 1 { 805.8 } else if smash_event == 2 { 788.1 } else { 796.5 }
+        let tz: f32 = if smash_event == 1 { 463.8 } else if smash_event == 2 { 452.1 } else { 458.0 }
+        let ty: f32 = ground_height(ground, tx, tz)
+
+        post(mut w, EVENT_EXPLOSION, 1.0, tx, ty + 8.0, tz)
+        w.explosions += 1
+        spray(mut w, FIRE, 150, tx, ty + 7.5, tz, 11.0, 24.0, 3.0, 1.5)
+        spray(mut w, SPARK, 260, tx, ty + 8.0, tz, 22.0, 36.0, 0.42, 2.4)
+        spray(mut w, SMOKE, 45, tx, ty + 9.0, tz, 8.0, 14.0, 3.2, 3.8)
+        spray(mut w, DUST, 60, tx, ty + 5.5, tz, 12.0, 14.0, 2.8, 3.0)
+
+        for i in 0..count {
+            if w.bodies[i].mode == FLUNG { continue }
+            let dx: f32 = w.zombies[i].pos[0] - tx
+            let dz: f32 = w.zombies[i].pos[2] - tz
+            let d2: f32 = dx * dx + dz * dz
+            if d2 >= 324.0 { continue }
+            let d: f32 = maxf(0.5, root(d2))
+            let ox: f32 = if d2 > 0.0001 { dx / root(d2) } else { 1.0 }
+            let oz: f32 = if d2 > 0.0001 { dz / root(d2) } else { 0.0 }
+            let force: f32 = (1.0 - d / 18.0) * 18.0 + 6.0
+            let up: f32 = between(mut w, 8.0, 16.0) + (1.0 - d / 18.0) * 4.0
+            fling(mut w, i, ox * force, up, oz * force)
+        }
+    }
+
+    // 2. Persistent burning wreckage of the destroyed CHPP end
+    if chpp_dmg > 0.35 {
+        let dmg: f32 = limit(chpp_dmg, 0.35, 1.0)
+        let burn_n: u64 = heavy_puffs(mut w, 25.0 + dmg * 15.0, dt)
+        for _ in 0..burn_n {
+            let pick: f32 = chance(mut w)
+            let bx: f32 = if pick < 0.5 { 805.8 } else { 788.1 }
+            let bz: f32 = if pick < 0.5 { 463.8 } else { 452.1 }
+            let ox: f32 = bx + between(mut w, 0.0 - 4.5, 4.5)
+            let oz: f32 = bz + between(mut w, 0.0 - 4.5, 4.5)
+            let oy: f32 = ground_height(ground, ox, oz) + between(mut w, 2.5, 9.5)
+            let kr: f32 = chance(mut w)
+            if kr < 0.62 {
+                emit(mut w, SMOKE, ox, oy, oz, between(mut w, 0.0 - 2.2, 2.2), between(mut w, 3.0, 7.5), between(mut w, 0.0 - 2.2, 2.2), between(mut w, 2.0, 4.2), between(mut w, 2.2, 4.2))
+            } else if kr < 0.85 {
+                emit(mut w, FIRE, ox, oy - 1.0, oz, between(mut w, 0.0 - 1.8, 1.8), between(mut w, 3.5, 8.5), between(mut w, 0.0 - 1.8, 1.8), between(mut w, 1.4, 2.8), between(mut w, 0.6, 1.3))
+            } else {
+                emit(mut w, SPARK, ox, oy, oz, between(mut w, 0.0 - 5.0, 5.0), between(mut w, 6.0, 14.0), between(mut w, 0.0 - 5.0, 5.0), between(mut w, 0.25, 0.45), between(mut w, 1.0, 2.2))
+            }
+        }
+    }
+
+    // 3. Crawler exclusion + 360-degree spinning bucket/counterweight sweep
+    let a: f32 = heading + slew
+    let bfx: f32 = std.f32.cos(a)
+    let bfz: f32 = 0.0 - std.f32.sin(a)
+    let brx: f32 = std.f32.sin(a)
+    let brz: f32 = std.f32.cos(a)
+    let tang_x: f32 = 0.0 - std.f32.sin(a)
+    let tang_z: f32 = 0.0 - std.f32.cos(a)
+    let buck_x: f32 = x + bfx * 14.8
+    let buck_z: f32 = z + bfz * 14.8
+    let cw_x: f32 = x - bfx * 7.6
+    let cw_z: f32 = z - bfz * 7.6
+    let bound: f32 = if spinning { 21.0 } else { 7.5 }
+
+    for i in 0..count {
+        let zx: f32 = w.zombies[i].pos[0]
+        let zz: f32 = w.zombies[i].pos[2]
+        let dx: f32 = zx - x
+        let dz: f32 = zz - z
+        if absf(dx) > bound || absf(dz) > bound { continue }
+        if w.bodies[i].mode == FLUNG { continue }
+
+        let d2: f32 = dx * dx + dz * dz
+        // Massive 10.5 m x 8.65 m crawlers (r = 6.4 m)
+        if d2 < 40.96 {
+            let ox: f32 = if d2 > 0.0001 { dx / root(d2) } else { 1.0 }
+            let oz: f32 = if d2 > 0.0001 { dz / root(d2) } else { 0.0 }
+            if absf(speed) > 0.5 {
+                let kick: f32 = maxf(absf(speed) * 1.4, 5.5) + between(mut w, 2.0, 5.0)
+                let up: f32 = between(mut w, 5.0, 10.5)
+                fling(mut w, i, ox * kick, up, oz * kick)
+                if roll(mut w) < 0.10 {
+                    post(mut w, EVENT_SPLAT, limit(absf(speed) / 8.0, 0.35, 1.0), zx, w.zombies[i].pos[1] + 0.8, zz)
+                }
+            } else {
+                let nx: f32 = x + ox * 6.6
+                let nz: f32 = z + oz * 6.6
+                w.zombies[i].pos[0] = nx
+                w.zombies[i].pos[2] = nz
+                w.zombies[i].pos[1] = ground_height(ground, nx, nz)
+            }
+            continue
+        }
+
+        if spinning {
+            let bdx: f32 = zx - buck_x
+            let bdz: f32 = zz - buck_z
+            if bdx * bdx + bdz * bdz < 23.04 {
+                let d: f32 = maxf(0.5, root(d2))
+                let out_x: f32 = dx / d
+                let out_z: f32 = dz / d
+                let up: f32 = between(mut w, 9.0, 17.0)
+                fling(mut w, i, tang_x * 16.0 + out_x * 9.0, up, tang_z * 16.0 + out_z * 9.0)
+                let zy: f32 = w.zombies[i].pos[1]
+                if roll(mut w) < 0.25 { spray(mut w, DUST, 2, zx, zy + 1.0, zz, 4.0, 5.0, 1.0, 1.2) }
+                if roll(mut w) < 0.15 { spray(mut w, SPARK, 3, zx, zy + 1.0, zz, 6.0, 8.0, 0.3, 0.9) }
+                if roll(mut w) < 0.10 { post(mut w, EVENT_SPLAT, 0.9, zx, zy + 1.0, zz) }
+                continue
+            }
+
+            let cdx: f32 = zx - cw_x
+            let cdz: f32 = zz - cw_z
+            if cdx * cdx + cdz * cdz < 17.64 {
+                let d: f32 = maxf(0.5, root(d2))
+                let out_x: f32 = dx / d
+                let out_z: f32 = dz / d
+                let up: f32 = between(mut w, 9.0, 17.0)
+                fling(mut w, i, (0.0 - tang_x) * 16.0 + out_x * 9.0, up, (0.0 - tang_z) * 16.0 + out_z * 9.0)
+                let zy: f32 = w.zombies[i].pos[1]
+                if roll(mut w) < 0.25 { spray(mut w, DUST, 2, zx, zy + 1.0, zz, 4.0, 5.0, 1.0, 1.2) }
+                if roll(mut w) < 0.12 { spray(mut w, SPARK, 2, zx, zy + 1.0, zz, 5.0, 7.0, 0.3, 0.9) }
+                if roll(mut w) < 0.10 { post(mut w, EVENT_SPLAT, 0.85, zx, zy + 1.0, zz) }
+            }
+        }
+    }
+
+    // 4. Twin diesel exhaust smoke from spinning upper house (r = -3.85 m, y + 9.6 m)
+    if spinning {
+        let ex_n: u64 = heavy_puffs(mut w, 28.0, dt)
+        let ey: f32 = ground_height(ground, x, z) + 9.6
+        for _ in 0..ex_n {
+            let stack_side: f32 = if chance(mut w) < 0.5 { 1.35 } else { 0.0 - 1.35 }
+            let ex: f32 = x - bfx * 3.85 + brx * stack_side + between(mut w, 0.0 - 0.2, 0.2)
+            let ez: f32 = z - bfz * 3.85 + brz * stack_side + between(mut w, 0.0 - 0.2, 0.2)
+            let vx: f32 = (0.0 - tang_x) * 2.5 + between(mut w, 0.0 - 1.2, 1.2)
+            let vz: f32 = (0.0 - tang_z) * 2.5 + between(mut w, 0.0 - 1.2, 1.2)
+            emit(mut w, SMOKE, ex, ey, ez, vx, between(mut w, 4.5, 8.5), vz, between(mut w, 0.8, 1.6), between(mut w, 1.6, 2.8))
+        }
+    }
+}

@@ -28,17 +28,17 @@
   .taken #reset, .knock-off #home { display: block }
   @keyframes appear { from { opacity: 0 } }
   /* Pause and a dash for each scene. The dashes touch, and are taller than they look, so that they are easy to click. */
-  #bar { position: fixed; left: 50%; bottom: calc(.5rem + env(safe-area-inset-bottom)); translate: -50%; display: flex; align-items: start; gap: .35rem; opacity: 0; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
+  #bar { position: fixed; left: 50%; bottom: calc(.5rem + env(safe-area-inset-bottom)); translate: -50%; display: flex; align-items: center; gap: .35rem; opacity: 0; visibility: hidden; transition: opacity .8s, visibility 0s .8s }
   .riding #bar { opacity: 1; visibility: visible; transition: opacity .8s }
-  #pause { display: flex; align-items: start; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0 0 .9rem; border-radius: 0; background: none; color: inherit; opacity: .65; transition: opacity .2s }
+  #pause { display: flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0 0 .9rem; border-radius: 0; background: none; color: inherit; opacity: .65; transition: opacity .2s }
   #pause:is(:hover, :focus-visible), .paused #pause { opacity: 1 }
-  #pause svg { width: 10px; height: 10px; margin-top: -4px; filter: drop-shadow(0 0 4px #0008); fill: currentColor }
+  #pause svg { width: 10px; height: 10px; filter: drop-shadow(0 0 4px #0008); fill: currentColor }
   #pause .play { display: none }
   .paused #pause .pause { display: none }
   .paused #pause .play { display: block }
   #scenes { display: flex; width: clamp(10rem, 100vw - 48rem, 18rem) }
-  #scenes button { flex: 1; height: 1.75rem; padding: 0 .2rem .9rem; border-radius: 0; background: none }
-  #scenes button::before { content: ''; display: block; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #fff calc(var(--done, 0) * 100%), #fff5 0); box-shadow: 0 0 4px #0008; opacity: .65; transition: opacity .2s }
+  #scenes button { flex: 1; display: flex; align-items: center; height: 1.75rem; padding: 0 .2rem .9rem; border-radius: 0; background: none }
+  #scenes button::before { content: ''; width: 100%; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #fff calc(var(--done, 0) * 100%), #fff5 0); box-shadow: 0 0 4px #0008; opacity: .65; transition: opacity .2s }
   #scenes button:is(:hover, :focus-visible)::before { opacity: 1 }
   #blackout { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .8s }
   .dark #blackout { opacity: 1 }

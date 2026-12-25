@@ -77,6 +77,161 @@ fn prado_pose(part: u32, pos: vec3f, nrm: vec3f, steer: f32, wheel: f32, speed: 
     return q;
 }
 
+fn dozer_pose(part: u32, pos: vec3f, nrm: vec3f, blade_a: f32, ripper_a: f32, load: f32) -> Posed {
+    let q = Posed(pos, nrm);
+    if part == ${DOZER_BLADE}u {
+        return mdl_turn(q, vec3f(-0.78, 0.80, 0.0), vec3f(0.0, 0.0, blade_a));
+    }
+    if part == ${DOZER_HEAP}u {
+        let k = clamp(load, 0.0, 1.0);
+        if k <= 0.01 {
+            return Posed(vec3f(0.0, -1000.0, 0.0), nrm);
+        }
+        let piv = vec3f(4.65, 0.04, 0.0);
+        let sc = vec3f(0.20 + 0.80 * k, k, 0.45 + 0.55 * k);
+        let scaled = Posed(piv + (q.pos - piv) * sc, normalize(q.nrm / sc));
+        return mdl_turn(scaled, vec3f(-0.78, 0.80, 0.0), vec3f(0.0, 0.0, blade_a));
+    }
+    if part == ${DOZER_RIPPER}u {
+        return mdl_turn(q, vec3f(-3.56, 1.08, 0.0), vec3f(0.0, 0.0, ripper_a));
+    }
+    return q;
+}
+
+fn exc_cyl(q: Posed, a: vec2f, b0: vec2f, b1: vec2f, is_rod: bool) -> Posed {
+    let d0 = b0 - a;
+    let d1 = b1 - a;
+    let da = atan2(d1.y, d1.x) - atan2(d0.y, d0.x);
+    var r = mdl_turn(q, vec3f(a, q.pos.z), vec3f(0.0, 0.0, da));
+    if is_rod {
+        let slide = normalize(d1) * (length(d1) - length(d0));
+        r.pos += vec3f(slide, 0.0);
+    }
+    return r;
+}
+
+fn excavator_pose(part: u32, pos: vec3f, nrm: vec3f, slew: f32, boom_a: f32, arm_a: f32, bkt_a: f32) -> Posed {
+    var q = Posed(pos, nrm);
+    if part == ${EXC_UNDER}u {
+        return q;
+    }
+    let boom_piv = vec3f(2.65, 5.65, 0.0);
+    let arm_piv = vec3f(12.65, 10.15, 0.0);
+    let bkt_piv = vec3f(14.45, 4.75, 0.0);
+    if part == ${EXC_BOOM_CYL_B}u || part == ${EXC_BOOM_CYL_R}u {
+        let a = vec2f(3.65, 4.15);
+        let b0 = vec2f(7.55, 9.15);
+        let b1 = (mdl_rz(vec3f(b0, 0.0) - boom_piv, boom_a) + boom_piv).xy;
+        q = exc_cyl(q, a, b0, b1, part == ${EXC_BOOM_CYL_R}u);
+        return mdl_turn(q, vec3f(0.0, 0.0, 0.0), vec3f(0.0, slew, 0.0));
+    }
+    if part == ${EXC_ARM_CYL_B}u || part == ${EXC_ARM_CYL_R}u {
+        let a = vec2f(7.20, 12.25);
+        let b0 = vec2f(11.85, 13.05);
+        let b1 = (mdl_rz(vec3f(b0, 0.0) - arm_piv, arm_a) + arm_piv).xy;
+        q = exc_cyl(q, a, b0, b1, part == ${EXC_ARM_CYL_R}u);
+        q = mdl_turn(q, boom_piv, vec3f(0.0, 0.0, boom_a));
+        return mdl_turn(q, vec3f(0.0, 0.0, 0.0), vec3f(0.0, slew, 0.0));
+    }
+    if part >= ${EXC_BKT_CYL_B}u && part <= ${EXC_HLINK}u {
+        let p_id = vec2f(14.12, 5.75);
+        let b0 = vec2f(15.15, 6.25);
+        let c0 = vec2f(15.95, 4.55);
+        let l1 = length(b0 - p_id);
+        let l2 = length(c0 - b0);
+        let c1 = (mdl_rz(vec3f(c0, 0.0) - bkt_piv, bkt_a) + bkt_piv).xy;
+        let dc = c1 - p_id;
+        let dist_raw = max(length(dc), 0.001);
+        let dist = clamp(dist_raw, abs(l2 - l1) + 0.02, l1 + l2 - 0.02);
+        let along = (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist);
+        let h = sqrt(max(l1 * l1 - along * along, 0.0));
+        let u = dc / dist_raw;
+        let perp = vec2f(-u.y, u.x);
+        let b1 = p_id + u * along + perp * h;
+        if part == ${EXC_BKT_CYL_B}u || part == ${EXC_BKT_CYL_R}u {
+            q = exc_cyl(q, vec2f(12.88, 12.15), b0, b1, part == ${EXC_BKT_CYL_R}u);
+        } else if part == ${EXC_DOGBONE}u {
+            let da = atan2(b1.y - p_id.y, b1.x - p_id.x) - atan2(b0.y - p_id.y, b0.x - p_id.x);
+            q = mdl_turn(q, vec3f(p_id, q.pos.z), vec3f(0.0, 0.0, da));
+        } else {
+            let da = atan2(c1.y - b1.y, c1.x - b1.x) - atan2(c0.y - b0.y, c0.x - b0.x);
+            q = mdl_turn(q, vec3f(b0, q.pos.z), vec3f(0.0, 0.0, da));
+            q.pos += vec3f(b1 - b0, 0.0);
+        }
+        q = mdl_turn(q, arm_piv, vec3f(0.0, 0.0, arm_a));
+        q = mdl_turn(q, boom_piv, vec3f(0.0, 0.0, boom_a));
+        return mdl_turn(q, vec3f(0.0, 0.0, 0.0), vec3f(0.0, slew, 0.0));
+    }
+    if part == ${EXC_BUCKET}u {
+        q = mdl_turn(q, bkt_piv, vec3f(0.0, 0.0, bkt_a));
+    }
+    if part == ${EXC_ARM}u || part == ${EXC_BUCKET}u {
+        q = mdl_turn(q, arm_piv, vec3f(0.0, 0.0, arm_a));
+    }
+    if part == ${EXC_BOOM}u || part == ${EXC_ARM}u || part == ${EXC_BUCKET}u {
+        q = mdl_turn(q, boom_piv, vec3f(0.0, 0.0, boom_a));
+    }
+    return mdl_turn(q, vec3f(0.0, 0.0, 0.0), vec3f(0.0, slew, 0.0));
+}
+
+fn chpp_pose(part: u32, pos: vec3f, nrm: vec3f, dmg: f32, shudder: f32, time: f32) -> Posed {
+    if part == 0u || (dmg <= 0.001 && shudder <= 0.01) {
+        return Posed(pos, nrm);
+    }
+    var q = Posed(pos, nrm);
+    let e1 = clamp(dmg / 0.38, 0.0, 1.0);
+    let s1 = e1 * e1 * (3.0 - 2.0 * e1);
+    let e2 = clamp((dmg - 0.34) / 0.42, 0.0, 1.0);
+    let s2 = e2 * e2 * (3.0 - 2.0 * e2);
+    let e3 = clamp((dmg - 0.72) / 0.28, 0.0, 1.0);
+    let s3 = e3 * e3 * (3.0 - 2.0 * e3);
+    let jit = select(
+        vec3f(0.0),
+        vec3f(sin(time * 47.0 + pos.z), cos(time * 53.0 + pos.x), sin(time * 41.0 + pos.y)) * shudder * 0.42,
+        shudder > 0.01
+    );
+    let cr = vec3f(
+        sin(pos.x * 0.7 + pos.z * 0.5),
+        cos(pos.y * 0.6 + pos.x * 0.4),
+        sin(pos.z * 0.7 - pos.y * 0.5)
+    );
+    if part == ${CHPP_END_TOWER}u {
+        let piv = vec3f(${CHPP_TOWER_PIVOT_X}, ${CHPP_TOWER_PIVOT_Y}, ${CHPP_TOWER_PIVOT_Z});
+        q = mdl_turn(q, piv, vec3f(-1.18 * s1 - 0.14 * s3, 0.25 * s1, -0.58 * s1));
+        q.pos.y -= 1.2 * s1;
+        q.pos += cr * (0.45 * s1 + 0.25 * s3) + jit;
+        q.pos.y = max(q.pos.y, 0.35);
+    } else if part == ${CHPP_END_LATTICE}u {
+        let piv = vec3f(${CHPP_HOUSE5_PIVOT_X}, 14.5, ${CHPP_HOUSE5_PIVOT_Z});
+        q = mdl_turn(q, piv, vec3f(0.45 * s1, -0.22 * s1, -0.78 * s1 - 0.25 * s2));
+        q.pos.y -= 9.5 * s1 + 3.0 * s2;
+        q.pos += cr * (0.40 * s1 + 0.25 * s2) + jit;
+        q.pos.y = max(q.pos.y, 0.55);
+    } else if part == ${CHPP_END_HOUSE5}u {
+        let piv = vec3f(${CHPP_HOUSE5_PIVOT_X}, ${CHPP_HOUSE5_PIVOT_Y}, ${CHPP_HOUSE5_PIVOT_Z});
+        q = mdl_turn(q, piv, vec3f(-0.72 * s2 - 0.18 * s3, 0.32 * s2, -0.42 * s2));
+        q.pos.y -= 5.8 * s2 + 1.8 * s3;
+        q.pos += cr * (0.50 * s2 + 0.30 * s3) + jit;
+        q.pos.y = max(q.pos.y, 0.65);
+    } else if part == ${CHPP_END_LEG}u {
+        let piv = vec3f(${CHPP_LEG8_PIVOT_X}, ${CHPP_LEG8_PIVOT_Y}, ${CHPP_LEG8_PIVOT_Z});
+        q = mdl_turn(q, piv, vec3f(-1.12 * s2, 0.18 * s2, -0.45 * s2));
+        q.pos += cr * (0.30 * s2 + 0.15 * s3) + jit;
+        q.pos.y = max(q.pos.y, 0.25);
+    } else if part == ${CHPP_END_GALLERY}u {
+        let along = clamp(((pos.x - ${CHPP_GALLERY_PIVOT_X}) * 0.8339 + (pos.z - ${CHPP_GALLERY_PIVOT_Z}) * 0.5519) / 38.0, 0.0, 1.0);
+        let bend = along * along;
+        q.pos.y -= (10.5 * s2 + 2.5 * s3) * bend;
+        q.pos.x += 2.2 * s2 * bend;
+        q.pos.z -= 1.8 * s2 * bend;
+        q.pos += (cr * (0.40 * s2 + 0.20 * s3) + jit) * along;
+        let tilt = (0.52 * s2 + 0.14 * s3) * along;
+        q.nrm = normalize(mdl_rz(mdl_rx(q.nrm, tilt * 0.5519), -tilt * 0.8339));
+        q.pos.y = max(q.pos.y, 0.6);
+    }
+    return q;
+}
+
 struct mdl_Body {
     lift: vec3f,
     root: vec3f,

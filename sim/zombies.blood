@@ -69,7 +69,7 @@ priv fn init_zombies(mut w: World, ground: [f32]) {
             heading: between(mut w, 0.0 - PI, PI)
             phase: 0.0
             state: LYING
-            scale: between(mut w, 0.82, 1.22)
+            scale: between(mut w, 0.94, 1.06)
             seed: roll(mut w)
         }
     }

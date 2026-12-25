@@ -125,3 +125,256 @@ test "rounded vehicle hull SDF has no oversized dead-zone around haul trucks or 
     let qc = rbox_sdf(5.35, 3.25, 5.35, 3.25, 0.85)
     assert qc[0] > 0.3
 }
+
+priv fn blank_zombie() -> Zombie {
+    Zombie { pos: [0.0, 0.0, 0.0], heading: 0.0, phase: 0.0, state: 0.0, scale: 1.0, seed: 0.0 }
+}
+
+priv fn blank_particle() -> Particle {
+    Particle { pos: [0.0, 0.0, 0.0], size: 0.0, rgb: [0.0, 0.0, 0.0], alpha: 0.0 }
+}
+
+priv fn blank_event() -> Event {
+    Event { kind: 0, intensity: 0.0, pos: [0.0, 0.0, 0.0] }
+}
+
+priv fn blank_body() -> Body {
+    Body {
+        vx: 0.0
+        vy: 0.0
+        vz: 0.0
+        timer: 0.0
+        speed: 0.0
+        home_x: 0.0
+        home_z: 0.0
+        sep_x: 0.0
+        sep_z: 0.0
+        local_x: 0.0
+        local_z: 0.0
+        mode: 0
+        target: 0
+        banger: 0
+    }
+}
+
+priv fn blank_rig() -> Rig {
+    Rig {
+        vx: 0.0
+        vz: 0.0
+        yaw: 0.0
+        mode: 0
+        timer: 0.0
+        target: 0
+        goal_x: 0.0
+        goal_z: 0.0
+        reverse_steer: 0.0
+        pitch_off: 0.0
+        pitch_vel: 0.0
+        roll_off: 0.0
+        roll_vel: 0.0
+        anchor_x: 0.0
+        anchor_z: 0.0
+        anchor_time: 0.0
+        strikes: 0
+        tray_time: 0.0
+        tray_cool: 0.0
+        crash_cool: 0.0
+        horn_cool: 0.0
+        emit: 0.0
+        climbers: 0
+        crowd: 0
+        jam_cool: 0.0
+        home_x: 0.0
+        home_z: 0.0
+        idle_time: 0.0
+        bold: 0.0
+    }
+}
+
+priv fn blank_rigs() -> [Rig; 30] {
+    [
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig(),
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig(),
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig(),
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig(),
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig(),
+        blank_rig(), blank_rig(), blank_rig(), blank_rig(), blank_rig()
+    ]
+}
+
+priv fn blank_mote() -> Mote {
+    Mote { vel: [0.0, 0.0, 0.0], life: 0.0, span: 0.0, kind: 0, size: 0.0, alpha: 0.0 }
+}
+
+priv fn blank_haul() -> Haul {
+    Haul {
+        push_x: 0.0
+        push_z: 0.0
+        push_yaw: 0.0
+        flip: 0.0
+        flip_rate: 0.0
+        flip_goal: 0.0
+        vy: 0.0
+        hop: 0.0
+        along: 0.0
+        lane: 0.0
+        cruise: 0.0
+        role: 0
+        spot: 0.0
+        horn: 0.0
+    }
+}
+
+priv fn blank_world() -> World {
+    World {
+        zombies: [blank_zombie(); 16384]
+        trucks: [truck_at(0.0, 0.0, 0.0); 30]
+        particles: [blank_particle(); 16384]
+        events: [blank_event(); 64]
+        zombie_count: 0
+        truck_count: 0
+        particle_count: 0
+        event_count: 0
+        rams: 0
+        explosions: 0
+        flings: 0
+        unsticks: 0
+        replacements: 0
+        evictions: 0
+        zombie_total: 0
+        awake: 0
+        tick: 0
+        rng: 1
+        spark_rng: 1
+        splat_budget: 0
+        cell: 1.3
+        clock: 0.0
+        awake_time: 0.0
+        beat: 0.0
+        kick: 0.0
+        focus: [0.0, 0.0, 0.0]
+        arena: Arena { x: 0.0, z: 0.0, radius: 100.0, stack_x: 0.0, stack_z: 0.0 }
+        bodies: [blank_body(); 16384]
+        rigs: blank_rigs()
+        motes: [blank_mote(); 16384]
+        cell_start: [0u32; 65537]
+        cell_of: [0u32; 16384]
+        sorted: [0u32; 16384]
+        sorted_x: [0.0; 16384]
+        sorted_z: [0.0; 16384]
+        hauls: [blank_haul(); 30]
+        act: 0
+        act_time: 0.0
+        gaze_x: 0.0
+        gaze_z: 0.0
+        route_len: 0
+        route_step: 0.0
+        route_entry: 0.0
+        ring_dust: 0.0
+        next_boom: 0.0
+        bar: 0
+        flips: 0
+        route: [[0.0, 0.0]; 1024]
+        route_room: [[0.0, 0.0]; 1024]
+        lane_mask: [0u32; 1024]
+        obstacle_count: 0
+        obstacle_cell: 0.0
+        obstacle_origin: [0.0, 0.0]
+        obstacle_list: [[0.0, 0.0, 0.0, 0.0]; 128]
+        obstacle_mask: [0u64; 8192]
+        box_count: 0
+        box_cell: 0.0
+        box_origin: [0.0, 0.0]
+        box_list: [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; 128]
+        box_mask: [0u64; 8192]
+        heap_count: 0
+        heaps: [[0.0, 0.0, 0.0, 0.0]; 16]
+    }
+}
+
+test "zombie height scale stays realistic and heavy plant flings crowd and blasts CHPP" {
+    let g = slope()
+    let arena = Arena { x: 733.0, z: 458.0, radius: 110.0, stack_x: 813.0, stack_z: 509.0 }
+    let w = blank_world()
+
+    // 1. Check zombie height scale after init and march
+    init(mut w, g, arena, 256, 8, 42)
+    for i in 0u64..256u64 {
+        assert w.zombies[i].scale >= 0.939 && w.zombies[i].scale <= 1.061
+    }
+    let route: [[f32; 2]; 2] = [[0.0, 0.0], [733.0, 458.0]]
+    march(mut w, g, route, arena)
+    for i in 0..w.zombie_count.to_u64() {
+        assert w.zombies[i].scale >= 0.939 && w.zombies[i].scale <= 1.061
+    }
+
+    // 2. Check dozer_crowd flings/pushes zombies in front of blade and emits dust
+    init(mut w, g, arena, 64, 4, 77)
+    awaken(mut w)
+    w.splat_budget = 6
+    w.focus = [500.0, 100.0, 500.0]
+    w.particle_count = 0
+    w.event_count = 0
+    w.flings = 0
+    for i in 0u64..64u64 {
+        let zx: f32 = 504.5
+        let zz: f32 = 500.0 + ((i % 8).to_f32() - 3.5) * 0.8
+        w.zombies[i].pos = [zx, ground_height(g, zx, zz), zz]
+        w.bodies[i].mode = ACTIVE
+        w.bodies[i].home_x = zx
+        w.bodies[i].home_z = zz
+    }
+    dozer_crowd(mut w, g, 0.05, 500.0, 500.0, 0.0, 6.0, true)
+    assert w.flings > 0
+    let pushed_count: u32 = 0
+    for i in 0u64..64u64 {
+        if w.bodies[i].mode != FLUNG {
+            assert w.zombies[i].pos[0] >= 505.5
+            assert absf(w.bodies[i].home_z - 500.0) >= 4.9
+            pushed_count += 1
+        }
+    }
+    assert pushed_count > 0
+    let dust_seen: bool = false
+    for p in 0..w.particle_count.to_u64() {
+        if w.motes[p].kind == DUST { dust_seen = true }
+    }
+    assert w.particle_count > 0 && dust_seen
+
+    // 3. Check excavator_mayhem emits explosion event/particles on smash_event=1 and flings when spinning
+    init(mut w, g, arena, 64, 4, 99)
+    awaken(mut w)
+    w.splat_budget = 6
+    w.focus = [805.8, 100.0, 463.8]
+    w.particle_count = 0
+    w.event_count = 0
+    w.explosions = 0
+    w.flings = 0
+    for i in 0u64..64u64 {
+        w.bodies[i].mode = ACTIVE
+        if i < 4 {
+            // Right beside CHPP head-pulley tower (805.8, 463.8)
+            w.zombies[i].pos = [810.0, ground_height(g, 810.0, 463.8), 463.8]
+        } else if i < 20 {
+            // In bucket sweep zone of excavator at (760.0, 470.0), heading=0, slew=0 -> (774.8, 470.0)
+            w.zombies[i].pos = [774.8, ground_height(g, 774.8, 470.0), 470.0]
+        } else {
+            w.zombies[i].pos = [600.0, ground_height(g, 600.0, 600.0), 600.0]
+        }
+    }
+    excavator_mayhem(mut w, g, 0.05, 760.0, 470.0, 0.0, 0.0, 0.0, false, 0.5, 1)
+    assert w.explosions == 1
+    assert w.particle_count > 50
+    let boom_seen: bool = false
+    for e in 0..w.event_count.to_u64() {
+        if w.events[e].kind == EVENT_EXPLOSION { boom_seen = true }
+    }
+    assert boom_seen
+    assert w.bodies[0].mode == FLUNG
+    assert w.bodies[4].mode == ACTIVE
+
+    let flings_before: u32 = w.flings
+    excavator_mayhem(mut w, g, 0.05, 760.0, 470.0, 0.0, 0.0, 0.0, true, 0.5, 0)
+    assert w.flings > flings_before
+    assert w.bodies[4].mode == FLUNG
+}

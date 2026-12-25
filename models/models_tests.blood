@@ -86,6 +86,20 @@ test "prado is sound, within budget and the right size" {
     assert WGSL.contains("fn prado_pose(part: u32")
 }
 
+test "dozer is sound, within budget and the right size" {
+    let m: Mesh = dozer()
+    assert check_mesh(m, DOZER_MAX_PART)
+    assert m.triangles() > 10000 && m.triangles() < 32000
+    assert check_bounds(m, v3(-6.5, -0.01, -4.1), v3(7.3, 5.8, 4.1))
+}
+
+test "excavator is sound, within budget and the right size" {
+    let m: Mesh = excavator()
+    assert check_mesh(m, EXC_MAX_PART)
+    assert m.triangles() > 14000 && m.triangles() < 45000
+    assert check_bounds(m, v3(-8.8, -0.01, -6.0), v3(18.5, 14.5, 6.0))
+}
+
 test "war gear and wreck are sound" {
     assert check_mesh(truck_ram(), TRUCK_HOIST2) && check_mesh(truck_chains(), TRUCK_HOIST2)
     assert check_mesh(truck_skulls(), TRUCK_HOIST2) && check_mesh(truck_fire(), TRUCK_HOIST2)
@@ -127,7 +141,7 @@ priv fn check_inside(points: [[f32; 3]], lo: V3, hi: V3) -> bool {
 
 test "the plant is sound, within budget and where the site is" {
     let m: Mesh = chpp()
-    assert check_mesh(m, 0)
+    assert check_mesh(m, CHPP_MAX_PART)
     assert m.triangles() > 30000 && m.triangles() < 120000
     let lo: V3 = v3(-160.0, -60.0, -150.0)
     let hi: V3 = v3(470.0, 45.0, 490.0)
@@ -181,6 +195,9 @@ test "the balloon is sound, within budget and his head is over the basket" {
 test "shader constants come from the mesh constants" {
     assert WGSL.contains("vec3f(${TRAY_PIVOT_X}, ${TRAY_PIVOT_Y}, 0.0)")
     assert WGSL.contains("vec3f(axle, ${TYRE_R}, pos.z)")
+    assert WGSL.contains("fn dozer_pose(part: u32")
+    assert WGSL.contains("fn excavator_pose(part: u32")
+    assert WGSL.contains("fn chpp_pose(part: u32")
     assert WGSL.contains("fn zombie_pose(part: u32")
     assert WGSL.contains("fn surface(mat: u32, p: vec3f, n: vec3f, dist: f32) -> Surface")
     assert !WGSL.contains("$")

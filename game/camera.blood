@@ -34,10 +34,12 @@ const NAMED: u32 = 29
 const LOOKBACK: u32 = 30
 const ALONGSIDE: u32 = 31
 const BASKET: u32 = 32
+const DOZER_CAM: u32 = 33
+const EXC_CAM: u32 = 34
 const KEEP: u32 = 99
 
 const CUTS: [u32; 12] = [SKIM, CHASE, CROWD, CHARGE, ORBIT, NOSE, STAGE, CHASE, CHARGE, SKIM, NOSE, CROWD]
-const RAVE_CUTS: [u32; 14] = [CROWD, BANK, BASKET, GALLERY, SHOULDER, FLYBY, NAMED, ROAD, ALONGSIDE, BOOTH, SWEEP, VISTA, CROWD, LOOKBACK]
+const RAVE_CUTS: [u32; 16] = [CROWD, BANK, BASKET, GALLERY, DOZER_CAM, SHOULDER, FLYBY, NAMED, ROAD, EXC_CAM, ALONGSIDE, BOOTH, SWEEP, VISTA, CROWD, LOOKBACK]
 /// Seconds without input before the shots take over again.
 const PATIENCE: f32 = 9.0
 const DIVE_TIME: f32 = 6.5
@@ -75,6 +77,7 @@ pub struct Camera {
     zoom_goal: f32 = 1.0
     /// The lens of the shot: below 1 brings far things closer.
     lens: f32 = 1.0
+    glance_dir: math.Vec3 = math.Vec3.ZERO
 }
 
 /// Moves `at` towards `goal` like a critically damped spring: no overshoot and no sudden starts.
@@ -146,6 +149,13 @@ fn Camera.plan(c: Camera, bar: u32) -> u32 {
     if c.act == RAVE {
         // The music can fall behind the picture, if the sound is held up.
         if bar < 104 { return KEEP }
+        // Heavy-plant set pieces in the second half of the rave: CHPP demolition, crowd slot-dozing, unhinged spinning.
+        if bar == 130 { return EXC_CAM }
+        if bar > 130 && bar < 135 { return KEEP }
+        if bar == 135 { return DOZER_CAM }
+        if bar > 135 && bar < 141 { return KEEP }
+        if bar == 141 { return EXC_CAM }
+        if bar > 141 && bar < 145 { return KEEP }
         let at = (song_beat(bar.to_f32() * 4.0) * 0.25).to_i32()
         if at >= 98 {
             // The finale is in threes, so its big hits meet a bar line every third bar.
@@ -168,7 +178,7 @@ fn Camera.plan(c: Camera, bar: u32) -> u32 {
         let into = at + 80
         let every: u32 = if at >= -48 && into % 16 >= 8 { 2 } else { 4 }
         if at < -40 && at > -48 || at > 0 && at < 8 || bar % every != 0 { return KEEP }
-        return RAVE_CUTS[((c.cut + 1) % 14).to_u64()]
+        return RAVE_CUTS[((c.cut + 1) % 16).to_u64()]
     }
     match bar {
         48 => ROADSIDE
@@ -244,6 +254,10 @@ pub fn Camera.focus(mut c: Camera, notches: f32) {
 
 pub fn Camera.follow_zoom(mut c: Camera, dt: f32) {
     if c.idle > PATIENCE { c.zoom_goal = 1.0 }
+    c.follow_zoom_paused(dt)
+}
+
+pub fn Camera.follow_zoom_paused(mut c: Camera, dt: f32) {
     c.zoom += (c.zoom_goal - c.zoom) * (1.0 - std.f32.exp(-dt * 7.0))
 }
 
@@ -262,6 +276,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     // The load-out pad: metres in front of the second stage, metres towards the gallery (which hangs at 35), and up.
     let pad = Pad { stage, ahead: to_stage.neg(), across: side.neg() }
     let balloon = balloon_at(beat, pad)
+    let heavy = heavy_at(beat, c.act, ground)
     let t = world.trucks[c.truck.to_u64()]
     if cut {
         c.rig = truck_at(t)
@@ -414,6 +429,23 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         eye = balloon.at.add(pad.ahead.scale(27.0)).add(pad.across.scale(-9.0 + time * 2.5))
         eye.y += 3.0
         look = lift(balloon.at, 13.0)
+    } else if c.shot == DOZER_CAM {
+        // Elevated 3/4 hero angle ahead-and-to-the-side framing the carved dark slot, flanking crowd windrows, and the D575A-2 pushing its wave.
+        let dz_at = math.Vec3.new(heavy.dozer_pos[0], heavy.dozer_pos[1], heavy.dozer_pos[2])
+        let dz_fwd = math.Vec3.new(std.f32.cos(heavy.dozer_heading), 0.0, -std.f32.sin(heavy.dozer_heading))
+        let dz_left = math.Vec3.new(dz_fwd.z, 0.0, -dz_fwd.x)
+        eye = dz_at.add(dz_fwd.scale(27.0 - time * 0.5)).add(dz_left.scale(13.5 + time * 0.6))
+        eye.y = sim.ground_height(ground, eye.x, eye.z) + 11.0 + time * 0.35
+        look = lift(dz_at.add(dz_fwd.scale(1.5)), 2.8)
+    } else if c.shot == EXC_CAM {
+        // Dramatic 3/4 view ~36 m SW of the EX8000-7 framing the excavator, the SE end of the CHPP, and the stage edge.
+        let ex_at = math.Vec3.new(heavy.exc_pos[0], heavy.exc_pos[1], heavy.exc_pos[2])
+        let chpp_end = math.Vec3.new(796.0, ex_at.y, 458.0)
+        let near_pad = 1.0 - ease(30.0, 75.0, ex_at.distance(chpp_end))
+        let focus_pt = ex_at.lerp(ex_at.lerp(chpp_end, 0.45), near_pad)
+        eye = ex_at.add(math.Vec3.new(-28.0 + time * 1.1, 0.0, 24.0 - time * 0.7))
+        eye.y = sim.ground_height(ground, eye.x, eye.z) + 10.5 + time * 0.4
+        look = lift(focus_pt, 9.5)
     } else if c.shot == LAP {
         // Alongside a truck on its lap of honour, the crowd and the stage beyond it.
         let out = math.Vec3.new(rig.x - stage.x, 0.0, rig.z - stage.z).normalize_or_zero()
@@ -438,7 +470,11 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         if raving && !flying { eye = clear_of_balloon(eye, balloon) }
         if cut {
             story.eye = eye
-            c.speed = if flying { balloon_speed(beat, pad) } else if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else { math.Vec3.ZERO }
+            let dz_fwd = math.Vec3.new(std.f32.cos(heavy.dozer_heading), 0.0, -std.f32.sin(heavy.dozer_heading))
+            let dz_left = math.Vec3.new(dz_fwd.z, 0.0, -dz_fwd.x)
+            let dz_vel = dz_fwd.scale(heavy.dozer_speed - 0.5).add(dz_left.scale(0.6)).add(math.Vec3.new(0.0, 0.35, 0.0))
+            let ex_vel = math.Vec3.new(std.f32.cos(heavy.exc_heading), 0.0, -std.f32.sin(heavy.exc_heading)).scale(heavy.exc_speed)
+            c.speed = if flying { balloon_speed(beat, pad) } else if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else if c.shot == DOZER_CAM { dz_vel } else if c.shot == EXC_CAM { ex_vel.add(math.Vec3.new(1.1, 0.4, -0.7)) } else { math.Vec3.ZERO }
         }
         spring(mut story.eye, mut c.speed, eye, 0.32, dt)
     }
@@ -531,19 +567,39 @@ fn Camera.take(mut c: Camera, story: Story) {
 
 /// Flies the camera with the keys. Returns false when the sequence has it, or when nobody has touched it for a while.
 pub fn Camera.fly(mut c: Camera, mut story: Story, world: sim.World, ground: [f32], landing: math.Vec3, keys: [u32], beat: f32, dt: f32) -> bool {
-    let pressed = false
-    for k in keys { if k != 0 { pressed = true } }
-    if !pressed { c.deaf_keys = 0 }
-    if c.deaf_keys != 0 { pressed = false }
-    c.idle = if pressed { 0.0 } else { c.idle + dt }
-    if pressed && c.free == 0 { c.take(story) }
-    if c.free == 0 { return false }
+    if !c.take_keys(story, keys, dt, true) { return false }
     if c.idle > PATIENCE {
         c.release()
         return false
     }
     // The sequence carries on without us, so there is always a shot to go back to.
     c.keep_time(world, beat, dt)
+    c.move_free(mut story, ground, landing, keys, dt)
+    true
+}
+
+/// Flies the camera while paused without advancing the sequence or timing out back to it.
+pub fn Camera.fly_paused(mut c: Camera, mut story: Story, ground: [f32], landing: math.Vec3, keys: [u32], dt: f32) -> bool {
+    if !c.take_keys(story, keys, dt, false) { return false }
+    c.move_free(mut story, ground, landing, keys, dt)
+    true
+}
+
+fn Camera.take_keys(mut c: Camera, story: Story, keys: [u32], dt: f32, age_idle: bool) -> bool {
+    let pressed = false
+    for k in keys { if k != 0 { pressed = true } }
+    if !pressed { c.deaf_keys = 0 }
+    if c.deaf_keys != 0 { pressed = false }
+    if age_idle {
+        c.idle = if pressed { 0.0 } else { c.idle + dt }
+    } else if pressed {
+        c.idle = 0.0
+    }
+    if pressed && c.free == 0 { c.take(story) }
+    c.free != 0
+}
+
+fn Camera.move_free(mut c: Camera, mut story: Story, ground: [f32], landing: math.Vec3, keys: [u32], dt: f32) {
     let dir = aim(c.yaw, c.pitch)
     let side = dir.cross(math.Vec3.Y).normalize_or_zero()
     let speed = (if keys[6] != 0 { 90.0f32 } else { 28.0 })
@@ -558,7 +614,6 @@ pub fn Camera.fly(mut c: Camera, mut story: Story, world: sim.World, ground: [f3
     c.dir = dir
     c.turn = math.Vec3.ZERO
     story.look = story.eye.add(dir.scale(50.0))
-    true
 }
 
 fn axis(more: u32, less: u32) -> f32 { more.to_f32() - less.to_f32() }
@@ -570,13 +625,25 @@ pub fn Camera.glance(mut c: Camera, mut story: Story, dt: f32) {
     c.yaw *= ease_back
     c.pitch *= ease_back
     let dir = story.look.sub(story.eye)
+    c.glance_dir = dir
+    if dt > 0.0 { c.speed = story.eye.sub(c.last).scale(1.0 / dt) }
+    c.last = story.eye
+    c.glance_aim(mut story, dir, dt)
+}
+
+/// Looks around while paused on the way over, without drifting back.
+pub fn Camera.glance_paused(mut c: Camera, mut story: Story, dt: f32) {
+    c.speed = math.Vec3.ZERO
+    let dir = if c.glance_dir.length() > 0.01 { c.glance_dir } else { story.look.sub(story.eye) }
+    c.glance_aim(mut story, dir, dt)
+}
+
+fn Camera.glance_aim(mut c: Camera, mut story: Story, dir: math.Vec3, dt: f32) {
     let level = std.f32.sqrt(dir.x * dir.x + dir.z * dir.z)
     let yaw = std.f32.atan2(dir.z, dir.x) + c.yaw
     // Never stare into the sky or at your feet on the way up the ridge.
     let pitch = std.num.clamp(std.f32.atan2(dir.y, level), -0.6, 0.05) + c.pitch
     let goal = aim(yaw, std.num.clamp(pitch, -1.4, 1.4))
     if c.dir.length() < 0.5 { c.dir = goal }
-    if dt > 0.0 { c.speed = story.eye.sub(c.last).scale(1.0 / dt) }
-    c.last = story.eye
     c.face(mut story, goal, 0.25, dt)
 }

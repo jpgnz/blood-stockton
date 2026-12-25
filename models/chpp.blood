@@ -11,6 +11,27 @@ pub const CHPP_Z: f32 = 400.0
 /// The level the coal cones stand on. A cone's surface is CHPP_PAD_Y + height * (1 - distance / radius).
 pub const CHPP_PAD_Y: f32 = 795.1
 
+pub const CHPP_INTACT: u32 = 0
+pub const CHPP_END_TOWER: u32 = 1
+pub const CHPP_END_LATTICE: u32 = 2
+pub const CHPP_END_HOUSE5: u32 = 3
+pub const CHPP_END_GALLERY: u32 = 4
+pub const CHPP_END_LEG: u32 = 5
+pub const CHPP_MAX_PART: u32 = 5
+
+pub const CHPP_GALLERY_PIVOT_X: f32 = 138.93
+pub const CHPP_GALLERY_PIVOT_Y: f32 = 14.65
+pub const CHPP_GALLERY_PIVOT_Z: f32 = 32.81
+pub const CHPP_TOWER_PIVOT_X: f32 = 185.80
+pub const CHPP_TOWER_PIVOT_Y: f32 = 0.60
+pub const CHPP_TOWER_PIVOT_Z: f32 = 63.80
+pub const CHPP_HOUSE5_PIVOT_X: f32 = 168.10
+pub const CHPP_HOUSE5_PIVOT_Y: f32 = 0.50
+pub const CHPP_HOUSE5_PIVOT_Z: f32 = 52.10
+pub const CHPP_LEG8_PIVOT_X: f32 = 154.80
+pub const CHPP_LEG8_PIVOT_Y: f32 = 0.30
+pub const CHPP_LEG8_PIVOT_Z: f32 = 43.30
+
 const P_WALL: u32 = 0xff3a5434
 const WALL_DARK: u32 = 0xff32462c
 const P_ROOF: u32 = 0xff6a7a5c
@@ -49,6 +70,13 @@ const BELT_T: f32 = -4.17
 fn mdl_metal(color: u32) -> Pen { Pen { color, mat: METAL } }
 fn mdl_flat(color: u32) -> Pen { Pen { color } }
 fn mdl_lit(color: u32) -> Pen { Pen { color, mat: GLOW } }
+
+priv fn chpp_tag_since(mut m: Mesh, vmark: u64, part: u32) {
+    for i in vmark..m.verts.len() {
+        let v: Vertex = m.verts[i]
+        m.verts[i] = Vertex { part: (v.part & 0xffffff00) | (part & 255), ..v }
+    }
+}
 
 /// A shade of `color` that changes from panel to panel.
 fn mdl_patchy(color: u32, p: V3) -> u32 {
@@ -675,21 +703,34 @@ fn mdl_stockpile_gantry(mut m: Mesh) {
         [14.5f32, 804.9, 34.0, 804.9, 4.2], [34.0, 804.9, 45.4, 807.0, 5.6], [45.4, 804.8, 51.0, 805.2, 4.2],
         [51.0, 805.2, 65.5, 807.9, 5.8], [65.5, 807.9, 72.5, 809.0, 4.2],
     ] { mdl_gallery(mut m, mdl_grid(g[0], BELT_T, g[1]), mdl_grid(g[2], BELT_T, g[3]), g[4], 3.3, false, P_STEEL_GREEN) }
-    mdl_gallery(mut m, mdl_grid(72.5, BELT_T, 809.0), mdl_grid(233.0, BELT_T, 809.85), 3.8, 3.2, false, P_STEEL_GREEN)
-    for leg in CHPP_SE_LEGS { mdl_trestle(mut m, mdl_at(leg[0], leg[2] - 0.9, leg[1]), leg[3] - CHPP_Y, leg[4], 3.8, P_STEEL_GREEN) }
+    mdl_gallery(mut m, mdl_grid(72.5, BELT_T, 809.0), mdl_grid(195.0, BELT_T, 809.65), 3.8, 3.2, false, P_STEEL_GREEN)
+    let m_gal: u64 = m.mark()
+    mdl_gallery(mut m, mdl_grid(195.0, BELT_T, 809.65), mdl_grid(233.0, BELT_T, 809.85), 3.8, 3.2, false, P_STEEL_GREEN)
+    chpp_tag_since(mut m, m_gal, CHPP_END_GALLERY)
+    for idx in 0..CHPP_SE_LEGS.len() {
+        let leg: [f32; 5] = CHPP_SE_LEGS[idx]
+        let m_leg: u64 = m.mark()
+        mdl_trestle(mut m, mdl_at(leg[0], leg[2] - 0.9, leg[1]), leg[3] - CHPP_Y, leg[4], 3.8, P_STEEL_GREEN)
+        if idx == 7 { chpp_tag_since(mut m, m_leg, CHPP_END_LEG) }
+    }
     for h in [90.0f32, 125.0, 160.0, 195.0, 230.0] {
         let y: f32 = 809.0 + (h - 72.5) * 0.0053
+        let m_house: u64 = m.mark()
         mdl_gallery(mut m, mdl_grid(h - 4.2, BELT_T, y - 0.4), mdl_grid(h + 4.2, BELT_T, y - 0.4), 6.0, 3.7, false, WALL_DARK)
         for side in [-1.0f32, 1.0] { m.ball(mdl_grid(h, BELT_T + side * 3.15, y + 2.0), v3(0.25, 0.25, 0.25), 6, 3, true, mdl_lit(0xff50ff60)) }
         let mouth: V3 = mdl_grid(h, BELT_T, 807.7)
         m.cyl(mouth, mdl_grid(h, BELT_T, y - 0.4), 0.8, 1.5, 8, false, mdl_metal(WALL_DARK))
         mdl_hung_light(mut m, mdl_grid(h + 5.2, BELT_T + 2.6, 808.3), y + 0.2 - CHPP_Y)
+        if h > 220.0 { chpp_tag_since(mut m, m_house, CHPP_END_HOUSE5) }
     }
     for i in 0..CHPP_CONES.len() { mdl_cone(mut m, CHPP_CONES[i], CHPP_PAD_Y, i.to_f32() * 7.3 + 2.0) }
     // The bare head of the gantry, its platform and drive.
+    let m_lat: u64 = m.mark()
     mdl_lattice(mut m, mdl_grid(233.0, BELT_T, 810.3), mdl_grid(254.0, BELT_T, 810.3), 3.6, 2.6, P_STEEL_GREEN)
     mdl_rail(mut m, mdl_grid(233.0, -2.3, 810.3), mdl_grid(254.0, -2.3, 810.3), RAIL_YELLOW)
     mdl_rail(mut m, mdl_grid(233.0, -6.1, 810.3), mdl_grid(254.0, -6.1, 810.3), RAIL_YELLOW)
+    chpp_tag_since(mut m, m_lat, CHPP_END_LATTICE)
+    let m_tow: u64 = m.mark()
     for s in [248.8f32, 253.6] {
         for t in [-6.0f32, -2.4] { m.beam(mdl_grid(s, t, 795.0), mdl_grid(s, t, 812.6), 0.32, 0.32, 0.0, mdl_metal(P_STEEL_GREEN)) }
         m.beam(mdl_grid(s, -6.2, 812.6), mdl_grid(s, -2.2, 812.6), 0.35, 0.4, 0.0, mdl_metal(P_STEEL_GREEN))
@@ -704,9 +745,10 @@ fn mdl_stockpile_gantry(mut m: Mesh) {
     // The head pulley and its drive, over a concrete slab, with the stairs alongside.
     m.rod(mdl_grid(252.6, -5.6, 811.4), mdl_grid(252.6, -2.8, 811.4), 0.55, 12, mdl_metal(P_STEEL))
     m.beam(mdl_grid(250.4, -3.2, 811.2), mdl_grid(252.0, -3.2, 811.2), 1.0, 0.9, 0.05, mdl_metal(P_STEEL_GREEN))
-    m.beam(mdl_grid(248.4, -5.6, 795.6), mdl_grid(254.6, -5.6, 795.6), 8.4, 1.6, 0.0, mdl_flat(CONCRETE))
     mdl_grid_stairs(mut m, mdl_grid(251.2, -7.7, 796.3), 14.4)
     mdl_beacon(mut m, mdl_grid(253.6, BELT_T, 812.8))
+    chpp_tag_since(mut m, m_tow, CHPP_END_TOWER)
+    m.beam(mdl_grid(248.4, -5.6, 795.6), mdl_grid(254.6, -5.6, 795.6), 8.4, 1.6, 0.0, mdl_flat(CONCRETE))
     mdl_house(mut m, [66.6, BELT_T, 75.6, BELT_T], 5.8, [807.2, 811.4, 812.6], P_WALL, P_ROOF)
     mdl_trestle(mut m, mdl_grid(67.6, BELT_T, 807.2), 800.3 - CHPP_Y, 0.5847, 5.4, P_STEEL_GREEN)
     mdl_grid_stairs(mut m, mdl_grid(72.0, -8.4, 797.6), 10.6)
@@ -932,7 +974,9 @@ pub fn chpp() -> Mesh {
         let p: [f32; 3] = CHPP_LAMPS[i]
         // Those on the poles and under the drop houses are already built.
         if i < 9 { continue }
+        let m_lamp: u64 = m.mark()
         mdl_floodlight(mut m, v3(p[0], p[1] + 0.55, p[2]))
+        if i == 11 { chpp_tag_since(mut m, m_lamp, CHPP_END_TOWER) }
     }
     m
 }

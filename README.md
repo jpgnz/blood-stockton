@@ -56,7 +56,7 @@ the browser.
 
 ## Build it
 
-Made with Blood 0.0.19, plus `lld`.
+Made with Blood 0.0.22, plus `lld`.
 
 ```sh
 tools/build.sh                # game.wasm and metal.wasm into web/

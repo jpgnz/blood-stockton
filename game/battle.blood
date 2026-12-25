@@ -27,8 +27,12 @@ const MESH_GULL: u64 = 16
 const MESH_PLANT: u64 = 17
 const MESH_DOOM: u64 = 18
 const MESH_BALLOON: u64 = 19
-const GROUPS: u64 = 9
-const GULLS: u64 = 8
+const MESH_DOZER: u64 = 20
+const MESH_EXCAVATOR: u64 = 21
+const GROUPS: u64 = 11
+const GULLS: u64 = 10
+pub const STATIC_DOZERS: u64 = 8
+pub const STATIC_EXCAVATORS: u64 = 9
 pub const PARKED_PRADOS: u64 = 7
 const BALLOON: u64 = 6
 const DOOM: u64 = 5
@@ -105,8 +109,8 @@ pub struct Battle {
     cast_truck: u32
     cast_zombie: u32
     cast_prop: u32
-    ranges: [Range; 20]
-    groups: [Group; 9]
+    ranges: [Range; 22]
+    groups: [Group; 11]
     prop_count: u32
     /// How many gulls are within earshot, roughly.
     gull_noise: f32
@@ -202,6 +206,8 @@ pub fn Battle.start(mut b: Battle, frame_layout: u32, post_layout: u32) needs { 
     b.pack(MESH_PLANT, plant_mesh(), mut vertices, mut indices)
     b.pack(MESH_DOOM, doom_mesh(), mut vertices, mut indices)
     b.pack(MESH_BALLOON, models.balloon(), mut vertices, mut indices)
+    b.pack(MESH_DOZER, models.dozer(), mut vertices, mut indices)
+    b.pack(MESH_EXCAVATOR, models.excavator(), mut vertices, mut indices)
     b.vertices = buffer(vertices.len() * 32, USE_VERTEX)
     Host.write_vertices(b.vertices, 0, vertices)
     b.indices = buffer(indices.len() * 4, USE_INDEX)
@@ -289,6 +295,11 @@ pub fn Battle.dress(mut b: Battle, ground: [f32], arena: sim.Arena, stage: math.
     for p in chpp_prados {
         b.place(PARKED_PRADOS, MESH_PRADO, still(p[0], sim.ground_height(ground, p[0], p[1]), p[1], 0.98, 1.0, 6.0, p[2]))
     }
+    // Heavy plant parked outside the South Workshop sheds until the second stage opens (1:1 scale).
+    let dz_h = sim.heading_of(722.0 - 736.0, 645.0 - 696.0)
+    let ex_h = sim.heading_of(792.0 - 786.0, 645.0 - 694.0)
+    b.place(STATIC_DOZERS, MESH_DOZER, still(736.0, sim.ground_height(ground, 736.0, 696.0), 696.0, dz_h, 1.0, 7.0, 0.25))
+    b.place(STATIC_EXCAVATORS, MESH_EXCAVATOR, still(786.0, sim.ground_height(ground, 786.0, 694.0), 694.0, ex_h, 1.0, 8.0, 0.65))
     b.aboard = 0
     for i in 0..FLARES { b.flares[i].power = 0.0 }
     for i in 0..130u32 { b.place(GULLS, MESH_GULL, still(0.0, -900.0, 0.0, 0.0, 1.0, 2.0, i.to_f32())) }
@@ -492,6 +503,20 @@ pub fn Battle.draw_solids(b: Battle, act: u32) needs { Host } { b.solids(b.draw_
 /// Puts the second stage where it is on its way down.
 pub fn Battle.move_doom(mut b: Battle, at: math.Vec3) { b.prop_list[b.groups[DOOM].first.to_u64()].pos = [at.x, at.y, at.z] }
 
+/// Moves the heavy plant props to their current beat-driven positions and headings.
+pub fn Battle.place_heavy(mut b: Battle, h: HeavyState) {
+    if b.groups[STATIC_DOZERS].count > 0 {
+        let d = b.groups[STATIC_DOZERS].first.to_u64()
+        b.prop_list[d].pos = h.dozer_pos
+        b.prop_list[d].heading = h.dozer_heading
+    }
+    if b.groups[STATIC_EXCAVATORS].count > 0 {
+        let e = b.groups[STATIC_EXCAVATORS].first.to_u64()
+        b.prop_list[e].pos = h.exc_pos
+        b.prop_list[e].heading = h.exc_heading
+    }
+}
+
 /// Puts the balloon and everyone aboard where they are at this beat.
 pub fn Battle.fly_balloon(mut b: Battle, show: Show, beat: f32) {
     let balloon = balloon_at(beat, show.pad())
@@ -556,7 +581,7 @@ pub fn Battle.flare(mut b: Battle, pos: [f32; 3], power: f32) {
     b.next_flare = (b.next_flare + 1) % FLARES.to_u32()
 }
 
-const LIGHTS_AT: u64 = 100
+const LIGHTS_AT: u64 = 112
 
 /// The lights of one frame, written straight into the uniform.
 @derive(Copy)
@@ -652,6 +677,26 @@ pub fn Battle.light(mut b: Battle, mut out: [f32], world: sim.World, eye: math.V
             let p = models.CHPP_LAMPS[i]
             let glow = math.Vec3.new(8.0, 5.8, 3.3).lerp(show.wash.scale(6.0 + 8.0 * show.pulse), show.rave * 0.35).scale(show.yard)
             l.add(mut out, math.Vec3.new(models.CHPP_X + p[0], models.CHPP_Y + p[1], models.CHPP_Z + p[2]), 85.0, glow, all, -0.3)
+        }
+    }
+    if show.rave > 0.0 {
+        if b.groups[STATIC_DOZERS].count > 0 {
+            let d = b.prop_list[b.groups[STATIC_DOZERS].first.to_u64()]
+            let dfwd = math.Vec3.new(std.f32.cos(d.heading), 0.0, -std.f32.sin(d.heading))
+            let dat = math.Vec3.new(d.pos[0], d.pos[1], d.pos[2])
+            l.add(mut out, dat.add(dfwd.scale(3.8)).add(math.Vec3.new(0.0, 3.6, 0.0)), 82.0, math.Vec3.new(4.2, 3.3, 1.9), dfwd.add(math.Vec3.new(0.0, -0.22, 0.0)).normalize_or_zero(), 0.68)
+        }
+        if b.groups[STATIC_EXCAVATORS].count > 0 {
+            let e = b.prop_list[b.groups[STATIC_EXCAVATORS].first.to_u64()]
+            let eh = e.heading + out[104]
+            let efwd = math.Vec3.new(std.f32.cos(eh), 0.0, -std.f32.sin(eh))
+            let eat = math.Vec3.new(e.pos[0], e.pos[1], e.pos[2])
+            l.add(mut out, eat.add(efwd.scale(4.5)).add(math.Vec3.new(0.0, 6.2, 0.0)), 95.0, math.Vec3.new(4.5, 3.6, 2.2), efwd.add(math.Vec3.new(0.0, -0.24, 0.0)).normalize_or_zero(), 0.64)
+        }
+        if beat > 522.0 {
+            let burn_lvl = ease(522.0, 526.0, beat)
+            let flicker = 0.72 + 0.28 * std.f32.sin(time * 11.7) * std.f32.sin(time * 6.3 + 1.1)
+            l.add(mut out, math.Vec3.new(798.0, 801.0, 458.0), 110.0, math.Vec3.new(7.5, 2.2, 0.32).scale(burn_lvl * flicker), all, -2.0)
         }
     }
     for i in 0..world.truck_count.to_u64() {

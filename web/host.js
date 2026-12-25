@@ -224,21 +224,19 @@ commands(() => wasm.gm_start(game, canvas.width, canvas.height))
 addEventListener('resize', () => {
   fit()
   wasm.gm_resize(game, canvas.width, canvas.height)
-  if (paused) draw(0)
 })
 
 const input = (kind, x = 0, y = 0) => wasm.gm_input(game, kind, x, y)
 const INPUT = { drag: 1, zoom: 2, down: 3, up: 4, grab: 5, reset: 6 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (paused) return
   canvas.setPointerCapture(e.pointerId)
   input(INPUT.grab)
 })
-canvas.addEventListener('pointermove', (e) => !paused && e.buttons && input(INPUT.drag, e.movementX / innerHeight, e.movementY / innerHeight))
-canvas.addEventListener('wheel', (e) => !paused && input(INPUT.zoom, Math.sign(e.deltaY)), { passive: true })
+canvas.addEventListener('pointermove', (e) => e.buttons && input(INPUT.drag, e.movementX / innerHeight, e.movementY / innerHeight))
+canvas.addEventListener('wheel', (e) => input(INPUT.zoom, Math.sign(e.deltaY)), { passive: true })
 const keys = { KeyW: 0, ArrowUp: 0, KeyS: 1, ArrowDown: 1, KeyA: 2, ArrowLeft: 2, KeyD: 3, ArrowRight: 3, KeyE: 4, KeyQ: 5, ShiftLeft: 6 }
-addEventListener('keydown', (e) => !paused && e.code in keys && !e.repeat && input(INPUT.down, keys[e.code]))
-addEventListener('keydown', (e) => !paused && e.code === 'Escape' && input(INPUT.reset))
+addEventListener('keydown', (e) => e.code in keys && !e.repeat && input(INPUT.down, keys[e.code]))
+addEventListener('keydown', (e) => e.code === 'Escape' && input(INPUT.reset))
 addEventListener('keydown', (e) => {
   if (bar.inert || document.body.classList.contains('dark') || e.repeat) return
   if (e.code === 'KeyP' || (e.code === 'Space' && e.target !== homeButton && e.target !== resetButton)) {
@@ -246,7 +244,7 @@ addEventListener('keydown', (e) => {
     setPaused(!paused)
   }
 })
-resetButton.addEventListener('click', () => !paused && input(INPUT.reset))
+resetButton.addEventListener('click', () => input(INPUT.reset))
 addEventListener('keyup', (e) => e.code in keys && input(INPUT.up, keys[e.code]))
 addEventListener('blur', () => Object.values(keys).forEach((key) => input(INPUT.up, key)))
 
@@ -260,31 +258,25 @@ let raf = 0
 const draw = (dt) => commands(() => wasm.gm_frame(game, ground, GROUND, dt))
 const frame = (now) => {
   raf = 0
-  const dt = query.has('hold') || paused ? 0 : Math.min(0.1, (now - last) / 1000)
+  const dt = query.has('hold') ? 0 : Math.min(0.1, (now - last) / 1000)
   last = now
   frames++
   const start = performance.now()
   draw(dt)
   cpu += (performance.now() - start - cpu) * 0.05
-  if (!paused) raf = requestAnimationFrame(frame)
+  raf = requestAnimationFrame(frame)
 }
 function setPaused(on) {
   if (paused === on) return
   paused = on
+  wasm.gm_pause(game, paused ? 1 : 0)
   document.body.classList.toggle('paused', paused)
   pauseButton.ariaLabel = paused ? 'Resume' : 'Pause'
   pauseButton.ariaPressed = String(paused)
   if (paused) {
-    Object.values(keys).forEach((key) => input(INPUT.up, key))
     sound?.context.suspend().catch(() => {})
-    if (raf) {
-      cancelAnimationFrame(raf)
-      raf = 0
-    }
   } else {
     sound?.context.resume().catch(() => {})
-    last = performance.now()
-    if (!raf) raf = requestAnimationFrame(frame)
   }
 }
 pauseButton.addEventListener('click', () => setPaused(!paused))
@@ -306,7 +298,6 @@ scenes.addEventListener('click', ({ target }) => {
   if (target === scenes) return
   wasm.gm_go(game, ground, GROUND, [...scenes.children].indexOf(target))
   follow(0)
-  if (paused) draw(0)
 })
 homeButton.addEventListener('click', async () => {
   document.body.classList.add('dark')

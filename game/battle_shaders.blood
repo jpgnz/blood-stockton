@@ -192,6 +192,7 @@ fn prop(v: Vert, i: Walker) -> Posed {
     q.pos = SIGN_AT + (q.pos - SIGN_AT) * smoothstep(0.8, 1.0, f.party.y);
   } else if (i.state.y == 3.0) { q = doom_pose(part, v.pos, v.nrm, f.weather.y, f.weather.z, f.party.y); }
   if (i.state.y == 2.0) { q = gull_pose(part, v.pos, v.nrm, i.state.x); }
+  if (i.state.y == 4.0) { q = chpp_pose(part, v.pos, v.nrm, f.plant_fx.x, f.plant_fx.y, f.cam.w); }
   if (i.state.y == 5.0) {
     // He nods along with every other kick, harder when the music is.
     let nod = 0.02 + 0.055 * f.arena.w * cos(f.weather.z * 3.1415927);
@@ -200,6 +201,14 @@ fn prop(v: Vert, i: Walker) -> Posed {
   if (i.state.y == 6.0) {
     let parked_steer = (fract(i.state.w * 7.3) - 0.5) * 0.25;
     q = prado_pose(part, v.pos, v.nrm, parked_steer, 0.0, 0.0, f.cam.w, i.state.w);
+  }
+  if (i.state.y == 7.0) {
+    q = dozer_pose(part, v.pos, v.nrm, f.plant_fx.z, f.plant_fx.w, f.west.w);
+    return mdl_instance(q, i.at.xyz, i.at.w, f.heavy_tilt.x, f.heavy_tilt.y, i.state.z);
+  }
+  if (i.state.y == 8.0) {
+    q = excavator_pose(part, v.pos, v.nrm, f.exc_pose.x, f.exc_pose.y, f.exc_pose.z, f.exc_pose.w);
+    return mdl_instance(q, i.at.xyz, i.at.w, f.heavy_tilt.z, f.heavy_tilt.w, i.state.z);
   }
   return mdl_instance(q, i.at.xyz, i.at.w, 0.0, 0.0, i.state.z);
 }
@@ -228,7 +237,19 @@ fn prop(v: Vert, i: Walker) -> Posed {
       o.mood.x = 0.7;
     }
   }
-  if (i.state.y == 4.0) { o.mood = vec4f(mix(7.0, (8.0 + 9.0 * f.wash.w) * mix(0.35, 1.0, f.arena.w), f.party.x) * mix(0.3, 1.0, smoothstep(10.0, 80.0, distance(o.world, f.cam.xyz))), 0.0, -1.0, i.state.w); }
+  if (i.state.y == 7.0 || i.state.y == 8.0) {
+    o.mood.x = 5.2;
+    let is_beacon = (i.state.y == 7.0 && part == 3u) || (i.state.y == 8.0 && part == 5u);
+    if (is_beacon) {
+      let cyc = fract(f.cam.w * 2.0 + i.state.w * 7.0 + select(0.0, 0.5, v.pos.z > 0.0));
+      let strobe = step(cyc, 0.10) + step(0.18, cyc) * step(cyc, 0.28);
+      o.mood.x = 1.6 + strobe * 13.0;
+    }
+  }
+  if (i.state.y == 4.0) {
+    let chpp_char = select(0.0, 0.92 * smoothstep(0.12, 0.85, f.plant_fx.x), part > 0u && f.plant_fx.x > 0.12);
+    o.mood = vec4f(mix(7.0, (8.0 + 9.0 * f.wash.w) * mix(0.35, 1.0, f.arena.w), f.party.x) * mix(0.3, 1.0, smoothstep(10.0, 80.0, distance(o.world, f.cam.xyz))), chpp_char, -1.0, i.state.w);
+  }
   if (i.state.y == 5.0) {
     // Out for the held breath before the drop, like everything else.
     let on = smoothstep(0.0, 0.15, f.arena.w);

@@ -208,7 +208,7 @@ pub fn march(mut w: World, ground: [f32], route: [[f32; 2]], arena: Arena) requi
     w.zombie_count = w.zombie_total
     for i in 0..MAX_ZOMBIES {
         let seed = roll(mut w)
-        let scale = between(mut w, 0.82, 1.22)
+        let scale = between(mut w, 0.94, 1.06)
         let along = length - 245.0 - roll(mut w) * 850.0
         let lane = (roll(mut w) + roll(mut w) - 1.0) * 9.0
         if roll(mut w) < 0.12 { lane = between(mut w, 0.0 - 14.0, 14.0) }

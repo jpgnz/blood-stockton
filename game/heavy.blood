@@ -1,0 +1,382 @@
+/// Beat-driven choreography for the Komatsu D575A-2 Super Dozer, Hitachi EX8000-7 Mining Excavator,
+/// and the destructible SE end of the CHPP during the rave act.
+namespace game
+
+const DOZER_PATH: [[f32; 2]; 5] = [
+    [736.0, 696.0], [722.0, 645.0], [710.0, 595.0], [716.0, 540.0], [748.0, 514.0],
+]
+
+const EXC_PATH: [[f32; 2]; 11] = [
+    [786.0, 694.0], [792.0, 645.0], [750.0, 595.0], [716.0, 540.0], [698.0, 482.0],
+    [693.0, 458.0], [685.0, 434.0], [702.0, 424.0], [742.0, 456.0], [770.0, 468.0],
+    [788.0, 474.0],
+]
+
+const SLOT_AX: f32 = 748.0
+const SLOT_AZ: f32 = 514.0
+const SLOT_BX: f32 = 694.0
+const SLOT_BZ: f32 = 480.0
+const SLOT_BEATS: f32 = 52.0
+
+const DOZER_ARRIVE: f32 = 494.0
+const EXC_ARRIVE: f32 = 512.0
+const SMASH_1: f32 = 522.0
+const SMASH_2: f32 = 536.0
+const SMASH_3: f32 = 550.0
+const SPIN_START: f32 = 554.0
+
+@derive(Copy)
+pub struct HeavyState {
+    dozer_pos: [f32; 3]
+    dozer_heading: f32
+    dozer_pitch: f32
+    dozer_roll: f32
+    dozer_blade: f32
+    dozer_ripper: f32
+    dozer_load: f32
+    dozer_speed: f32
+    dozer_pushing: bool
+
+    exc_pos: [f32; 3]
+    exc_heading: f32
+    exc_pitch: f32
+    exc_roll: f32
+    exc_slew: f32
+    exc_boom: f32
+    exc_arm: f32
+    exc_bucket: f32
+    exc_speed: f32
+    exc_spinning: bool
+
+    chpp_dmg: f32
+    chpp_shudder: f32
+}
+
+fn poly_length(path: [[f32; 2]]) -> f32 {
+    let total: f32 = 0.0
+    for i in 1..path.len() {
+        let dx = path[i][0] - path[i - 1][0]
+        let dz = path[i][1] - path[i - 1][1]
+        total += std.f32.sqrt(dx * dx + dz * dz)
+    }
+    total
+}
+
+fn poly_raw(path: [[f32; 2]], dist: f32) -> [f32; 2] {
+    if dist <= 0.0 { return path[0] }
+    let left = dist
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        let dx = b[0] - a[0]
+        let dz = b[1] - a[1]
+        let seg = std.f32.sqrt(dx * dx + dz * dz)
+        if left <= seg {
+            let t = if seg > 0.0001 { left / seg } else { 0.0 }
+            return [a[0] + dx * t, a[1] + dz * t]
+        }
+        left -= seg
+    }
+    path[path.len() - 1]
+}
+
+fn poly_smooth(path: [[f32; 2]], dist: f32, total: f32, half_win: f32) -> [f32; 2] {
+    let edge = std.num.min(dist, total - dist)
+    let w = half_win * unit(edge / std.num.max(half_win * 1.4, 0.01))
+    if w <= 0.01 { return poly_raw(path, dist) }
+    let p0 = poly_raw(path, std.num.clamp(dist - w, 0.0, total))
+    let p1 = poly_raw(path, std.num.clamp(dist - w * 0.5, 0.0, total))
+    let p2 = poly_raw(path, std.num.clamp(dist, 0.0, total))
+    let p3 = poly_raw(path, std.num.clamp(dist + w * 0.5, 0.0, total))
+    let p4 = poly_raw(path, std.num.clamp(dist + w, 0.0, total))
+    let x = (p0[0] + p1[0] * 2.0 + p2[0] * 3.0 + p3[0] * 2.0 + p4[0]) / 9.0
+    let z = (p0[1] + p1[1] * 2.0 + p2[1] * 3.0 + p3[1] * 2.0 + p4[1]) / 9.0
+    [x, z]
+}
+
+fn poly_heading(path: [[f32; 2]], dist: f32, total: f32, half_win: f32) -> f32 {
+    let eps: f32 = 2.0
+    let s0 = std.num.clamp(dist - eps, 0.0, total)
+    let s1 = std.num.clamp(dist + eps, 0.0, total)
+    if s1 - s0 < 0.05 {
+        return sim.heading_of(path[1][0] - path[0][0], path[1][1] - path[0][1])
+    }
+    let p0 = poly_smooth(path, s0, total, half_win)
+    let p1 = poly_smooth(path, s1, total, half_win)
+    sim.heading_of(p1[0] - p0[0], p1[1] - p0[1])
+}
+
+fn lerp_angle(a: f32, b: f32, t: f32) -> f32 { a + sim.wrap_angle(b - a) * t }
+
+fn terrain_tilt(ground: [f32], x: f32, z: f32, heading: f32, sl: f32, sw: f32, max_a: f32) -> [f32; 2] {
+    let fx = std.f32.cos(heading)
+    let fz = 0.0 - std.f32.sin(heading)
+    let fl = sim.ground_height(ground, x + fx * sl + fz * sw, z + fz * sl - fx * sw)
+    let fr = sim.ground_height(ground, x + fx * sl - fz * sw, z + fz * sl + fx * sw)
+    let bl = sim.ground_height(ground, x - fx * sl + fz * sw, z - fz * sl - fx * sw)
+    let br = sim.ground_height(ground, x - fx * sl - fz * sw, z - fz * sl + fx * sw)
+    let pitch = std.num.clamp(std.f32.atan2((fl + fr - bl - br) * 0.5, sl * 2.0), -max_a, max_a)
+    let roll = std.num.clamp(std.f32.atan2((fl + bl - fr - br) * 0.5, sw * 2.0), -max_a, max_a)
+    [pitch, roll]
+}
+
+fn slot_lat(cycle: u32) -> f32 {
+    let slot_idx = (cycle / 2) % 3
+    if slot_idx == 0 { 0.0 } else if slot_idx == 1 { 7.6 } else { -7.6 }
+}
+
+/// Evaluates one 14-beat excavator smash cycle: rear up during 0..7, poise 7..7.5, slam down 7.5..10, recoil 10..14.
+fn smash_pose(local: f32, start_boom: f32, start_arm: f32, start_bkt: f32, recover_to_spin: bool) -> [f32; 3] {
+    if local < 7.0 {
+        let u = ease(0.0, 7.0, local)
+        return [mix(start_boom, 0.28, u), mix(start_arm, 0.26, u), mix(start_bkt, -0.35, u)]
+    }
+    if local < 7.5 {
+        return [0.28, 0.26, -0.35]
+    }
+    if local < 10.0 {
+        let t = unit((local - 7.5) / 2.5)
+        let slam = t * t
+        return [mix(0.28, -0.14, slam), mix(0.26, -0.22, slam), mix(-0.35, 0.42, slam)]
+    }
+    let after = local - 10.0
+    let bounce = 0.04 * std.f32.exp(-after * 1.8) * std.f32.sin(after * 8.0)
+    let boom = -0.14 + bounce
+    let arm = -0.22 + bounce * 0.8
+    let bkt = 0.42 - bounce * 1.2
+    if recover_to_spin && after > 1.2 {
+        let u = ease(1.2, 4.0, after)
+        return [mix(boom, 0.20, u), mix(arm, 0.12, u), mix(bkt, -0.25, u)]
+    }
+    [boom, arm, bkt]
+}
+
+/// Fires once when `beat` crosses each of the three CHPP smash impacts (1, 2, 3), else 0.
+pub fn heavy_smash_event(prev_beat: f32, beat: f32, act: u32) -> u32 {
+    if act != RAVE { return 0 }
+    if prev_beat < SMASH_1 && beat >= SMASH_1 { return 1 }
+    if prev_beat < SMASH_2 && beat >= SMASH_2 { return 2 }
+    if prev_beat < SMASH_3 && beat >= SMASH_3 { return 3 }
+    0
+}
+
+/// Deterministic heavy-plant positions, poses, and CHPP demolition state for any beat and act.
+pub fn heavy_at(beat: f32, act: u32, ground: [f32]) -> HeavyState {
+    let rave_start = STARTS[RAVE.to_u64()]
+    let dz_park_h = sim.heading_of(DOZER_PATH[1][0] - DOZER_PATH[0][0], DOZER_PATH[1][1] - DOZER_PATH[0][1])
+    let ex_park_h = sim.heading_of(EXC_PATH[1][0] - EXC_PATH[0][0], EXC_PATH[1][1] - EXC_PATH[0][1])
+
+    if act < RAVE || beat < rave_start {
+        let dz_x = DOZER_PATH[0][0]
+        let dz_z = DOZER_PATH[0][1]
+        let dz_t = terrain_tilt(ground, dz_x, dz_z, dz_park_h, 3.5, 2.0, 0.22)
+        let ex_x = EXC_PATH[0][0]
+        let ex_z = EXC_PATH[0][1]
+        let ex_t = terrain_tilt(ground, ex_x, ex_z, ex_park_h, 4.5, 3.5, 0.16)
+        return HeavyState {
+            dozer_pos: [dz_x, sim.ground_height(ground, dz_x, dz_z), dz_z]
+            dozer_heading: dz_park_h
+            dozer_pitch: dz_t[0]
+            dozer_roll: dz_t[1]
+            dozer_blade: 0.08
+            dozer_ripper: 0.12
+            dozer_load: 0.0
+            dozer_speed: 0.0
+            dozer_pushing: false
+            exc_pos: [ex_x, sim.ground_height(ground, ex_x, ex_z), ex_z]
+            exc_heading: ex_park_h
+            exc_pitch: ex_t[0]
+            exc_roll: ex_t[1]
+            exc_slew: 0.0
+            exc_boom: 0.08
+            exc_arm: 0.0
+            exc_bucket: 0.0
+            exc_speed: 0.0
+            exc_spinning: false
+            chpp_dmg: 0.0
+            chpp_shudder: 0.0
+        }
+    }
+
+    // --- Komatsu D575A-2 Super Dozer ---
+    let slot_dx = SLOT_BX - SLOT_AX
+    let slot_dz = SLOT_BZ - SLOT_AZ
+    let slot_len = std.f32.sqrt(slot_dx * slot_dx + slot_dz * slot_dz)
+    let slot_h = sim.heading_of(slot_dx, slot_dz)
+    let dz_x: f32 = DOZER_PATH[0][0]
+    let dz_z: f32 = DOZER_PATH[0][1]
+    let dz_h: f32 = dz_park_h
+    let dz_blade: f32 = 0.14
+    let dz_ripper: f32 = 0.12
+    let dz_load: f32 = 0.0
+    let dz_speed: f32 = 0.0
+    let dz_pushing = false
+
+    if beat < DOZER_ARRIVE {
+        let total = poly_length(DOZER_PATH)
+        let u = unit((beat - rave_start) / (DOZER_ARRIVE - rave_start))
+        let dist = total * u
+        let p = poly_smooth(DOZER_PATH, dist, total, 8.0)
+        dz_x = p[0]
+        dz_z = p[1]
+        let raw_h = poly_heading(DOZER_PATH, dist, total, 8.0)
+        dz_h = lerp_angle(raw_h, slot_h, ease(DOZER_ARRIVE - 3.5, DOZER_ARRIVE, beat))
+        dz_blade = mix(0.08, 0.14, ease(rave_start, rave_start + 3.0, beat))
+        dz_blade = mix(dz_blade, -0.055, ease(DOZER_ARRIVE - 2.0, DOZER_ARRIVE, beat))
+        dz_ripper = mix(0.12, 0.06, ease(DOZER_ARRIVE - 2.0, DOZER_ARRIVE, beat))
+        dz_load = 0.0
+        dz_speed = 8.2 * ease(rave_start, rave_start + 2.5, beat) * (1.0 - 0.6 * ease(DOZER_ARRIVE - 3.0, DOZER_ARRIVE, beat))
+        dz_pushing = false
+    } else {
+        let into = beat - DOZER_ARRIVE
+        let cycle = std.f32.floor(into / SLOT_BEATS).to_u32()
+        let u = (into - cycle.to_f32() * SLOT_BEATS) / SLOT_BEATS
+        let pass_in_slot = cycle % 2
+        let end_along: f32 = if pass_in_slot == 0 { 0.85 } else { 1.0 }
+        let cur_lat = slot_lat(cycle)
+        let nxt_lat = slot_lat(cycle + 1)
+        let along: f32 = 0.0
+        let lat: f32 = cur_lat
+        dz_h = slot_h
+        dz_ripper = 0.06
+        if u < 0.62 {
+            // Heavy forward slot cut: drive deep, swell brimmed coal/dirt heap
+            along = end_along * (u / 0.62)
+            dz_blade = -0.055 + 0.012 * std.f32.sin(beat * 3.1415927)
+            dz_load = 0.15 + 0.85 * ease(0.0, 0.35, u)
+            dz_speed = 5.4
+            dz_pushing = true
+        } else if u < 0.72 {
+            // Dramatic blade-lift dump at end of slot to crest & spill the heaped load
+            along = end_along
+            dz_blade = mix(-0.055, 0.20, ease(0.62, 0.72, u))
+            dz_load = 1.0 - ease(0.62, 0.72, u)
+            dz_speed = mix(5.4, 0.0, ease(0.62, 0.68, u))
+            dz_pushing = false
+        } else if u < 0.94 {
+            // Straight reverse back down the carved empty slot (only step laterally near back when starting a new slot)
+            along = end_along * (1.0 - ease(0.72, 0.94, u))
+            lat = if pass_in_slot == 0 { cur_lat } else { mix(cur_lat, nxt_lat, ease(0.86, 0.96, u)) }
+            dz_blade = mix(0.20, 0.17, ease(0.72, 0.76, u))
+            dz_load = 0.0
+            dz_speed = -6.8
+            dz_pushing = false
+        } else {
+            // Drop blade back down and bite into the next cut
+            along = 0.0
+            lat = if pass_in_slot == 0 { cur_lat } else { mix(cur_lat, nxt_lat, ease(0.86, 0.96, u)) }
+            dz_blade = mix(0.17, -0.055, ease(0.94, 1.0, u))
+            dz_load = 0.15 * ease(0.94, 1.0, u)
+            dz_speed = 0.0
+            dz_pushing = false
+        }
+        let px = -slot_dz / slot_len
+        let pz = slot_dx / slot_len
+        dz_x = SLOT_AX + slot_dx * along + px * lat
+        dz_z = SLOT_AZ + slot_dz * along + pz * lat
+    }
+    let dz_t = terrain_tilt(ground, dz_x, dz_z, dz_h, 3.5, 2.0, 0.22)
+
+    // --- Hitachi EX8000-7 Mining Excavator ---
+    let base_h = sim.heading_of(18.0, 6.0)
+    let slew1 = sim.wrap_angle(sim.heading_of(17.8, -10.2) - base_h)
+    let slew2 = sim.wrap_angle(sim.heading_of(0.1, -21.9) - base_h)
+    let slew3 = sim.wrap_angle(sim.heading_of(8.5, -16.0) - base_h)
+
+    let ex_x: f32 = 788.0
+    let ex_z: f32 = 474.0
+    let ex_h: f32 = base_h
+    let ex_slew: f32 = 0.0
+    let ex_boom: f32 = 0.14
+    let ex_arm: f32 = 0.08
+    let ex_bkt: f32 = -0.10
+    let ex_speed: f32 = 0.0
+    let ex_spinning = false
+
+    if beat < EXC_ARRIVE {
+        let total = poly_length(EXC_PATH)
+        let u = unit((beat - rave_start) / (EXC_ARRIVE - rave_start))
+        let dist = total * u
+        let p = poly_smooth(EXC_PATH, dist, total, 6.0)
+        ex_x = p[0]
+        ex_z = p[1]
+        ex_h = poly_heading(EXC_PATH, dist, total, 6.0)
+        ex_slew = 0.0
+        ex_boom = mix(0.08, 0.14, ease(rave_start, rave_start + 4.0, beat))
+        ex_arm = mix(0.0, 0.08, ease(rave_start, rave_start + 4.0, beat))
+        ex_bkt = mix(0.0, -0.10, ease(rave_start, rave_start + 4.0, beat))
+        ex_speed = 13.7 * ease(rave_start, rave_start + 3.0, beat) * (1.0 - ease(EXC_ARRIVE - 3.0, EXC_ARRIVE, beat))
+        ex_spinning = false
+    } else if beat < SPIN_START {
+        ex_x = 788.0
+        ex_z = 474.0
+        ex_h = base_h
+        ex_speed = 0.0
+        ex_spinning = false
+        if beat < 526.0 {
+            let loc = beat - 512.0
+            ex_slew = mix(0.0, slew1, ease(0.0, 7.0, loc))
+            let pose = smash_pose(loc, 0.14, 0.08, -0.10, false)
+            ex_boom = pose[0]
+            ex_arm = pose[1]
+            ex_bkt = pose[2]
+        } else if beat < 540.0 {
+            let loc = beat - 526.0
+            ex_slew = mix(slew1, slew2, ease(0.0, 7.0, loc))
+            let pose = smash_pose(loc, -0.14, -0.22, 0.42, false)
+            ex_boom = pose[0]
+            ex_arm = pose[1]
+            ex_bkt = pose[2]
+        } else {
+            let loc = beat - 540.0
+            ex_slew = mix(slew2, slew3, ease(0.0, 7.0, loc))
+            let pose = smash_pose(loc, -0.14, -0.22, 0.42, true)
+            ex_boom = pose[0]
+            ex_arm = pose[1]
+            ex_bkt = pose[2]
+        }
+    } else {
+        ex_x = 788.0
+        ex_z = 474.0
+        ex_h = base_h
+        ex_speed = 0.0
+        ex_spinning = true
+        let spin_t = (beat - SPIN_START) / BEATS_PER_SECOND
+        ex_slew = slew3 + 1.45 * (spin_t - 1.5 * (1.0 - std.f32.exp(-spin_t / 1.5)))
+        ex_boom = 0.20 + 0.08 * std.f32.sin(beat * 3.1415927)
+        ex_arm = 0.18 + 0.06 * std.f32.cos(beat * 1.5707963)
+        ex_bkt = -0.25 + 0.15 * std.f32.sin(beat * 3.1415927)
+    }
+    let ex_t = terrain_tilt(ground, ex_x, ex_z, ex_h, 4.5, 3.5, 0.16)
+
+    // --- CHPP SE End Demolition ---
+    let chpp_dmg = 0.38 * ease(SMASH_1, SMASH_1 + 3.5, beat) + 0.36 * ease(SMASH_2, SMASH_2 + 3.5, beat) + 0.26 * ease(SMASH_3, SMASH_3 + 3.5, beat)
+    let chpp_shudder: f32 = 0.0
+    if beat >= SMASH_1 && beat < SMASH_1 + 4.0 { chpp_shudder = std.num.max(chpp_shudder, std.f32.exp(-(beat - SMASH_1) * 1.4)) }
+    if beat >= SMASH_2 && beat < SMASH_2 + 4.0 { chpp_shudder = std.num.max(chpp_shudder, std.f32.exp(-(beat - SMASH_2) * 1.4)) }
+    if beat >= SMASH_3 && beat < SMASH_3 + 4.0 { chpp_shudder = std.num.max(chpp_shudder, std.f32.exp(-(beat - SMASH_3) * 1.4)) }
+
+    HeavyState {
+        dozer_pos: [dz_x, sim.ground_height(ground, dz_x, dz_z), dz_z]
+        dozer_heading: dz_h
+        dozer_pitch: dz_t[0]
+        dozer_roll: dz_t[1]
+        dozer_blade: dz_blade
+        dozer_ripper: dz_ripper
+        dozer_load: dz_load
+        dozer_speed: dz_speed
+        dozer_pushing: dz_pushing
+        exc_pos: [ex_x, sim.ground_height(ground, ex_x, ex_z), ex_z]
+        exc_heading: ex_h
+        exc_pitch: ex_t[0]
+        exc_roll: ex_t[1]
+        exc_slew: ex_slew
+        exc_boom: ex_boom
+        exc_arm: ex_arm
+        exc_bucket: ex_bkt
+        exc_speed: ex_speed
+        exc_spinning: ex_spinning
+        chpp_dmg
+        chpp_shudder
+    }
+}

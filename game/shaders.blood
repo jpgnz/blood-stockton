@@ -2,7 +2,7 @@
 namespace game
 
 /// Number of `f32` values in the `Frame` uniform.
-pub const FRAME_FLOATS: u64 = 868
+pub const FRAME_FLOATS: u64 = 880
 pub const MAX_LIGHTS: u64 = 64
 
 /// The per-frame uniform, sky, fog and lighting. `render.blood` fills `Frame` in this order.
@@ -28,6 +28,9 @@ struct Frame {
   fall: vec4f,        // where it is on the way down, heat 0..1
   party: vec4f,       // rave 0..1, unfolded 0..1, the way the stage faces (x, z)
   wash: vec4f,        // the colour the rave paints everything, the slow pulse
+  plant_fx: vec4f,    // chpp_dmg, chpp_shudder, dozer_blade_a, dozer_ripper_a
+  exc_pose: vec4f,    // exc_slew, exc_boom_a, exc_arm_a, exc_bkt_a
+  heavy_tilt: vec4f,  // dozer_pitch, dozer_roll, exc_pitch, exc_roll
   lights: array<Light, 64>,
 }
 @group(0) @binding(0) var<uniform> f: Frame;

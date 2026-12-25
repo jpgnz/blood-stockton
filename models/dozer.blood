@@ -1,0 +1,1281 @@
+namespace models
+
+pub const DOZER_BODY: u32 = 0
+pub const DOZER_BLADE: u32 = 1
+pub const DOZER_RIPPER: u32 = 2
+pub const DOZER_BEACON: u32 = 3
+pub const DOZER_HEAP: u32 = 4
+pub const DOZER_MAX_PART: u32 = 4
+
+const DZ_TRACK_Z: f32 = 1.62
+const DZ_REAR_X: f32 = -2.32
+const DZ_REAR_Y: f32 = 0.86
+const DZ_REAR_R: f32 = 0.74
+const DZ_FRONT_X: f32 = 2.18
+const DZ_FRONT_Y: f32 = 0.74
+const DZ_FRONT_R: f32 = 0.62
+/// Tilt of the upper track run normal from +y so the tangent joins rear r=0.74 to front r=0.62.
+const DZ_TOP_PHI: f32 = 0.053319
+
+priv fn dz_c_yellow() -> u32 { rgb(230, 166, 20) }
+priv fn dz_c_yellow_hi() -> u32 { rgb(244, 184, 34) }
+priv fn dz_c_yellow_dark() -> u32 { rgb(176, 122, 16) }
+priv fn dz_c_charcoal() -> u32 { rgb(34, 36, 40) }
+priv fn dz_c_white() -> u32 { rgb(238, 240, 242) }
+priv fn dz_c_steel() -> u32 { rgb(110, 114, 120) }
+priv fn dz_c_steel_worn() -> u32 { rgb(154, 156, 160) }
+priv fn dz_c_steel_dark() -> u32 { rgb(66, 68, 74) }
+priv fn dz_c_dark() -> u32 { rgb(42, 44, 48) }
+priv fn dz_c_black() -> u32 { rgb(20, 21, 23) }
+priv fn dz_c_cab_int() -> u32 { rgb(28, 30, 34) }
+priv fn dz_c_chrome() -> u32 { rgb(206, 210, 216) }
+priv fn dz_c_window() -> u32 { rgb(34, 54, 68) }
+priv fn dz_c_lamp() -> u32 { rgb(255, 246, 218) }
+priv fn dz_c_amber() -> u32 { rgb(255, 160, 20) }
+priv fn dz_c_tail() -> u32 { rgb(248, 32, 26) }
+priv fn dz_c_rust() -> u32 { rgb(118, 62, 28) }
+priv fn dz_c_exhaust() -> u32 { rgb(114, 72, 48) }
+priv fn dz_c_fire_red() -> u32 { rgb(206, 28, 24) }
+priv fn dz_c_fire_blue() -> u32 { rgb(34, 96, 184) }
+priv fn dz_c_hose() -> u32 { rgb(26, 26, 28) }
+priv fn dz_c_refl_lime() -> u32 { rgb(220, 244, 44) }
+priv fn dz_c_refl_silver() -> u32 { rgb(238, 242, 246) }
+priv fn dz_c_refl_red() -> u32 { rgb(236, 36, 28) }
+
+priv fn dz_pen(color: u32, mat: u32, part: u32) -> Pen { Pen { color, mat, part } }
+
+/// Axis-aligned box that accepts z endpoints in either order.
+priv fn dz_zblock(mut m: Mesh, x0: f32, y0: f32, za: f32, x1: f32, y1: f32, zb: f32, bevel: f32, pen: Pen) {
+    let z0: f32 = std.f32.min(za, zb)
+    let z1: f32 = std.f32.max(za, zb)
+    m.block(x0, y0, z0, x1, y1, z1, bevel, pen)
+}
+
+/// Extruded 2D quad in the X-Y plane from z0 to z1.
+/// Corners are (bottom-rear, bottom-front, top-rear, top-front).
+priv fn dz_prism_z(mut m: Mesh, br: [f32; 2], bf: [f32; 2], tr: [f32; 2], tf: [f32; 2], za: f32, zb: f32, bevel: f32, pen: Pen) {
+    let z0: f32 = std.f32.min(za, zb)
+    let z1: f32 = std.f32.max(za, zb)
+    m.hexa([
+        v3(br[0], br[1], z0), v3(bf[0], bf[1], z0), v3(tr[0], tr[1], z0), v3(tf[0], tf[1], z0),
+        v3(br[0], br[1], z1), v3(bf[0], bf[1], z1), v3(tr[0], tr[1], z1), v3(tf[0], tf[1], z1),
+    ], bevel, pen)
+}
+
+/// Multi-segment hydraulic hose with rounded bend joints.
+priv fn dz_hose(mut m: Mesh, pts: [V3], r: f32, n: u32, pen: Pen) {
+    let count: u64 = pts.len()
+    if count < 2 { return }
+    for i in 0..(count - 1) {
+        let a: V3 = pts[i]
+        let b: V3 = pts[i + 1]
+        if b.sub(a).length() > 0.002 {
+            m.cyl(a, b, r, r, n, true, pen)
+        }
+        if i + 1 < count - 1 {
+            m.ball(b, v3(r * 1.04, r * 1.04, r * 1.04), n, 3, false, pen)
+        }
+    }
+}
+
+/// Tubular steel guardrail along a..b with vertical stanchions, top rail and mid rail.
+priv fn dz_handrail(mut m: Mesh, a: V3, b: V3, height: f32, posts: u32, pen: Pen) {
+    let up: V3 = v3(0.0, height, 0.0)
+    for i in 0..=posts {
+        let p: V3 = a.mix(b, i.to_f32() / posts.to_f32())
+        m.cyl(p, p.add(up), 0.024, 0.024, 4, false, pen)
+    }
+    m.cyl(a.add(up), b.add(up), 0.028, 0.028, 5, true, pen)
+    m.cyl(a.add(up.mul(0.52)), b.add(up.mul(0.52)), 0.020, 0.020, 4, true, pen)
+}
+
+/// Armored work-light or headlight pod facing +x (dir_x > 0) or -x (dir_x < 0).
+priv fn dz_lamp_pod(mut m: Mesh, pos: V3, dir_x: f32, w: f32, h: f32, color: u32, part: u32) {
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, part)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, part)
+    let glow: Pen = dz_pen(color, GLOW, part)
+    let hw: f32 = w * 0.5
+    let hh: f32 = h * 0.5
+    let depth: f32 = 0.14
+    let x0: f32 = if dir_x > 0.0 { pos.x - depth } else { pos.x }
+    let x1: f32 = if dir_x > 0.0 { pos.x } else { pos.x + depth }
+    m.block(x0, pos.y - hh - 0.03, pos.z - hw - 0.03, x1, pos.y + hh + 0.03, pos.z + hw + 0.03, 0.0, frame)
+    let fx0: f32 = if dir_x > 0.0 { pos.x } else { pos.x - 0.022 }
+    let fx1: f32 = if dir_x > 0.0 { pos.x + 0.022 } else { pos.x }
+    m.block(fx0, pos.y - hh - 0.008, pos.z - hw - 0.008, fx1, pos.y + hh + 0.008, pos.z + hw + 0.008, 0.0, chrome)
+    let gx0: f32 = if dir_x > 0.0 { pos.x + 0.014 } else { pos.x - 0.034 }
+    let gx1: f32 = if dir_x > 0.0 { pos.x + 0.034 } else { pos.x - 0.014 }
+    m.block(gx0, pos.y - hh * 0.84, pos.z - hw * 0.86, gx1, pos.y + hh * 0.84, pos.z + hw * 0.86, 0.0, glow)
+}
+
+/// Heavy hydraulic actuator cylinder from `base` to `tip`, with end clevis bosses,
+/// bolted gland collar, wiper seal and hard-chromed piston rod.
+priv fn dz_cylinder(
+    mut m: Mesh,
+    base: V3,
+    tip: V3,
+    barrel_frac: f32,
+    r_barrel: f32,
+    r_rod: f32,
+    n: u32,
+    barrel_pen: Pen,
+    gland_pen: Pen,
+    rod_pen: Pen,
+    clevis_pen: Pen,
+) {
+    let span: V3 = tip.sub(base)
+    let len: f32 = span.length()
+    if len < 0.05 { return }
+    let d: V3 = span.mul(1.0 / len)
+    let blen: f32 = len * barrel_frac
+    let b_start: V3 = base.add(d.mul(r_barrel * 0.65))
+    let b_end: V3 = base.add(d.mul(blen))
+    let g_start: V3 = base.add(d.mul(blen - 0.14))
+    let g_end: V3 = base.add(d.mul(blen + 0.06))
+    let rod_end: V3 = tip.sub(d.mul(r_rod * 0.7))
+    // Base and rod-end pin clevis eyes (pin axis along z).
+    let pin_half: f32 = r_barrel * 0.82
+    m.rod(base.add(v3(0.0, 0.0, 0.0 - pin_half)), base.add(v3(0.0, 0.0, pin_half)), r_barrel * 0.72, 8, clevis_pen)
+    m.rod(tip.add(v3(0.0, 0.0, 0.0 - pin_half * 0.75)), tip.add(v3(0.0, 0.0, pin_half * 0.75)), r_rod * 1.38, 8, clevis_pen)
+    // Main cylinder barrel and end cap.
+    m.cyl(base, b_start, r_barrel * 0.88, r_barrel, n, true, barrel_pen)
+    m.cyl(b_start, b_end, r_barrel, r_barrel, n, true, barrel_pen)
+    // Heavy bolted gland flange collar.
+    m.cyl(g_start, g_end, r_barrel * 1.13, r_barrel * 1.08, n, true, gland_pen)
+    // Polished hard-chromed piston rod.
+    if rod_end.sub(b_end).length() > 0.01 {
+        m.cyl(b_end, rod_end, r_rod, r_rod, n, true, rod_pen)
+    }
+}
+
+/// Evaluates position (x, y) and outward unit normal (nx, ny) on the low-drive oval track
+/// pitch curve at normalized parameter `u` in [0, 1).
+priv fn dz_track_sample(u: f32) -> [f32; 4] {
+    let flat_len: f32 = DZ_FRONT_X - DZ_REAR_X
+    let top_nx: f32 = DZ_TOP_PHI.sin()
+    let top_ny: f32 = DZ_TOP_PHI.cos()
+    let f_top_x: f32 = DZ_FRONT_X + DZ_FRONT_R * top_nx
+    let f_top_y: f32 = DZ_FRONT_Y + DZ_FRONT_R * top_ny
+    let r_top_x: f32 = DZ_REAR_X + DZ_REAR_R * top_nx
+    let r_top_y: f32 = DZ_REAR_Y + DZ_REAR_R * top_ny
+    let top_dx: f32 = r_top_x - f_top_x
+    let top_dy: f32 = r_top_y - f_top_y
+    let top_len: f32 = (top_dx * top_dx + top_dy * top_dy).sqrt()
+    let front_span: f32 = std.f32.PI - DZ_TOP_PHI
+    let rear_span: f32 = std.f32.PI + DZ_TOP_PHI
+    let front_arc: f32 = DZ_FRONT_R * front_span
+    let rear_arc: f32 = DZ_REAR_R * rear_span
+    let total: f32 = flat_len + front_arc + top_len + rear_arc
+    let s: f32 = u * total
+    // Segment 0: flat bottom run from rear (-2.32) to front (+2.18) at pitch y = 0.12.
+    if s < flat_len {
+        return [DZ_REAR_X + s, DZ_REAR_Y - DZ_REAR_R, 0.0, -1.0]
+    }
+    s -= flat_len
+    // Segment 1: front idler wrap from -PI/2 counter-clockwise to PI/2 - phi.
+    if s < front_arc {
+        let a: f32 = (0.0 - std.f32.PI * 0.5) + s / DZ_FRONT_R
+        let nx: f32 = a.cos()
+        let ny: f32 = a.sin()
+        return [DZ_FRONT_X + DZ_FRONT_R * nx, DZ_FRONT_Y + DZ_FRONT_R * ny, nx, ny]
+    }
+    s -= front_arc
+    // Segment 2: gently rising upper run from front idler back to rear sprocket.
+    if s < top_len {
+        let t: f32 = s / top_len
+        return [f_top_x + top_dx * t, f_top_y + top_dy * t, top_nx, top_ny]
+    }
+    s -= top_len
+    // Segment 3: rear drive sprocket wrap from PI/2 - phi counter-clockwise to 3*PI/2.
+    let a: f32 = (std.f32.PI * 0.5 - DZ_TOP_PHI) + s / DZ_REAR_R
+    let nx: f32 = a.cos()
+    let ny: f32 = a.sin()
+    [DZ_REAR_X + DZ_REAR_R * nx, DZ_REAR_Y + DZ_REAR_R * ny, nx, ny]
+}
+
+/// Adds one single-grouser forged steel track shoe centered at pitch point (px, py)
+/// with outward normal (nx, ny) across z0..z1.
+priv fn dz_track_shoe(mut m: Mesh, px: f32, py: f32, nx: f32, ny: f32, z0: f32, z1: f32, plate_pen: Pen, grouser_pen: Pen) {
+    // Tangent along track travel: (ny, -nx) is +x on the bottom flat run.
+    let t: V3 = v3(ny, 0.0 - nx, 0.0)
+    let n: V3 = v3(nx, ny, 0.0)
+    let p: V3 = v3(px, py, 0.0)
+    // Overlapping flat shoe plate (0.295 m long, 0.054 m thick).
+    let hl: f32 = 0.148
+    let h_plate: f32 = 0.054
+    let a0: V3 = p.sub(t.mul(hl))
+    let a1: V3 = p.add(t.mul(hl))
+    let b0: V3 = a0.add(n.mul(h_plate))
+    let b1: V3 = a1.add(n.mul(h_plate))
+    m.hexa([
+        v3(a0.x, a0.y, z0), v3(a1.x, a1.y, z0), v3(b0.x, b0.y, z0), v3(b1.x, b1.y, z0),
+        v3(a0.x, a0.y, z1), v3(a1.x, a1.y, z1), v3(b0.x, b0.y, z1), v3(b1.x, b1.y, z1),
+    ], 0.0, plate_pen)
+    // Sharp tapered forged single-grouser cleat bar (total protrusion 0.114 m -> rests at y >= 0.004).
+    let g_base: f32 = 0.036
+    let g_tip: f32 = 0.015
+    let h_tip: f32 = 0.114
+    let g0: V3 = p.sub(t.mul(g_base)).add(n.mul(h_plate))
+    let g1: V3 = p.add(t.mul(g_base)).add(n.mul(h_plate))
+    let g2: V3 = p.sub(t.mul(g_tip)).add(n.mul(h_tip))
+    let g3: V3 = p.add(t.mul(g_tip)).add(n.mul(h_tip))
+    let gz0: f32 = z0 + 0.008
+    let gz1: f32 = z1 - 0.008
+    m.hexa([
+        v3(g0.x, g0.y, gz0), v3(g1.x, g1.y, gz0), v3(g2.x, g2.y, gz0), v3(g3.x, g3.y, gz0),
+        v3(g0.x, g0.y, gz1), v3(g1.x, g1.y, gz1), v3(g2.x, g2.y, gz1), v3(g3.x, g3.y, gz1),
+    ], 0.0, grouser_pen)
+}
+
+/// Massive low-drive oval track frames, bogie rollers, rear drive sprockets, front idlers,
+/// equalizer bar, pivot shaft and 80 individually modeled single-grouser track shoes.
+priv fn dz_undercarriage(mut m: Mesh) {
+    let paint: Pen = dz_pen(dz_c_yellow(), METAL, DOZER_BODY)
+    let paint2: Pen = dz_pen(dz_c_yellow_dark(), METAL, DOZER_BODY)
+    let steel: Pen = dz_pen(dz_c_steel(), METAL, DOZER_BODY)
+    let worn: Pen = dz_pen(dz_c_steel_worn(), METAL, DOZER_BODY)
+    let cast: Pen = dz_pen(dz_c_steel_dark(), METAL, DOZER_BODY)
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_BODY)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, DOZER_BODY)
+
+    // Build starboard (+z) track assembly, then mirror cleanly to port (-z).
+    let vmark: u64 = m.mark()
+    let imark: u64 = m.indices.len()
+    let tz: f32 = DZ_TRACK_Z
+    let shoe_z0: f32 = tz - 0.43
+    let shoe_z1: f32 = tz + 0.43
+
+    // 40 single-grouser forged track shoes wrapping seamlessly around the oval track loop.
+    let shoe_n: u32 = 40
+    for i in 0..shoe_n {
+        let u: f32 = i.to_f32() / shoe_n.to_f32()
+        let sp: [f32; 4] = dz_track_sample(u)
+        dz_track_shoe(mut m, sp[0], sp[1], sp[2], sp[3], shoe_z0, shoe_z1, cast, worn)
+    }
+
+    // Twin continuous inner track-chain link rails just inside the shoes.
+    for i in 0..shoe_n {
+        let u0: f32 = i.to_f32() / shoe_n.to_f32()
+        let u1: f32 = ((i + 1) % shoe_n).to_f32() / shoe_n.to_f32()
+        let p0: [f32; 4] = dz_track_sample(u0)
+        let p1: [f32; 4] = dz_track_sample(u1)
+        let in_d: f32 = 0.085
+        let a0: [f32; 2] = [p0[0] - p0[2] * in_d, p0[1] - p0[3] * in_d]
+        let a1: [f32; 2] = [p1[0] - p1[2] * in_d, p1[1] - p1[3] * in_d]
+        let b0: [f32; 2] = [p0[0], p0[1]]
+        let b1: [f32; 2] = [p1[0], p1[1]]
+        dz_prism_z(mut m, a0, a1, b0, b1, tz - 0.24, tz - 0.14, 0.0, frame)
+        dz_prism_z(mut m, a0, a1, b0, b1, tz + 0.14, tz + 0.24, 0.0, frame)
+    }
+
+    // Rear drive sprocket, planetary final-drive housing, bolt ring and 18 sprocket teeth.
+    let sc: V3 = v3(DZ_REAR_X, DZ_REAR_Y, tz)
+    m.lathe(sc, v3(0.0, 0.0, 1.0), [
+        [0.0, -0.36], [0.58, -0.36], [0.64, -0.22], [0.64, 0.22],
+        [0.54, 0.30], [0.46, 0.38], [0.36, 0.44], [0.30, 0.46], [0.0, 0.46],
+    ], 16, paint2)
+    // Recessed bolted planetary hub cover cap in dark cast steel.
+    m.lathe(sc, v3(0.0, 0.0, 1.0), [
+        [0.32, 0.45], [0.32, 0.50], [0.26, 0.51], [0.0, 0.50],
+    ], 12, cast)
+    // Inner final-drive drum connecting sprocket to hull bevel-gear case.
+    m.cyl(v3(DZ_REAR_X, DZ_REAR_Y, 0.96), v3(DZ_REAR_X, DZ_REAR_Y, tz - 0.32), 0.52, 0.56, 12, true, frame)
+    // Perimeter planetary hub bolts.
+    for i in 0..10u32 {
+        let a: f32 = i.to_f32() / 10.0 * std.f32.TAU
+        let bp: V3 = v3(DZ_REAR_X + a.cos() * 0.44, DZ_REAR_Y + a.sin() * 0.44, tz + 0.33)
+        m.cyl(bp, bp.add(v3(0.0, 0.0, 0.09)), 0.032, 0.026, 4, true, chrome)
+    }
+    // 18 heavy forged sprocket drive teeth around the rim.
+    for i in 0..18u32 {
+        let a: f32 = i.to_f32() / 18.0 * std.f32.TAU
+        let r0: V3 = v3(DZ_REAR_X + a.cos() * 0.61, DZ_REAR_Y + a.sin() * 0.61, tz)
+        let r1: V3 = v3(DZ_REAR_X + a.cos() * 0.72, DZ_REAR_Y + a.sin() * 0.72, tz)
+        m.beam(r0, r1, 0.095, 0.24, 0.0, worn)
+    }
+
+    // Front idler wheel, guide flange, yoke forks and track recoil tensioner housing.
+    let fc: V3 = v3(DZ_FRONT_X, DZ_FRONT_Y, tz)
+    m.lathe(fc, v3(0.0, 0.0, 1.0), [
+        [0.0, -0.26], [0.50, -0.26], [0.55, -0.18], [0.55, -0.05],
+        [0.60, -0.04], [0.60, 0.04], [0.55, 0.05], [0.55, 0.18],
+        [0.50, 0.26], [0.0, 0.26],
+    ], 14, cast)
+    m.cyl(v3(DZ_FRONT_X, DZ_FRONT_Y, tz - 0.34), v3(DZ_FRONT_X, DZ_FRONT_Y, tz + 0.34), 0.19, 0.19, 10, true, frame)
+    // Idler sliding yoke blocks & recoil spring barrel.
+    m.block(1.62, 0.56, tz - 0.35, 2.24, 0.92, tz - 0.24, 0.0, cast)
+    m.block(1.62, 0.56, tz + 0.24, 2.24, 0.92, tz + 0.35, 0.0, cast)
+    m.cyl(v3(0.85, 0.76, tz), v3(1.75, 0.76, tz), 0.21, 0.21, 10, true, frame)
+
+    // Heavy rectangular box-section track roller frame and mud-shedding top armor cover.
+    m.block(-1.68, 0.56, tz - 0.24, 1.72, 1.02, tz + 0.24, 0.04, paint2)
+    m.block(-1.60, 0.98, tz - 0.28, 1.66, 1.10, tz + 0.28, 0.0, frame)
+    // Heavy diagonal front-to-rear side armor skirt plate along outer track frame.
+    m.block(-1.55, 0.54, tz + 0.24, 1.58, 0.96, tz + 0.35, 0.0, cast)
+    m.block(-1.55, 0.54, tz - 0.35, 1.58, 0.96, tz - 0.24, 0.0, cast)
+
+    // 8 bottom bogie track rollers arranged in 4 K-bogie suspension carriers with cast rock guards.
+    for b in 0..4u32 {
+        let bx: f32 = -1.26 + b.to_f32() * 0.85
+        // Cast K-bogie outer guard housing straddling each pair of rollers.
+        m.block(bx - 0.34, 0.32, tz + 0.26, bx + 0.34, 0.62, tz + 0.40, 0.0, cast)
+        m.block(bx - 0.34, 0.32, tz - 0.40, bx + 0.34, 0.62, tz - 0.26, 0.0, cast)
+        // Bogie pivot pin boss.
+        m.cyl(v3(bx, 0.54, tz - 0.42), v3(bx, 0.54, tz + 0.42), 0.085, 0.085, 6, true, steel)
+        for sub in 0..2u32 {
+            let rx: f32 = bx + if sub == 0 { -0.20 } else { 0.20 }
+            m.cyl(v3(rx, 0.33, tz - 0.25), v3(rx, 0.33, tz + 0.25), 0.205, 0.205, 10, true, frame)
+            m.cyl(v3(rx, 0.33, tz - 0.36), v3(rx, 0.33, tz + 0.36), 0.09, 0.09, 6, true, steel)
+        }
+    }
+    // Lower continuous track guiding rock-guard rail along outside of rollers.
+    m.block(-1.52, 0.22, tz + 0.34, 1.52, 0.34, tz + 0.41, 0.0, frame)
+    m.block(-1.52, 0.22, tz - 0.41, 1.52, 0.34, tz - 0.34, 0.0, frame)
+
+    // 2 upper track carrier rollers on cast brackets supporting the upper track run.
+    let cx_arr: [f32; 2] = [-0.95, 0.72]
+    let cy_arr: [f32; 2] = [1.29, 1.20]
+    for i in 0..2u64 {
+        let cx: f32 = cx_arr[i]
+        let cy: f32 = cy_arr[i]
+        m.block(cx - 0.14, 1.00, tz - 0.14, cx + 0.14, cy, tz + 0.14, 0.0, cast)
+        m.cyl(v3(cx, cy, tz - 0.24), v3(cx, cy, tz + 0.24), 0.155, 0.155, 10, true, frame)
+        m.cyl(v3(cx, cy, tz - 0.27), v3(cx, cy, tz + 0.27), 0.175, 0.175, 10, false, steel)
+    }
+
+    // Heavy welded outer trunnion bracket and spherical ball for the outside blade push arm.
+    m.block(-1.12, 0.62, tz + 0.28, -0.44, 1.02, tz + 0.48, 0.0, paint2)
+    m.cyl(v3(-0.78, 0.80, tz + 0.40), v3(-0.78, 0.80, tz + 0.56), 0.20, 0.18, 10, true, cast)
+
+    // Mirror complete starboard track assembly to port side (-z).
+    m.mirror_since(vmark, imark)
+
+    // Centerline equalizer bar (front), massive pivot shaft (rear) and armored belly pan.
+    m.block(0.72, 0.66, -1.42, 1.14, 0.90, 1.42, 0.04, frame)
+    m.cyl(v3(-1.82, 0.86, -1.46), v3(-1.82, 0.86, 1.46), 0.21, 0.21, 10, true, cast)
+    // Heavy sloped steel belly pan between the tracks.
+    m.block(-2.90, 0.72, -1.04, 2.25, 1.16, 1.04, 0.05, frame)
+    dz_prism_z(mut m, [2.20, 0.72], [2.72, 1.06], [2.20, 1.16], [2.72, 1.38], -1.02, 1.02, 0.0, cast)
+}
+
+/// Evaluates the concave Semi-U blade profile at vertical station `i` (0..6) and span `z >= 0`.
+/// Returns [x_front, y] for the front working face of the mouldboard.
+priv fn dz_blade_pt(i: u64, z: f32) -> [f32; 2] {
+    let prof_x: [f32; 7] = [0.48, 0.14, -0.18, -0.24, -0.08, 0.16, 0.26]
+    let prof_y: [f32; 7] = [0.04, 0.34, 0.88, 1.48, 2.08, 2.56, 2.68]
+    // Center flat span up to z = 2.18 m; Semi-U wings sweep forward +0.82 m out to z = 3.70 m.
+    let wing_t: f32 = std.f32.clamp((z - 2.18) / (3.70 - 2.18), 0.0, 1.0)
+    let x_base: f32 = 4.44 + wing_t * 0.82
+    [x_base + prof_x[i], prof_y[i]]
+}
+
+/// Massive 7.4 m x 3.25 m Komatsu Super Dozer Semi-U blade, slotted trash rack,
+/// diagonal-ribbed end wings, outside push arms, hydraulic pitch/tilt cylinders,
+/// diagonal stabilizer braces and lift-cylinder chrome piston rods.
+priv fn dz_blade(mut m: Mesh) {
+    let paint: Pen = dz_pen(dz_c_yellow(), METAL, DOZER_BLADE)
+    let paint2: Pen = dz_pen(dz_c_yellow_dark(), METAL, DOZER_BLADE)
+    let steel: Pen = dz_pen(dz_c_steel(), METAL, DOZER_BLADE)
+    let worn: Pen = dz_pen(dz_c_steel_worn(), METAL, DOZER_BLADE)
+    let cast: Pen = dz_pen(dz_c_steel_dark(), METAL, DOZER_BLADE)
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_BLADE)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, DOZER_BLADE)
+
+    // Build starboard half (z >= 0) then mirror to port (z <= 0).
+    let vmark: u64 = m.mark()
+    let imark: u64 = m.indices.len()
+
+    let zs: [f32; 5] = [0.0, 1.15, 2.18, 2.94, 3.70]
+    let thick: f32 = 0.18
+    for iz in 0..4u64 {
+        let z0: f32 = zs[iz]
+        let z1: f32 = zs[iz + 1]
+        for iy in 0..6u64 {
+            let p00: [f32; 2] = dz_blade_pt(iy, z0)
+            let p10: [f32; 2] = dz_blade_pt(iy + 1, z0)
+            let p01: [f32; 2] = dz_blade_pt(iy, z1)
+            let p11: [f32; 2] = dz_blade_pt(iy + 1, z1)
+            // Lower mouldboard is scoured bright steel; upper mouldboard is dark weathered steel.
+            let face_pen: Pen = if iy == 0 {
+                worn
+            } else if iy == 1 {
+                worn
+            } else if iy == 2 {
+                steel
+            } else {
+                cast
+            }
+            m.hexa([
+                v3(p00[0] - thick, p00[1], z0), v3(p00[0], p00[1], z0),
+                v3(p10[0] - thick, p10[1], z0), v3(p10[0], p10[1], z0),
+                v3(p01[0] - thick, p01[1], z1), v3(p01[0], p01[1], z1),
+                v3(p11[0] - thick, p11[1], z1), v3(p11[0], p11[1], z1),
+            ], 0.0, face_pen)
+            // Raised horizontal wear-plate seam strip along lower front face.
+            if iy >= 1 && iy <= 4 {
+                m.beam(
+                    v3(p00[0] + 0.015, p00[1], z0),
+                    v3(p01[0] + 0.015, p01[1], z1),
+                    0.035, 0.045, 0.0, if iy <= 2 { chrome } else { frame },
+                )
+            }
+        }
+        // Bolted bare-steel reversible cutting edge at bottom of mouldboard.
+        let c0: [f32; 2] = dz_blade_pt(0, z0)
+        let c1: [f32; 2] = dz_blade_pt(0, z1)
+        let d0: [f32; 2] = dz_blade_pt(1, z0)
+        let d1: [f32; 2] = dz_blade_pt(1, z1)
+        let e0: V3 = v3(std.f32.lerp(c0[0], d0[0], 0.55) + 0.04, std.f32.lerp(c0[1], d0[1], 0.55), z0)
+        let e1: V3 = v3(std.f32.lerp(c1[0], d1[0], 0.55) + 0.04, std.f32.lerp(c1[1], d1[1], 0.55), z1)
+        m.hexa([
+            v3(c0[0] - 0.04, c0[1], z0), v3(c0[0] + 0.05, c0[1], z0),
+            v3(e0.x - 0.07, e0.y, z0), v3(e0.x, e0.y, z0),
+            v3(c1[0] - 0.04, c1[1], z1), v3(c1[0] + 0.05, c1[1], z1),
+            v3(e1.x - 0.07, e1.y, z1), v3(e1.x, e1.y, z1),
+        ], 0.0, chrome)
+    }
+
+    // Inner wing-crease vertical wear-liner seam plate (z = 2.18).
+    for iy in 0..5u64 {
+        let a: [f32; 2] = dz_blade_pt(iy, 2.18)
+        let b: [f32; 2] = dz_blade_pt(iy + 1, 2.18)
+        m.beam(v3(a[0] + 0.02, a[1], 2.18), v3(b[0] + 0.02, b[1], 2.18), 0.14, 0.04, 0.0, worn)
+    }
+
+    // Protruding forged steel corner end-bit at outer bottom wing corner (z = 3.70).
+    let tip_lo: [f32; 2] = dz_blade_pt(0, 3.70)
+    let tip_hi: [f32; 2] = dz_blade_pt(1, 3.70)
+    dz_prism_z(
+        mut m,
+        [tip_lo[0] - 0.12, tip_lo[1]], [tip_lo[0] + 0.14, tip_lo[1]],
+        [tip_hi[0] - 0.14, tip_hi[1] + 0.08], [tip_hi[0] + 0.08, tip_hi[1] + 0.04],
+        3.50, 3.78, 0.0, chrome,
+    )
+
+    // Upper spill guard: solid center plate (z = 0..1.65) + slotted visibility rack (z = 1.65..3.64).
+    let top_c: [f32; 2] = dz_blade_pt(6, 0.0)
+    dz_prism_z(
+        mut m,
+        [top_c[0] - 0.16, top_c[1] - 0.02], [top_c[0] + 0.02, top_c[1] - 0.02],
+        [top_c[0] - 0.34, 3.24], [top_c[0] - 0.16, 3.24],
+        0.0, 1.66, 0.0, cast,
+    )
+    // Top spill-guard crown bar across center.
+    m.beam(v3(top_c[0] - 0.25, 3.24, 0.0), v3(top_c[0] - 0.25, 3.24, 1.66), 0.14, 0.10, 0.0, frame)
+    // Flanking slotted visibility trash-rack frame (sloping down from y=3.24 at z=1.65 to y=2.76 at z=3.62).
+    let rk_z0: f32 = 1.66
+    let rk_z1: f32 = 2.18
+    let rk_z2: f32 = 3.62
+    let rk0_b: [f32; 2] = dz_blade_pt(6, rk_z0)
+    let rk1_b: [f32; 2] = dz_blade_pt(6, rk_z1)
+    let rk2_b: [f32; 2] = dz_blade_pt(6, rk_z2)
+    let rk0_t: V3 = v3(rk0_b[0] - 0.24, 3.24, rk_z0)
+    let rk1_t: V3 = v3(rk1_b[0] - 0.22, 3.12, rk_z1)
+    let rk2_t: V3 = v3(rk2_b[0] - 0.18, 2.78, rk_z2)
+    m.beam(rk0_t, rk1_t, 0.09, 0.08, 0.0, cast)
+    m.beam(rk1_t, rk2_t, 0.09, 0.08, 0.0, cast)
+    // 9 angled vertical steel trash-rack visibility ribs per side.
+    for i in 0..9u32 {
+        let t: f32 = (i.to_f32() + 0.5) / 9.0
+        let z: f32 = std.f32.lerp(rk_z0 + 0.06, rk_z2 - 0.04, t)
+        let b: [f32; 2] = dz_blade_pt(6, z)
+        let top_y: f32 = if z <= rk_z1 {
+            std.f32.lerp(3.24, 3.12, (z - rk_z0) / (rk_z1 - rk_z0))
+        } else {
+            std.f32.lerp(3.12, 2.78, (z - rk_z1) / (rk_z2 - rk_z1))
+        }
+        let top_x: f32 = b[0] - std.f32.lerp(0.24, 0.18, t)
+        m.beam(v3(b[0] - 0.05, b[1] - 0.02, z), v3(top_x, top_y, z), 0.055, 0.09, 0.0, cast)
+    }
+
+    // Massive outer wing side cheek plate (z = 3.66..3.76) with heavy external diagonal wear ribs.
+    let w0: [f32; 2] = dz_blade_pt(0, 3.70)
+    let w2: [f32; 2] = dz_blade_pt(2, 3.70)
+    let w4: [f32; 2] = dz_blade_pt(4, 3.70)
+    let w6: [f32; 2] = dz_blade_pt(6, 3.70)
+    dz_prism_z(mut m, [4.26, 0.16], [w0[0], w0[1]], [4.20, 1.38], [w2[0] + 0.02, w2[1]], 3.64, 3.76, 0.0, cast)
+    dz_prism_z(mut m, [4.20, 1.32], [w2[0] + 0.02, w2[1]], [4.34, 2.66], [w6[0] + 0.02, w6[1]], 3.64, 3.76, 0.0, cast)
+    // Rear spine edge & top cap of wing cheek.
+    m.beam(v3(4.24, 0.18, 3.72), v3(4.32, 2.68, 3.72), 0.16, 0.18, 0.0, frame)
+    m.beam(v3(4.32, 2.66, 3.72), v3(w6[0], w6[1], 3.72), 0.16, 0.14, 0.0, frame)
+    // Heavy upper & lower horizontal box frame strips on outer wing cheek.
+    m.beam(v3(4.28, 2.02, 3.78), v3(w4[0] - 0.04, 2.06, 3.78), 0.08, 0.14, 0.0, steel)
+    m.beam(v3(4.26, 0.66, 3.78), v3(w0[0] - 0.34, 0.66, 3.78), 0.08, 0.14, 0.0, steel)
+    // 7 diagonal wear-hardfacing ribs across the outer wing cheek (matching Stockton photos).
+    for i in 0..7u32 {
+        let t: f32 = i.to_f32() / 6.0
+        let x_bot: f32 = std.f32.lerp(4.38, 5.14, t)
+        let x_top: f32 = std.f32.lerp(4.30, 5.04, t)
+        m.beam(v3(x_bot, 0.72, 3.78), v3(x_top, 1.98, 3.78), 0.055, 0.07, 0.0, worn)
+    }
+
+    // Heavy rear closed structural box girders spanning across the back of the mouldboard,
+    // strictly recessed behind the concave mouldboard back wall (x_front - 0.18).
+    for iz in 0..4u64 {
+        let z0: f32 = zs[iz]
+        let z1: f32 = zs[iz + 1]
+        let b_lo0: [f32; 2] = dz_blade_pt(1, z0)
+        let b_lo1: [f32; 2] = dz_blade_pt(1, z1)
+        let b_mid0: [f32; 2] = dz_blade_pt(3, z0)
+        let b_mid1: [f32; 2] = dz_blade_pt(3, z1)
+        let b_hi0: [f32; 2] = dz_blade_pt(5, z0)
+        let b_hi1: [f32; 2] = dz_blade_pt(5, z1)
+        // Lower heavy torsion box behind cutting edge.
+        m.beam(v3(b_lo0[0] - 0.44, 0.48, z0), v3(b_lo1[0] - 0.44, 0.48, z1), 0.36, 0.38, 0.0, paint2)
+        // Mid horizontal reinforcement box girder behind deepest concave curve.
+        m.beam(v3(b_mid0[0] - 0.38, 1.48, z0), v3(b_mid1[0] - 0.38, 1.48, z1), 0.28, 0.34, 0.0, paint)
+        // Upper rim reinforcement box.
+        m.beam(v3(b_hi0[0] - 0.38, 2.32, z0), v3(b_hi1[0] - 0.38, 2.32, z1), 0.26, 0.28, 0.0, paint2)
+    }
+    // Two-segment curved vertical rear gusset ribs following the concave back wall without poking through.
+    for rz in [0.55f32, 1.28, 2.28, 3.05] {
+        let p_lo: [f32; 2] = dz_blade_pt(1, rz)
+        let p_mid: [f32; 2] = dz_blade_pt(3, rz)
+        let p_hi: [f32; 2] = dz_blade_pt(5, rz)
+        m.beam(v3(p_lo[0] - 0.44, 0.48, rz), v3(p_mid[0] - 0.38, 1.48, rz), 0.16, 0.24, 0.0, paint2)
+        m.beam(v3(p_mid[0] - 0.38, 1.48, rz), v3(p_hi[0] - 0.38, 2.32, rz), 0.16, 0.24, 0.0, paint2)
+    }
+
+    // Heavy lower push-arm clevis pocket & upper tilt-cylinder clevis on rear of blade (z = 2.42).
+    m.block(3.62, 0.26, 2.22, 4.14, 0.78, 2.66, 0.0, cast)
+    m.block(3.64, 1.62, 2.24, 4.12, 2.10, 2.64, 0.0, cast)
+    // Heavy lift-cylinder attachment bracket projecting back from blade (z = 1.28).
+    m.block(3.38, 1.06, 1.12, 4.02, 1.48, 1.44, 0.0, paint2)
+    m.cyl(v3(3.46, 1.24, 1.06), v3(3.46, 1.24, 1.50), 0.14, 0.14, 8, true, steel)
+
+    // Massive outside box-section diagonal push arm from track trunnion (-0.78, 0.80, 2.22) to blade (3.72, 0.50, 2.42).
+    let pa0: V3 = v3(-0.78, 0.80, 2.22)
+    let pa1: V3 = v3(3.72, 0.50, 2.42)
+    m.beam(pa0, pa1, 0.28, 0.40, 0.04, steel)
+    // Heavy steel top & bottom wear flange strips welded along push arm.
+    m.beam(pa0.add(v3(0.15, 0.21, 0.0)), pa1.add(v3(-0.10, 0.21, 0.0)), 0.30, 0.055, 0.0, worn)
+    m.beam(pa0.add(v3(0.15, -0.21, 0.0)), pa1.add(v3(-0.10, -0.21, 0.0)), 0.30, 0.055, 0.0, cast)
+    // Bolted cast spherical trunnion cap at rear of push arm.
+    m.block(-1.06, 0.56, 2.08, -0.50, 1.04, 2.38, 0.04, cast)
+    m.cyl(v3(-0.78, 0.80, 2.06), v3(-0.78, 0.80, 2.42), 0.20, 0.18, 10, true, frame)
+
+    // Heavy triangular welded pedestal bracket on top of push arm supporting pitch/tilt cylinder.
+    dz_prism_z(mut m, [-0.05, 0.86], [1.05, 0.82], [0.55, 1.26], [0.95, 1.22], 2.15, 2.42, 0.0, cast)
+    // Massive outside hydraulic pitch/tilt cylinder above push arm.
+    dz_cylinder(
+        mut m,
+        v3(0.76, 1.08, 2.28),
+        v3(3.74, 1.84, 2.42),
+        0.64, 0.205, 0.115, 12,
+        steel, frame, chrome, cast,
+    )
+    // Armored steel hydraulic line guard channel running along top of pitch cylinder barrel.
+    m.beam(v3(0.92, 1.32, 2.29), v3(2.60, 1.76, 2.37), 0.09, 0.08, 0.0, paint2)
+
+    // Inner diagonal stabilizer brace strut tying push arm to blade lower center.
+    m.beam(v3(1.25, 0.68, 2.08), v3(3.88, 0.68, 0.18), 0.18, 0.22, 0.0, cast)
+    m.beam(v3(2.35, 0.68, 1.22), v3(3.96, 1.46, 0.88), 0.13, 0.14, 0.0, frame)
+    // Iconic vertical side guide/stabilizer bar rising beside the engine bay from the push arm.
+    m.block(0.20, 0.86, 2.08, 0.38, 2.24, 2.24, 0.0, paint2)
+    m.block(0.18, 2.16, 2.04, 0.40, 2.28, 2.28, 0.0, frame)
+
+    // Blade lift-cylinder chrome piston rod descending collinearly from upper lift barrel to blade clevis.
+    let lift_gland: V3 = v3(3.02, 2.47, 1.28)
+    let lift_clevis: V3 = v3(3.46, 1.24, 1.28)
+    m.cyl(lift_gland, lift_clevis, 0.105, 0.105, 10, true, chrome)
+    m.rod(lift_clevis.add(v3(0.0, 0.0, -0.15)), lift_clevis.add(v3(0.0, 0.0, 0.15)), 0.145, 8, cast)
+
+    // Mirror starboard half of blade and push-arm assembly to port (-z).
+    m.mirror_since(vmark, imark)
+
+    // Central bottom diagonal-brace anchor pocket on rear centerline of blade.
+    m.block(3.76, 0.46, -0.34, 4.18, 0.96, 0.34, 0.0, cast)
+}
+
+/// Central hull, armored radiator nose, lift-cylinder trunnion yoke towers & barrels,
+/// stepped engine hood, iconic left-side 3 air-cleaner canisters, 3 top pre-cleaners,
+/// tall heat-oxidized exhaust stack, rear sloping charcoal/white/yellow fenders & handrails.
+priv fn dz_hull_and_hood(mut m: Mesh) {
+    let paint: Pen = dz_pen(dz_c_yellow(), METAL, DOZER_BODY)
+    let paint_hi: Pen = dz_pen(dz_c_yellow_hi(), METAL, DOZER_BODY)
+    let paint2: Pen = dz_pen(dz_c_yellow_dark(), METAL, DOZER_BODY)
+    let charcoal: Pen = dz_pen(dz_c_charcoal(), METAL, DOZER_BODY)
+    let white: Pen = dz_pen(dz_c_white(), MATTE, DOZER_BODY)
+    let steel: Pen = dz_pen(dz_c_steel(), METAL, DOZER_BODY)
+    let cast: Pen = dz_pen(dz_c_steel_dark(), METAL, DOZER_BODY)
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_BODY)
+    let black: Pen = dz_pen(dz_c_black(), MATTE, DOZER_BODY)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, DOZER_BODY)
+    let exhaust: Pen = dz_pen(dz_c_exhaust(), METAL, DOZER_BODY)
+    let hose: Pen = dz_pen(dz_c_hose(), RUBBER, DOZER_BODY)
+    let refl_lime: Pen = dz_pen(dz_c_refl_lime(), REFLECT, DOZER_BODY)
+    let refl_sil: Pen = dz_pen(dz_c_refl_silver(), REFLECT, DOZER_BODY)
+    let refl_red: Pen = dz_pen(dz_c_refl_red(), REFLECT, DOZER_BODY)
+
+    // Heavy central mainframe hull box & rear bevel-gear housing.
+    m.block(-3.28, 1.12, -1.04, 2.22, 2.02, 1.04, 0.06, frame)
+    m.block(-3.36, 0.90, -1.08, -2.42, 2.02, 1.08, 0.05, cast)
+
+    // Tall squared-off armored radiator nose guard (x = 1.94..2.84, y = 1.14..3.34).
+    m.block(1.94, 1.14, -1.04, 2.84, 3.34, 1.04, 0.06, paint)
+    m.block(2.04, 3.24, -0.96, 2.78, 3.42, 0.96, 0.04, paint_hi)
+    // Recessed dark radiator core & heavy armored horizontal louvers.
+    m.block(2.74, 1.48, -0.82, 2.85, 3.06, 0.82, 0.0, black)
+    for j in 0..8u32 {
+        let ly: f32 = 1.56 + j.to_f32() * 0.195
+        m.block(2.81, ly - 0.025, -0.80, 2.89, ly + 0.025, 0.80, 0.0, cast)
+    }
+    for i in 0..7u32 {
+        let lz: f32 = -0.72 + i.to_f32() * 0.24
+        m.block(2.82, 1.50, lz - 0.022, 2.88, 3.04, lz + 0.022, 0.0, frame)
+    }
+    // Heavy front pull-hook pocket below radiator grille.
+    m.block(2.78, 1.18, -0.26, 2.98, 1.42, 0.26, 0.0, cast)
+    m.cyl(v3(2.90, 1.30, -0.28), v3(2.90, 1.30, 0.28), 0.055, 0.055, 6, true, steel)
+    // Twin front armored halogen headlights mounted high on radiator brow.
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        dz_lamp_pod(mut m, v3(2.88, 3.16, side * 0.72), 1.0, 0.24, 0.16, dz_c_lamp(), DOZER_BODY)
+    }
+
+    // Cast yellow lift-cylinder trunnion yoke towers, lift-cylinder upper barrels & curved hose loops (both sides).
+    let ymark: u64 = m.mark()
+    let yimark: u64 = m.indices.len()
+    // Heavy sculpted side trunnion bolster flanking the radiator nose (+z).
+    m.block(1.88, 2.02, 1.00, 2.74, 3.08, 1.44, 0.05, paint)
+    m.block(2.42, 2.76, 1.00, 2.88, 3.18, 1.42, 0.0, paint2)
+    dz_prism_z(mut m, [1.58, 1.88], [2.42, 1.88], [1.86, 2.78], [2.62, 2.96], 1.02, 1.36, 0.0, paint2)
+    // Circular cast trunnion pivot boss & bolt ring on outer cheek.
+    m.cyl(v3(2.26, 2.52, 1.34), v3(2.26, 2.52, 1.54), 0.34, 0.30, 14, true, paint2)
+    m.cyl(v3(2.26, 2.52, 1.52), v3(2.26, 2.52, 1.58), 0.16, 0.16, 10, true, cast)
+    for i in 0..6u32 {
+        let a: f32 = i.to_f32() / 6.0 * std.f32.TAU
+        let bp: V3 = v3(2.26 + a.cos() * 0.25, 2.52 + a.sin() * 0.25, 1.52)
+        m.cyl(bp, bp.add(v3(0.0, 0.0, 0.05)), 0.025, 0.022, 4, true, chrome)
+    }
+    // Massive tall yellow blade lift cylinder barrel rising above radiator nose to y = 4.04 m.
+    // Axis is collinear from (2.46, 4.04, 1.28) down to blade clevis (3.46, 1.24, 1.28).
+    let lc_top: V3 = v3(2.46, 4.04, 1.28)
+    let lc_bot: V3 = v3(3.06, 2.36, 1.28)
+    let lc_dir: V3 = lc_bot.sub(lc_top).unit()
+    m.cyl(lc_top, lc_bot, 0.18, 0.18, 12, true, paint)
+    // Heavy bolted upper cap & lower gland collar on lift cylinder.
+    m.cyl(lc_top.sub(lc_dir.mul(0.08)), lc_top.add(lc_dir.mul(0.06)), 0.21, 0.205, 12, true, paint2)
+    m.cyl(lc_bot.sub(lc_dir.mul(0.16)), lc_bot.add(lc_dir.mul(0.04)), 0.21, 0.195, 12, true, frame)
+    // Heavy trunnion saddle collar gripping the lift cylinder at y ~ 3.09.
+    let lc_mid: V3 = lc_top.mix(lc_bot, 0.56)
+    m.cyl(lc_mid.sub(lc_dir.mul(0.11)), lc_mid.add(lc_dir.mul(0.11)), 0.23, 0.23, 10, true, paint2)
+    m.cyl(v3(lc_mid.x, lc_mid.y, 0.96), v3(lc_mid.x, lc_mid.y, 1.56), 0.12, 0.12, 8, true, cast)
+    // Twin curved black hydraulic hose loops sweeping from top of lift cylinder down to engine hood.
+    dz_hose(mut m, [
+        v3(2.38, 3.92, 1.22), v3(2.24, 3.55, 1.18), v3(2.04, 3.24, 1.12),
+        v3(1.80, 3.16, 1.00), v3(1.56, 3.28, 0.84),
+    ], 0.036, 6, hose)
+    dz_hose(mut m, [
+        v3(2.34, 3.82, 1.14), v3(2.16, 3.42, 1.10), v3(1.94, 3.14, 1.04),
+        v3(1.70, 3.10, 0.92), v3(1.48, 3.26, 0.78),
+    ], 0.032, 6, hose)
+    m.mirror_since(ymark, yimark)
+
+    // Stepped Komatsu yellow engine hood (x = -0.34..2.00, y = 2.00..3.32).
+    // Upper hood deck & crown running cleanly from cab firewall forward to radiator nose.
+    m.block(-0.34, 2.96, -0.98, 2.00, 3.32, 0.98, 0.05, paint)
+    // Lower engine bay structural core (recessed inward on left -z for the 3 open air canisters).
+    m.block(-0.34, 2.00, -0.44, 1.98, 2.98, 0.98, 0.04, paint)
+    // Left (-z) engine bay framing pillars & bottom sill around the open air-cleaner bay.
+    m.block(-0.34, 2.00, -1.04, 0.08, 3.00, -0.42, 0.0, paint2)
+    m.block(1.64, 2.00, -1.04, 1.98, 3.00, -0.42, 0.0, paint2)
+    m.block(0.06, 2.00, -1.02, 1.66, 2.22, -0.42, 0.0, frame)
+    // Dark recessed engine bay backplate & lower diesel turbo piping inside the left opening.
+    m.block(0.06, 2.20, -0.48, 1.66, 2.98, -0.40, 0.0, black)
+    m.cyl(v3(0.18, 2.34, -0.68), v3(1.56, 2.34, -0.68), 0.10, 0.10, 8, true, cast)
+    m.cyl(v3(0.45, 2.24, -0.78), v3(1.30, 2.24, -0.78), 0.055, 0.055, 6, true, steel)
+    // Iconic 3 round horizontal air-cleaner canisters displayed in the left (-z) open engine bay!
+    for i in 0..3u32 {
+        let ax: f32 = 0.36 + i.to_f32() * 0.50
+        let ay: f32 = 2.68
+        // Dark cylindrical canister body extending out from bay.
+        m.cyl(v3(ax, ay, -0.44), v3(ax, ay, -0.96), 0.205, 0.205, 14, true, cast)
+        // Bright yellow circular outer air-cleaner end cover with recessed ring & chrome clamp nut.
+        m.lathe(v3(ax, ay, -0.96), v3(0.0, 0.0, -1.0), [
+            [0.0, 0.0], [0.215, 0.0], [0.215, 0.04], [0.185, 0.055],
+            [0.16, 0.035], [0.06, 0.035], [0.05, 0.06], [0.0, 0.06],
+        ], 14, paint_hi)
+        // Brushed chrome retaining band & center wing-nut boss.
+        m.cyl(v3(ax, ay, -0.91), v3(ax, ay, -0.95), 0.218, 0.218, 14, false, chrome)
+        m.cyl(v3(ax, ay, -1.00), v3(ax, ay, -1.05), 0.035, 0.025, 6, true, chrome)
+    }
+
+    // Right (+z) stepped engine side cowl with louvered access doors & hydraulic service pipes.
+    m.block(-0.18, 2.12, 0.96, 1.72, 2.94, 1.04, 0.0, paint_hi)
+    m.block(0.10, 2.24, 1.02, 1.54, 2.84, 1.06, 0.0, frame)
+    for i in 0..5u32 {
+        let vx: f32 = 0.20 + i.to_f32() * 0.27
+        m.block(vx, 2.32, 1.05, vx + 0.14, 2.76, 1.08, 0.0, black)
+    }
+    // Right-side external steel hydraulic lines & side platform step.
+    m.rod(v3(-0.15, 2.18, 1.08), v3(1.62, 2.18, 1.08), 0.032, 5, hose)
+    m.rod(v3(-0.15, 2.28, 1.08), v3(1.62, 2.28, 1.08), 0.032, 5, hose)
+
+    // 3 mushroom-capped air pre-cleaners standing on top of the engine hood (z = -0.36).
+    for i in 0..3u32 {
+        let px: f32 = 0.36 + i.to_f32() * 0.50
+        let pz: f32 = -0.36
+        m.cyl(v3(px, 3.30, pz), v3(px, 3.58, pz), 0.085, 0.085, 8, false, frame)
+        m.cyl(v3(px, 3.56, pz), v3(px, 3.76, pz), 0.155, 0.165, 10, true, chrome)
+        m.cyl(v3(px, 3.74, pz), v3(px, 3.83, pz), 0.195, 0.175, 10, true, frame)
+    }
+
+    // Tall vertical heat-oxidized rusty-steel exhaust stack (x = 0.96, z = +0.28, rising to y = 4.54).
+    let ex: f32 = 0.96
+    let ez: f32 = 0.28
+    m.cyl(v3(ex, 3.24, ez), v3(ex, 3.78, ez), 0.215, 0.210, 12, true, exhaust)
+    // Heat-shield perforated band and clamping rings around muffler base.
+    m.cyl(v3(ex, 3.36, ez), v3(ex, 3.66, ez), 0.232, 0.232, 12, false, frame)
+    for sy in [3.34f32, 3.66] {
+        m.cyl(v3(ex, sy, ez), v3(ex, sy + 0.035, ez), 0.242, 0.242, 12, false, chrome)
+    }
+    // Tall riser pipe & curved rain-shedding exhaust tip with dark inner throat.
+    m.cyl(v3(ex, 3.76, ez), v3(ex, 4.38, ez), 0.142, 0.138, 12, false, exhaust)
+    m.cyl(v3(ex, 4.34, ez), v3(ex - 0.12, 4.54, ez), 0.145, 0.165, 12, false, frame)
+    m.cyl(v3(ex - 0.12, 4.54, ez), v3(ex - 0.02, 4.38, ez), 0.145, 0.0, 10, false, black)
+    // Hinged exhaust rain flapper cap.
+    m.cyl(v3(ex - 0.10, 4.55, ez), v3(ex - 0.08, 4.58, ez), 0.17, 0.16, 10, true, frame)
+
+    // Side fender decks, cab flanking cabinets, and signature rear sloping cowl with
+    // dark charcoal-black rear fairing + crisp forward-leaning white diagonal stripe (NO text/logos).
+    // Continuous lower heavy yellow fender base sill & dark charcoal waist band on both flanks.
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        dz_zblock(mut m, -3.28, 1.84, side * 0.90, 0.16, 2.04, side * 1.28, 0.0, paint)
+        dz_zblock(mut m, -3.22, 2.04, side * 0.96, 0.08, 2.24, side * 1.29, 0.0, charcoal)
+        // Yellow mid-fender housing flanking the operator cab (x = -1.66..-0.20).
+        dz_zblock(mut m, -1.66, 2.24, side * 0.88, -0.20, 3.04, side * 1.26, 0.04, paint)
+        // Recessed service door outline & latch on mid-fender flank.
+        dz_zblock(mut m, -1.42, 2.34, side * 1.25, -0.44, 2.92, side * 1.28, 0.0, paint_hi)
+        dz_zblock(mut m, -0.62, 2.58, side * 1.27, -0.50, 2.74, side * 1.31, 0.0, frame)
+        // Side access step stirrup & grab handles below cab door.
+        dz_zblock(mut m, -0.56, 1.76, side * 1.26, -0.18, 1.84, side * 1.44, 0.0, steel)
+        dz_zblock(mut m, -0.56, 1.76, side * 1.40, -0.50, 2.04, side * 1.45, 0.0, frame)
+        dz_zblock(mut m, -0.24, 1.76, side * 1.40, -0.18, 2.04, side * 1.45, 0.0, frame)
+        // Mine safety retro-reflective hi-vis lime/silver strips along lower sill.
+        dz_zblock(mut m, -2.95, 1.88, side * 1.28, -2.25, 1.98, side * 1.305, 0.0, refl_lime)
+        dz_zblock(mut m, -2.20, 1.88, side * 1.28, -1.55, 1.98, side * 1.305, 0.0, refl_sil)
+        dz_zblock(mut m, -1.10, 1.88, side * 1.28, -0.45, 1.98, side * 1.305, 0.0, refl_lime)
+        // Rear recessed stop/tail & indicator lights at rear fender corners (visible in Stockton_181).
+        dz_zblock(mut m, -3.32, 2.04, side * 0.96, -3.22, 2.26, side * 1.24, 0.0, frame)
+        dz_zblock(mut m, -3.35, 2.08, side * 1.00, -3.30, 2.22, side * 1.12, 0.0, dz_pen(dz_c_tail(), GLOW, DOZER_BODY))
+        dz_zblock(mut m, -3.35, 2.08, side * 1.14, -3.30, 2.22, side * 1.22, 0.0, dz_pen(dz_c_amber(), GLOW, DOZER_BODY))
+        dz_zblock(mut m, -3.34, 1.88, side * 0.98, -3.29, 2.00, side * 1.25, 0.0, refl_red)
+    }
+
+    // Rear sloping fuel & hydraulic tank cowl spanning z = -1.25..+1.25 (x = -3.28..-1.66).
+    // Split cleanly into 3 flush prisms so the signature white diagonal stripe & dark charcoal
+    // rear cowl wrap crisply over the flanks and sloped top deck without any z-fighting or text.
+    // 1) Forward yellow shoulder transition wedge.
+    dz_prism_z(mut m, [-1.84, 2.24], [-1.64, 2.24], [-1.66, 3.04], [-1.58, 3.04], -1.25, 1.25, 0.0, paint)
+    // 2) Crisp forward-leaning WHITE diagonal band stripe (~0.26 m wide).
+    dz_prism_z(mut m, [-2.10, 2.24], [-1.84, 2.24], [-1.92, 2.91], [-1.66, 3.04], -1.255, 1.255, 0.0, white)
+    // 3) Dark charcoal-black rear sloping cowl fairing down to x = -3.28.
+    dz_prism_z(mut m, [-3.28, 2.04], [-2.10, 2.24], [-3.28, 2.26], [-1.92, 2.91], -1.25, 1.25, 0.04, charcoal)
+    // Rear fuel filler cap & raised hydraulic tank breather on top of sloped deck.
+    m.cyl(v3(-2.42, 2.58, 0.68), v3(-2.42, 2.80, 0.68), 0.11, 0.11, 8, true, frame)
+    m.cyl(v3(-2.42, 2.80, 0.68), v3(-2.42, 2.86, 0.68), 0.13, 0.12, 8, true, chrome)
+    m.cyl(v3(-2.42, 2.58, -0.68), v3(-2.42, 2.76, -0.68), 0.09, 0.09, 8, true, cast)
+    // Rear deck anti-slip steel inspection grate behind cab.
+    m.block(-2.10, 2.92, -0.82, -1.62, 3.06, 0.82, 0.0, frame)
+
+    // Wrap-around tubular steel safety handrails along both sides of the engine hood and rear deck.
+    let hmark: u64 = m.mark()
+    let himark: u64 = m.indices.len()
+    // Engine hood side guardrail (x = -0.18..1.96, z = +0.96, top y = 4.38).
+    dz_handrail(mut m, v3(-0.18, 3.32, 0.96), v3(1.94, 3.32, 0.96), 1.06, 4, paint)
+    // Front inward return rail behind lift cylinder.
+    dz_handrail(mut m, v3(1.94, 3.32, 0.96), v3(1.94, 3.32, 0.54), 1.06, 1, paint)
+    // Stepped cab-entry handrail descending to mid-fender.
+    dz_handrail(mut m, v3(-0.18, 3.04, 1.18), v3(-0.92, 3.04, 1.18), 0.86, 2, frame)
+    // Rear fuel-tank service guardrail flanking the rear sloped deck (clearly visible in 7039_big.jpg).
+    dz_handrail(mut m, v3(-2.22, 2.80, 0.96), v3(-1.60, 3.04, 0.96), 0.88, 2, frame)
+    m.mirror_since(hmark, himark)
+}
+
+/// High-mounted dark-framed glazed operator cab with visible interior, roof A/C unit,
+/// iconic 2-post rear-cantilevered Komatsu yellow ROPS canopy, work lights, whip aerial,
+/// angled red fire-suppression cylinder on right-rear ROPS pillar, and twin roof beacons.
+priv fn dz_cab_and_rops(mut m: Mesh) {
+    let paint: Pen = dz_pen(dz_c_yellow(), METAL, DOZER_BODY)
+    let paint_hi: Pen = dz_pen(dz_c_yellow_hi(), METAL, DOZER_BODY)
+    let paint2: Pen = dz_pen(dz_c_yellow_dark(), METAL, DOZER_BODY)
+    let charcoal: Pen = dz_pen(dz_c_charcoal(), METAL, DOZER_BODY)
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_BODY)
+    let steel: Pen = dz_pen(dz_c_steel(), METAL, DOZER_BODY)
+    let cab_int: Pen = dz_pen(dz_c_cab_int(), MATTE, DOZER_BODY)
+    let glass: Pen = dz_pen(dz_c_window(), GLASS, DOZER_BODY)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, DOZER_BODY)
+    let fire_red: Pen = dz_pen(dz_c_fire_red(), MATTE, DOZER_BODY)
+    let fire_blue: Pen = dz_pen(dz_c_fire_blue(), MATTE, DOZER_BODY)
+    let hose: Pen = dz_pen(dz_c_hose(), RUBBER, DOZER_BODY)
+
+    // Lower dark cab floor tub & sill (x = -1.62..-0.22, y = 2.66..3.12, z = -0.88..+0.88).
+    m.block(-1.62, 2.66, -0.88, -0.22, 3.12, 0.88, 0.04, charcoal)
+    // Cab roof cap (y = 4.42..4.52).
+    m.block(-1.62, 4.40, -0.88, -0.30, 4.52, 0.88, 0.04, charcoal)
+    // Front lower apron panel below windscreen.
+    m.block(-0.34, 3.10, -0.64, -0.20, 3.36, 0.64, 0.0, charcoal)
+
+    // Structural dark cab pillars (front hexagonal corner A-pillars, mid door B-pillars, rear C-pillars).
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        // Front inner windscreen A-pillar (slightly raked back).
+        m.beam(v3(-0.24, 3.12, side * 0.60), v3(-0.34, 4.44, side * 0.60), 0.085, 0.085, 0.0, charcoal)
+        // Outer front corner pillar (hexagonal Komatsu cab chamfer).
+        m.beam(v3(-0.44, 3.10, side * 0.84), v3(-0.48, 4.44, side * 0.84), 0.085, 0.085, 0.0, charcoal)
+        // Mid door B-pillar.
+        m.block(-1.08, 3.10, side * 0.84 - 0.045, -1.00, 4.44, side * 0.84 + 0.045, 0.0, charcoal)
+        // Rear corner C-pillar.
+        m.block(-1.62, 3.10, side * 0.84 - 0.05, -1.52, 4.44, side * 0.84 + 0.05, 0.0, charcoal)
+        // Side window top & bottom rails, door grab bar & chrome door latch handle.
+        dz_zblock(mut m, -1.58, 3.06, side * 0.80, -0.44, 3.16, side * 0.88, 0.0, charcoal)
+        dz_zblock(mut m, -1.58, 4.34, side * 0.80, -0.44, 4.44, side * 0.88, 0.0, charcoal)
+        // Door horizontal mid-bar separating upper and lower door glazing.
+        dz_zblock(mut m, -1.04, 3.46, side * 0.82, -0.46, 3.54, side * 0.88, 0.0, frame)
+        dz_zblock(mut m, -0.98, 3.54, side * 0.88, -0.84, 3.62, side * 0.93, 0.0, chrome)
+        // Vertical external grab handle beside cab door.
+        m.rod(v3(-0.48, 3.24, side * 0.95), v3(-0.48, 3.96, side * 0.95), 0.018, 4, frame)
+        m.rod(v3(-0.48, 3.28, side * 0.86), v3(-0.48, 3.28, side * 0.95), 0.016, 4, frame)
+        m.rod(v3(-0.48, 3.92, side * 0.86), v3(-0.48, 3.92, side * 0.95), 0.016, 4, frame)
+        // External rear-view side mirror mounted on forward bracket.
+        m.rod(v3(-0.38, 4.18, side * 0.86), v3(-0.18, 4.24, side * 1.12), 0.018, 4, frame)
+        m.rod(v3(-0.38, 3.82, side * 0.86), v3(-0.18, 3.86, side * 1.12), 0.018, 4, frame)
+        dz_zblock(mut m, -0.22, 3.84, side * 1.12 - 0.08, -0.14, 4.26, side * 1.12 + 0.08, 0.0, frame)
+    }
+
+    // Dark cab interior visible through glazed windows: floor, seat, joysticks & backlit dash.
+    m.block(-1.54, 3.10, -0.78, -0.34, 3.16, 0.78, 0.0, cab_int)
+    m.block(-1.54, 4.35, -0.78, -0.36, 4.41, 0.78, 0.0, cab_int)
+    // Operator pedestal seat, cushion, high backrest & headrest centered on z = 0.
+    m.block(-1.24, 3.16, -0.22, -0.96, 3.42, 0.22, 0.0, frame)
+    m.block(-1.26, 3.40, -0.28, -0.84, 3.54, 0.28, 0.0, cab_int)
+    dz_prism_z(mut m, [-1.30, 3.48], [-1.14, 3.48], [-1.38, 4.02], [-1.22, 4.02], -0.26, 0.26, 0.0, cab_int)
+    m.block(-1.36, 4.02, -0.16, -1.24, 4.16, 0.16, 0.0, cab_int)
+    // Left steering/travel joystick & right blade/ripper joystick armrests.
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        dz_zblock(mut m, -1.24, 3.52, side * 0.30, -0.80, 3.68, side * 0.44, 0.0, frame)
+        m.rod(v3(-0.88, 3.66, side * 0.37), v3(-0.82, 3.86, side * 0.35), 0.022, 4, cab_int)
+    }
+    // Front sloped operator dash console with subtle green backlit monitor bar.
+    dz_prism_z(mut m, [-0.62, 3.16], [-0.28, 3.16], [-0.56, 3.50], [-0.30, 3.44], -0.56, 0.56, 0.0, frame)
+    m.block(-0.60, 3.36, -0.22, -0.55, 3.46, 0.22, 0.0, dz_pen(rgb(76, 224, 128), GLOW, DOZER_BODY))
+
+    // Recessed dark-tinted cab glazing (GLASS) on front, chamfered corners, doors, rear quarters & back.
+    // Front main windscreen.
+    m.quad_out(
+        v3(-0.24, 3.34, 0.56), v3(-0.24, 3.34, -0.56),
+        v3(-0.34, 4.38, -0.56), v3(-0.34, 4.38, 0.56),
+        v3(1.0, 0.1, 0.0), glass,
+    )
+    // Front windscreen wiper arm & blade.
+    m.rod(v3(-0.24, 3.36, 0.04), v3(-0.30, 4.06, -0.22), 0.015, 4, frame)
+    m.rod(v3(-0.28, 3.74, -0.12), v3(-0.32, 4.22, -0.28), 0.018, 4, charcoal)
+    // Rear window facing ripper.
+    m.quad_out(
+        v3(-1.58, 3.18, -0.78), v3(-1.58, 3.18, 0.78),
+        v3(-1.58, 4.36, 0.78), v3(-1.58, 4.36, -0.78),
+        v3(-1.0, 0.0, 0.0), glass,
+    )
+    // Side windows & angled front corner windows (both sides).
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        // Angled front corner window.
+        m.quad_out(
+            v3(-0.44, 3.18, side * 0.80), v3(-0.26, 3.18, side * 0.58),
+            v3(-0.35, 4.36, side * 0.58), v3(-0.47, 4.36, side * 0.80),
+            v3(0.7, 0.0, side * 0.7), glass,
+        )
+        // Main glazed cab door window.
+        m.quad_out(
+            v3(-1.00, 3.16, side * 0.84), v3(-0.48, 3.16, side * 0.84),
+            v3(-0.48, 4.36, side * 0.84), v3(-1.00, 4.36, side * 0.84),
+            v3(0.0, 0.0, side), glass,
+        )
+        // Rear quarter side window.
+        m.quad_out(
+            v3(-1.54, 3.16, side * 0.84), v3(-1.06, 3.16, side * 0.84),
+            v3(-1.06, 4.36, side * 0.84), v3(-1.54, 4.36, side * 0.84),
+            v3(0.0, 0.0, side), glass,
+        )
+    }
+
+    // Heavy-duty mine A/C condenser unit sitting on cab roof under ROPS canopy.
+    m.block(-1.12, 4.52, -0.48, -0.46, 4.78, 0.48, 0.0, steel)
+    m.block(-1.08, 4.56, -0.50, -0.50, 4.74, 0.50, 0.0, frame)
+    for fz in [-0.22f32, 0.22] {
+        m.cyl(v3(-0.79, 4.76, fz), v3(-0.79, 4.81, fz), 0.16, 0.16, 10, true, charcoal)
+    }
+
+    // Iconic heavy yellow 2-post rear-cantilevered Komatsu ROPS arch & FOPS canopy (y top = 4.88 m).
+    let rmark: u64 = m.mark()
+    let rimark: u64 = m.indices.len()
+    // Heavy bolted ROPS mounting plinth & side gusset on rear fender (+z).
+    m.block(-1.86, 2.94, 0.90, -1.24, 3.22, 1.22, 0.0, paint2)
+    // Massive forward-angled box-section ROPS leg rising from fender up to canopy roof.
+    dz_prism_z(mut m, [-1.80, 3.18], [-1.28, 3.18], [-1.58, 4.66], [-1.06, 4.66], 0.92, 1.16, 0.04, paint)
+    // Cantilevered overhead yellow box beam sweeping forward over the cab roof.
+    m.block(-1.60, 4.62, 0.90, -0.24, 4.88, 1.14, 0.04, paint)
+    // Gusset knee bracket under the forward cantilever joint.
+    dz_prism_z(mut m, [-1.14, 4.24], [-1.06, 4.24], [-1.06, 4.64], [-0.66, 4.64], 0.94, 1.12, 0.0, paint2)
+    // Front & rear ROPS roof floodlight pods (GLOW).
+    dz_lamp_pod(mut m, v3(-0.22, 4.75, 0.74), 1.0, 0.24, 0.15, dz_c_lamp(), DOZER_BODY)
+    dz_lamp_pod(mut m, v3(-1.62, 4.75, 0.76), -1.0, 0.24, 0.15, dz_c_lamp(), DOZER_BODY)
+    m.mirror_since(rmark, rimark)
+
+    // Transverse ROPS canopy front brow beam, rear header beam & overhead FOPS roof plate.
+    m.block(-0.44, 4.64, -1.14, -0.22, 4.88, 1.14, 0.04, paint_hi)
+    m.block(-1.60, 4.64, -1.14, -1.18, 4.88, 1.14, 0.04, paint)
+    m.block(-1.54, 4.80, -0.96, -0.28, 4.88, 0.96, 0.0, paint2)
+
+    // Slender two-way radio / GPS whip aerial on rear-left ROPS roof corner.
+    m.cyl(v3(-1.46, 4.88, -0.96), v3(-1.46, 4.98, -0.96), 0.032, 0.022, 6, true, chrome)
+    m.cyl(v3(-1.46, 4.98, -0.96), v3(-1.52, 5.56, -0.98), 0.012, 0.006, 4, true, frame)
+
+    // Iconic large angled RED mine fire-suppression cylinder strapped to right-rear (+z) ROPS leg!
+    let fc0: V3 = v3(-1.92, 3.24, 1.18)
+    let fc1: V3 = v3(-1.40, 4.44, 1.18)
+    let fdir: V3 = fc1.sub(fc0).unit()
+    let flen: f32 = fc1.sub(fc0).length()
+    // Pressurized red cylinder vessel with domed ends.
+    m.lathe(fc0, fdir, [
+        [0.0, 0.02], [0.16, 0.04], [0.195, 0.12], [0.195, flen - 0.16],
+        [0.165, flen - 0.06], [0.08, flen], [0.0, flen],
+    ], 12, fire_red)
+    // Signature blue safety collar band near upper shoulder of fire cylinder.
+    m.cyl(fc0.add(fdir.mul(flen - 0.24)), fc0.add(fdir.mul(flen - 0.12)), 0.199, 0.197, 12, false, fire_blue)
+    // Heavy steel mounting cradle & twin wide chrome clamping straps tying cylinder to right ROPS leg.
+    m.beam(fc0.add(v3(0.06, 0.04, -0.14)), fc1.add(v3(0.06, -0.10, -0.14)), 0.16, 0.18, 0.0, frame)
+    for frac in [0.24f32, 0.64] {
+        let sp: V3 = fc0.add(fdir.mul(flen * frac))
+        m.cyl(sp, sp.add(fdir.mul(0.065)), 0.208, 0.208, 12, false, chrome)
+    }
+    // Actuator valve head, top cap & black rubber discharge hose into engine bay.
+    m.cyl(fc1.sub(fdir.mul(0.02)), fc1.add(fdir.mul(0.11)), 0.062, 0.052, 8, true, chrome)
+    dz_hose(mut m, [
+        fc1.add(fdir.mul(0.07)),
+        fc1.add(v3(0.14, 0.08, -0.14)),
+        v3(-1.12, 3.85, 1.02),
+        v3(-0.82, 3.16, 1.02),
+    ], 0.024, 5, hose)
+
+    // Twin amber rotating mine safety beacons atop front ROPS canopy (part = DOZER_BEACON).
+    let b_frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_BEACON)
+    let b_amber: Pen = dz_pen(dz_c_amber(), GLOW, DOZER_BEACON)
+    for s in 0..2u32 {
+        let bz: f32 = if s == 0 { -0.64 } else { 0.64 }
+        let bx: f32 = -0.48
+        let by: f32 = 4.88
+        m.cyl(v3(bx, by, bz), v3(bx, by + 0.06, bz), 0.095, 0.085, 8, true, b_frame)
+        m.cyl(v3(bx, by + 0.06, bz), v3(bx, by + 0.20, bz), 0.075, 0.068, 8, false, b_amber)
+        m.ball(v3(bx, by + 0.20, bz), v3(0.068, 0.044, 0.068), 8, 4, false, b_amber)
+        for i in 0..4u32 {
+            let a: f32 = i.to_f32() / 4.0 * std.f32.TAU
+            let p0: V3 = v3(bx + a.cos() * 0.095, by + 0.05, bz + a.sin() * 0.095)
+            let p1: V3 = v3(bx + a.cos() * 0.095, by + 0.24, bz + a.sin() * 0.095)
+            m.rod(p0, p1, 0.011, 3, b_frame)
+        }
+        m.cyl(v3(bx, by + 0.23, bz), v3(bx, by + 0.255, bz), 0.098, 0.098, 8, false, b_frame)
+    }
+}
+
+/// Colossal Komatsu Giant Single-Shank Variable-Angle Ripper (part = DOZER_RIPPER):
+/// rear mounting bracket, twin parallelogram push beams, 4 hydraulic cylinders (2 lift + 2 tilt),
+/// tool-beam carriage with iconic circular side pin covers, hydraulic hoses, and curved steel
+/// single-shank tooth with ribbed cast wear shroud and replaceable chisel ripper point.
+priv fn dz_ripper(mut m: Mesh) {
+    let paint: Pen = dz_pen(dz_c_yellow(), METAL, DOZER_RIPPER)
+    let paint2: Pen = dz_pen(dz_c_yellow_dark(), METAL, DOZER_RIPPER)
+    let steel: Pen = dz_pen(dz_c_steel(), METAL, DOZER_RIPPER)
+    let worn: Pen = dz_pen(dz_c_steel_worn(), METAL, DOZER_RIPPER)
+    let cast: Pen = dz_pen(dz_c_steel_dark(), METAL, DOZER_RIPPER)
+    let frame: Pen = dz_pen(dz_c_dark(), METAL, DOZER_RIPPER)
+    let chrome: Pen = dz_pen(dz_c_chrome(), CHROME_MAT, DOZER_RIPPER)
+    let hose: Pen = dz_pen(dz_c_hose(), RUBBER, DOZER_RIPPER)
+
+    // Heavy central rear mounting bracket bolted to bevel-gear case.
+    m.block(-3.66, 0.94, -0.88, -3.26, 2.38, 0.88, 0.04, paint2)
+    m.block(-3.76, 1.00, -0.56, -3.58, 2.24, 0.56, 0.0, frame)
+
+    // Symmetric starboard (+z) ripper beams, 2 cylinders, carriage cheek, circular pin cover & hoses;
+    // mirrored cleanly to port (-z).
+    let vmark: u64 = m.mark()
+    let imark: u64 = m.indices.len()
+
+    // Rear bracket vertical clevis cheek plate (+z = 0.72).
+    m.block(-3.78, 0.92, 0.58, -3.32, 2.48, 0.88, 0.0, paint)
+    for py in [1.08f32, 1.78, 2.34] {
+        m.cyl(v3(-3.56, py, 0.52), v3(-3.56, py, 0.92), 0.135, 0.135, 8, true, cast)
+    }
+
+    // Massive lower box-section parallelogram push beam angling back & up from (-3.56, 1.08) to (-5.24, 2.04).
+    let pb0: V3 = v3(-3.56, 1.08, 0.74)
+    let pb1: V3 = v3(-5.24, 2.04, 0.74)
+    m.beam(pb0, pb1, 0.28, 0.44, 0.035, paint)
+    // Heavy steel underside skid plate & recessed side channel on push beam (Stockton_181.jpg).
+    m.beam(pb0.add(v3(0.08, -0.22, 0.0)), pb1.add(v3(-0.08, -0.22, 0.0)), 0.30, 0.07, 0.0, worn)
+    m.beam(pb0.add(v3(-0.18, 0.04, 0.15)), pb1.add(v3(0.20, -0.02, 0.15)), 0.04, 0.20, 0.0, cast)
+
+    // Lower hydraulic lift cylinder: (-3.56, 1.78, 0.72) -> (-5.24, 2.38, 0.72).
+    dz_cylinder(
+        mut m,
+        v3(-3.56, 1.78, 0.72),
+        v3(-5.24, 2.38, 0.72),
+        0.60, 0.16, 0.095, 10,
+        paint, frame, chrome, cast,
+    )
+    // Upper hydraulic tilt cylinder: (-3.48, 2.34, 0.72) -> (-5.28, 3.46, 0.72).
+    dz_cylinder(
+        mut m,
+        v3(-3.48, 2.34, 0.72),
+        v3(-5.28, 3.46, 0.72),
+        0.54, 0.16, 0.095, 10,
+        paint, frame, chrome, cast,
+    )
+
+    // Draped black rubber hydraulic hose bundles feeding the ripper cylinders (Stockton_181.jpg).
+    dz_hose(mut m, [
+        v3(-3.58, 1.66, 0.56), v3(-3.98, 1.54, 0.54), v3(-4.46, 1.88, 0.58),
+        v3(-4.84, 2.48, 0.62), v3(-5.10, 2.94, 0.66),
+    ], 0.028, 5, hose)
+    dz_hose(mut m, [
+        v3(-3.58, 1.58, 0.48), v3(-4.06, 1.48, 0.48), v3(-4.56, 1.84, 0.52),
+        v3(-4.92, 2.36, 0.56),
+    ], 0.026, 5, hose)
+
+    // Heavy triangular steel ripper carriage side cheek rising to the upper tilt-cylinder horn (y = 3.52).
+    dz_prism_z(mut m, [-5.90, 1.94], [-5.10, 1.94], [-5.78, 2.94], [-5.12, 3.54], 0.56, 0.88, 0.04, paint)
+    // Upper tilt-cylinder clevis ears at carriage horn peak.
+    m.cyl(v3(-5.28, 3.46, 0.52), v3(-5.28, 3.46, 0.92), 0.16, 0.16, 10, true, cast)
+
+    // Iconic huge circular yellow pin-retention cover boss on side of ripper carriage (Stockton_181.jpg).
+    let boss_c: V3 = v3(-5.58, 2.48, 0.88)
+    m.lathe(boss_c, v3(0.0, 0.0, 1.0), [
+        [0.0, 0.0], [0.43, 0.0], [0.43, 0.09], [0.39, 0.14], [0.35, 0.15], [0.0, 0.15],
+    ], 16, paint2)
+    m.cyl(boss_c.add(v3(0.0, 0.0, 0.02)), boss_c.add(v3(0.0, 0.0, 0.08)), 0.445, 0.445, 16, false, frame)
+    for i in 0..8u32 {
+        let a: f32 = i.to_f32() / 8.0 * std.f32.TAU
+        let bp: V3 = boss_c.add(v3(a.cos() * 0.34, a.sin() * 0.34, 0.13))
+        m.cyl(bp, bp.add(v3(0.0, 0.0, 0.045)), 0.024, 0.020, 4, true, chrome)
+    }
+
+    // Mirror starboard half of ripper linkage & carriage to port (-z).
+    m.mirror_since(vmark, imark)
+
+    // Heavy transverse cross-beam tying the twin lower push beams together.
+    m.block(-4.72, 1.46, -0.62, -4.16, 1.84, 0.62, 0.0, cast)
+    // Massive horizontal ripper tool-beam carriage box spanning between side cheeks.
+    m.block(-5.94, 1.94, -0.86, -5.18, 2.74, 0.86, 0.05, paint)
+    // Central heavy shank-pocket collar housing & rear dozer-push bumper block.
+    m.block(-5.88, 1.82, -0.28, -5.32, 2.90, 0.28, 0.0, cast)
+    m.block(-6.12, 2.04, -0.44, -5.92, 2.60, 0.44, 0.04, cast)
+    // Hydraulic pin-puller cylinder mounted on top of tool-beam.
+    m.cyl(v3(-5.58, 2.86, -0.58), v3(-5.58, 2.86, 0.58), 0.10, 0.10, 8, true, frame)
+    m.cyl(v3(-5.58, 2.86, -0.26), v3(-5.58, 2.86, 0.26), 0.12, 0.12, 8, true, paint2)
+
+    // Colossal curved forged steel Giant Single-Shank Ripper Tooth (z = -0.14..+0.14).
+    // Upper shank protruding through pocket (painted yellow with pin adjustment holes).
+    dz_prism_z(mut m, [-5.80, 2.74], [-5.42, 2.74], [-5.78, 3.14], [-5.44, 3.14], -0.135, 0.135, 0.0, paint)
+    dz_prism_z(mut m, [-5.82, 1.94], [-5.42, 1.94], [-5.80, 2.74], [-5.42, 2.74], -0.14, 0.14, 0.0, paint)
+    // Upper-mid forged bare-steel shank descending out of carriage.
+    dz_prism_z(mut m, [-5.84, 1.42], [-5.44, 1.42], [-5.82, 1.94], [-5.42, 1.94], -0.14, 0.14, 0.0, worn)
+    // Mid curved shank beginning forward sweep.
+    dz_prism_z(mut m, [-5.76, 0.88], [-5.38, 0.88], [-5.84, 1.42], [-5.44, 1.42], -0.14, 0.14, 0.0, worn)
+    // Lower elbow sweeping decisively forward toward ripper point.
+    dz_prism_z(mut m, [-5.52, 0.44], [-5.18, 0.44], [-5.76, 0.88], [-5.38, 0.88], -0.135, 0.135, 0.0, worn)
+    // Lower nose taper to replaceable chisel point socket.
+    dz_prism_z(mut m, [-5.22, 0.24], [-4.94, 0.24], [-5.52, 0.44], [-5.18, 0.44], -0.125, 0.125, 0.0, steel)
+
+    // Heavy cast ribbed wear-shroud protector bolted to the curved leading edge of the shank (Stockton_181.jpg).
+    dz_prism_z(mut m, [-5.48, 0.62], [-5.22, 0.62], [-5.58, 1.48], [-5.36, 1.48], -0.17, 0.17, 0.0, cast)
+    for i in 0..5u32 {
+        let t: f32 = (i.to_f32() + 0.5) / 5.0
+        let ry: f32 = std.f32.lerp(0.68, 1.42, t)
+        let rx: f32 = std.f32.lerp(-5.24, -5.38, t)
+        m.block(rx - 0.06, ry - 0.035, -0.185, rx + 0.05, ry + 0.035, 0.185, 0.0, worn)
+    }
+
+    // Aggressive gleaming bare-steel replaceable chisel ripper point (lowest point y = 0.16 >= 0.0).
+    m.hexa([
+        v3(-5.22, 0.24, -0.11), v3(-4.76, 0.16, -0.075), v3(-5.22, 0.42, -0.11), v3(-4.76, 0.24, -0.075),
+        v3(-5.22, 0.24, 0.11), v3(-4.76, 0.16, 0.075), v3(-5.22, 0.42, 0.11), v3(-4.76, 0.24, 0.075),
+    ], 0.0, chrome)
+}
+
+/// Flat triangle guaranteed to face whichever side `out` points to.
+priv fn dz_tri_out(mut m: Mesh, a: V3, b: V3, c: V3, out: V3, pen: Pen) {
+    if b.sub(a).cross(c.sub(a)).dot(out) >= 0.0 {
+        m.face(a, b, c, pen)
+    } else {
+        m.face(a, c, b, pen)
+    }
+}
+
+/// Evaluates one of the 8 cross-section profile points (k in 0..8) of the pushed coal/overburden
+/// wave nestled inside the 7.4 m Semi-U blade at span coordinate `z` in [-3.45, +3.45].
+priv fn dz_heap_pt(z: f32, k: u64) -> V3 {
+    let az: f32 = z.abs()
+    let wing_t: f32 = std.f32.clamp((az - 2.18) / (3.70 - 2.18), 0.0, 1.0)
+    let end_t: f32 = std.f32.clamp(az / 3.45, 0.0, 1.0)
+    let wx: f32 = wing_t * 0.75
+    let n_crest: f32 = (noise(v3(z * 0.85 + 3.1, 2.5, 4.1)) - 0.5) * 0.34
+    let n_mid: f32 = (noise(v3(z * 1.15 + 7.3, 1.3, 8.7)) - 0.5) * 0.28
+    let n_toe: f32 = (noise(v3(z * 1.05 + 1.9, 0.2, 13.3)) - 0.5) * 0.30
+    let h_crest: f32 = std.f32.lerp(2.70, 1.66, end_t * end_t) + n_crest * (1.0 - 0.35 * end_t)
+    let x_back: f32 = 4.56 + wx
+    let x_toe: f32 = 6.72 - 0.78 * end_t * end_t + wx + n_toe
+    if k == 0 {
+        return v3(4.84 + wx, 0.04, z)
+    }
+    if k == 1 {
+        return v3(x_toe, 0.04, z)
+    }
+    if k == 2 {
+        return v3(x_toe - 0.14 + n_mid * 0.25, 0.34 + 0.08 * (1.0 - end_t), z)
+    }
+    if k == 3 {
+        return v3(std.f32.lerp(x_back + 0.45, x_toe, 0.62) + n_mid, h_crest * 0.48, z)
+    }
+    if k == 4 {
+        return v3(std.f32.lerp(x_back + 0.35, x_toe, 0.32) + n_mid * 0.70, h_crest * 0.84, z)
+    }
+    if k == 5 {
+        return v3(x_back + 0.46 + n_crest * 0.35, h_crest, z)
+    }
+    if k == 6 {
+        return v3(x_back + 0.10, std.f32.min(h_crest - 0.14, 2.52), z)
+    }
+    v3(x_back - 0.10, h_crest * 0.48, z)
+}
+
+/// Brimming 69 m^3 rolling wave of pushed coal & overburden nestled cleanly inside the 7.4 m
+/// Semi-U blade (part = DOZER_HEAP), dynamically scaled by `load` in `dozer_pose`.
+priv fn dz_blade_heap(mut m: Mesh) {
+    let coal_core: Pen = dz_pen(rgb(52, 46, 42), COAL_HEAP, DOZER_HEAP)
+    let coal_dark: Pen = dz_pen(rgb(38, 34, 32), COAL_HEAP, DOZER_HEAP)
+    let coal_dirt: Pen = dz_pen(rgb(64, 54, 46), COAL_HEAP, DOZER_HEAP)
+
+    // 1. Sculpted ridged prism core spanning z = -3.45..+3.45 (12 slices x 8 profile faces).
+    let slices: u32 = 12
+    for iz in 0..slices {
+        let z0: f32 = std.f32.lerp(-3.45, 3.45, iz.to_f32() / slices.to_f32())
+        let z1: f32 = std.f32.lerp(-3.45, 3.45, (iz + 1).to_f32() / slices.to_f32())
+        let p0: [V3; 8] = [v3(0.0, 0.0, 0.0); 8]
+        let p1: [V3; 8] = [v3(0.0, 0.0, 0.0); 8]
+        let mid: V3 = v3(0.0, 0.0, 0.0)
+        for k in 0..8u64 {
+            p0[k] = dz_heap_pt(z0, k)
+            p1[k] = dz_heap_pt(z1, k)
+            mid = mid.add(p0[k]).add(p1[k])
+        }
+        mid = mid.mul(1.0 / 16.0)
+        for k in 0..8u64 {
+            let kn: u64 = (k + 1) % 8
+            let a: V3 = p0[k]
+            let b: V3 = p1[k]
+            let c: V3 = p1[kn]
+            let d: V3 = p0[kn]
+            let out: V3 = a.add(b).add(c).add(d).mul(0.25).sub(mid)
+            let pen: Pen = if k == 2 || k == 3 {
+                coal_dirt
+            } else if k == 5 || k == 6 {
+                coal_dark
+            } else {
+                coal_core
+            }
+            dz_tri_out(mut m, a, b, c, out, pen)
+            dz_tri_out(mut m, a, c, d, out, pen)
+        }
+    }
+
+    // Tapered end caps closing both outer flanks cleanly inside the +/-3.70 blade wings.
+    for s in 0..2u32 {
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let ze: f32 = side * 3.45
+        let pe: [V3; 8] = [v3(0.0, 0.0, 0.0); 8]
+        let ce: V3 = v3(0.0, 0.0, 0.0)
+        for k in 0..8u64 {
+            pe[k] = dz_heap_pt(ze, k)
+            ce = ce.add(pe[k])
+        }
+        ce = ce.mul(0.125).add(v3(0.0, 0.0, side * 0.06))
+        for k in 0..8u64 {
+            let kn: u64 = (k + 1) % 8
+            dz_tri_out(mut m, ce, pe[k], pe[kn], v3(0.0, 0.0, side), coal_dark)
+        }
+    }
+
+    // 2. Chunky faceted coal & overburden boulders tumbling along the crest (7 large lumps).
+    let crest_z: [f32; 7] = [-2.68, -1.82, -0.94, 0.06, 0.98, 1.88, 2.72]
+    for i in 0..7u64 {
+        let cz: f32 = crest_z[i]
+        let ridge: V3 = dz_heap_pt(cz, 5)
+        let n1: f32 = noise(v3(cz * 2.1 + 5.0, 4.0, 2.0))
+        let n2: f32 = noise(v3(cz * 1.7 + 11.0, 1.5, 6.0))
+        let rx: f32 = 0.34 + n1 * 0.14
+        let ry: f32 = 0.24 + n2 * 0.12
+        let rz: f32 = 0.36 + (1.0 - n1) * 0.16
+        let c: V3 = v3(ridge.x + 0.18 + (n2 - 0.5) * 0.14, ridge.y - 0.14 + (n1 - 0.5) * 0.10, cz)
+        let pen: Pen = if i % 3 == 0 { coal_dark } else if i % 3 == 1 { coal_core } else { coal_dirt }
+        let mark: u64 = m.mark()
+        m.ball(c, v3(rx, ry, rz), 6, 4, true, pen)
+        m.turn_since(mark, 1, (n1 - 0.5) * 1.1, c)
+    }
+
+    // 3. Cascading mid-slope coal clods & boulders (9 medium lumps).
+    let mid_z: [f32; 9] = [-2.98, -2.26, -1.48, -0.68, 0.08, 0.82, 1.56, 2.32, 3.00]
+    for i in 0..9u64 {
+        let cz: f32 = mid_z[i]
+        let p_lo: V3 = dz_heap_pt(cz, 3)
+        let p_hi: V3 = dz_heap_pt(cz, 4)
+        let n1: f32 = noise(v3(cz * 2.5 + 13.0, 3.0, 9.0))
+        let n2: f32 = noise(v3(cz * 1.9 + 2.0, 6.5, 4.0))
+        let p: V3 = p_lo.mix(p_hi, 0.25 + n1 * 0.55)
+        let rx: f32 = 0.26 + n2 * 0.14
+        let ry: f32 = 0.20 + n1 * 0.11
+        let rz: f32 = 0.28 + (1.0 - n2) * 0.14
+        let c: V3 = v3(p.x - 0.06, std.f32.max(p.y, ry + 0.06), cz)
+        let pen: Pen = if i % 2 == 0 { coal_core } else { coal_dirt }
+        let mark: u64 = m.mark()
+        m.ball(c, v3(rx, ry, rz), 6, 3, true, pen)
+        m.turn_since(mark, 1, (n2 - 0.5) * 1.4, c)
+    }
+
+    // 4. Rolling toe boulders & loose coal clods breaking ahead of the cutting edge (10 lumps).
+    let toe_z: [f32; 10] = [-3.10, -2.42, -1.72, -1.04, -0.34, 0.36, 1.06, 1.76, 2.46, 3.12]
+    for i in 0..10u64 {
+        let cz: f32 = toe_z[i]
+        let toe: V3 = dz_heap_pt(cz, 1)
+        let n1: f32 = noise(v3(cz * 3.1 + 19.0, 1.0, 7.0))
+        let n2: f32 = noise(v3(cz * 2.3 + 4.0, 5.0, 12.0))
+        let rx: f32 = 0.20 + n1 * 0.13
+        let ry: f32 = 0.14 + n2 * 0.09
+        let rz: f32 = 0.22 + (1.0 - n1) * 0.13
+        let c: V3 = v3(toe.x - 0.14 + (n2 - 0.5) * 0.14, ry + 0.04, cz)
+        let pen: Pen = if i % 3 == 0 { coal_dirt } else if i % 3 == 1 { coal_dark } else { coal_core }
+        let mark: u64 = m.mark()
+        m.ball(c, v3(rx, ry, rz), 5, 3, true, pen)
+        m.turn_since(mark, 1, (n1 - 0.5) * 1.6, c)
+    }
+}
+
+/// Komatsu D575A-2 Super Dozer (Stockton Mine configuration, no company logos):
+/// facing +x, resting on y = 0.0, ~11.9 m long by 7.4 m wide by 5.1 m high (5.56 m to aerial tip).
+pub fn dozer() -> Mesh {
+    let m: Mesh = Mesh.new()
+    dz_undercarriage(mut m)
+    let blade_mark: u64 = m.indices.len()
+    dz_blade(mut m)
+    m.refine_since(blade_mark, 1.35)
+    dz_blade_heap(mut m)
+    let body_mark: u64 = m.indices.len()
+    dz_hull_and_hood(mut m)
+    m.refine_since(body_mark, 1.5)
+    dz_cab_and_rops(mut m)
+    dz_ripper(mut m)
+    m.weather(0.78, dz_c_rust(), 3.6)
+    m
+}

@@ -19,7 +19,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  BLOOD_VERSION: 0.0.19
+  BLOOD_VERSION: 0.0.22
 
 jobs:
   test:

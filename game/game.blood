@@ -17,7 +17,9 @@ pub struct Game {
     slammed: f32
     /// The beat of the last step, to notice what lies between.
     struck: f32
+    heavy_beat: f32
     silent: u32
+    paused: u32
     keys: [u32; 7]
     arena: sim.Arena
     stage: math.Vec3
@@ -32,7 +34,7 @@ pub struct Game {
     camera: Camera
     gpu: Gpu
     battle: Battle
-    frame: [f32; 868]
+    frame: [f32; 880]
     world: sim.World
 }
 
@@ -60,7 +62,9 @@ fn Game.begin(mut g: Game) {
     g.rest = 0.0
     g.slammed = 0.0
     g.struck = 0.0
+    g.heavy_beat = 0.0
     g.silent = 1
+    g.paused = 0
     g.story.start()
 }
 
@@ -84,7 +88,7 @@ fn Game.settle(mut g: Game, ground: [f32]) {
     }
     sim.obstacles(mut g.world, circles[0..ci])
     // Rectangular solid structures: all 85 CHPP boxes + North Pit speaker stack + 3 site huts + 5 parked Prados.
-    let boxes: [[f32; 7]; 96] = [[0.0; 7]; 96]
+    let boxes: [[f32; 7]; 100] = [[0.0; 7]; 100]
     let bi: u64 = 0
     for b in models.CHPP_BOXES {
         boxes[bi] = b
@@ -156,12 +160,15 @@ pub fn gm_seek(mut g: Game, ground: [f32], seconds: f32) needs { Host } {
 /// Goes to the start of a scene from wherever we are: 0 is the flight, then the acts.
 @export("gm_go")
 pub fn gm_go(mut g: Game, ground: [f32], scene: u32) needs { Host } {
+    let was_paused = g.paused
     gm_reset(mut g, ground)
+    g.paused = was_paused
     g.story.ride()
     if scene == 0 || scene > RAVE + 1 { return }
     // The flight costs next to nothing without the battle, and it leaves everything as the drop needs it.
     while g.story.phase != BATTLE { g.step(ground, 1.0 / 60.0) }
     g.open_on(ground, scene - 1)
+    g.heavy_beat = g.beat
 }
 
 @export("gm_music")
@@ -178,6 +185,9 @@ pub fn gm_music(mut g: Game, beat: f32, kick: f32) {
 /// Beats since the drop, or -1 before it.
 @export("gm_beat")
 pub fn gm_beat(g: Game) -> f32 { if g.story.phase == BATTLE { g.beat } else { -1.0 } }
+
+@export("gm_pause")
+pub fn gm_pause(mut g: Game, on: u32) { g.paused = on }
 
 @export("gm_input")
 pub fn gm_input(mut g: Game, kind: u32, x: f32, y: f32) {
@@ -225,8 +235,28 @@ fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     if g.story.along > RIDGE - 1.0 {
         let eye = [g.story.eye.x, g.story.eye.y, g.story.eye.z]
         sim.step(mut g.world, ground, dt, g.beat, if g.story.phase == BATTLE { g.kick } else { 0.0 }, eye)
+        if g.story.phase == BATTLE && g.act == RAVE {
+            let h = heavy_at(g.beat, g.act, ground)
+            let smash = heavy_smash_event(g.heavy_beat, g.beat, g.act)
+            sim.dozer_crowd(mut g.world, ground, dt, h.dozer_pos[0], h.dozer_pos[2], h.dozer_heading, h.dozer_speed, h.dozer_pushing)
+            sim.excavator_mayhem(mut g.world, ground, dt, h.exc_pos[0], h.exc_pos[2], h.exc_heading, h.exc_slew, h.exc_speed, h.exc_spinning, h.chpp_dmg, smash)
+            if smash > 0 { g.story.shake = std.num.min(g.story.shake + 0.9, 1.6) }
+        }
         g.hear()
     }
+    if g.story.phase == BATTLE { g.heavy_beat = g.beat }
+}
+
+fn Game.step_paused(mut g: Game, ground: [f32], dt: f32) {
+    if g.story.phase == BATTLE {
+        if !g.camera.fly_paused(mut g.story, ground, g.landing, g.keys, dt) && g.camera.fresh != 0 {
+            let fall = if g.act == FALL { fall_at(g.beat, g.landing) } else { g.landing }
+            g.camera.film(mut g.story, g.world, ground, g.arena, g.stage, fall, g.beat, 0.0)
+        }
+    } else if g.story.phase != WAITING {
+        g.camera.glance_paused(mut g.story, dt)
+    }
+    g.camera.follow_zoom_paused(dt)
 }
 
 fn Game.follow_kick(mut g: Game, dt: f32) {
@@ -275,7 +305,11 @@ fn Game.mix_sound(g: Game) needs { Host } {
 
 @export("gm_frame")
 pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
-    g.step(ground, dt)
+    if g.paused != 0 {
+        g.step_paused(ground, dt)
+    } else {
+        g.step(ground, dt)
+    }
     let home: u32 = if g.act == RAVE && g.beat >= HOME { 1 } else { 0 }
     if home != g.home {
         g.home = home
@@ -295,7 +329,7 @@ pub fn gm_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
         Host.progress(scene, done)
     }
     g.mix_sound()
-    g.fill_frame(dt)
+    g.fill_frame(ground, if g.paused != 0 { 0.0 } else { dt })
     g.gpu.begin(g.frame)
     let battle = g.story.phase == BATTLE
     let show = g.show()
@@ -342,7 +376,7 @@ fn put_matrix(mut out: [f32], at: u64, m: math.Mat4) {
 }
 
 /// Writes the `Frame` uniform in the order declared in `COMMON`.
-fn Game.fill_frame(mut g: Game, dt: f32) needs { Host } {
+fn Game.fill_frame(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     let s = g.story
     let t = g.time
     let forward = s.look.sub(s.eye).normalize_or_zero()
@@ -385,8 +419,13 @@ fn Game.fill_frame(mut g: Game, dt: f32) needs { Host } {
     put(mut g.frame, 60, math.Vec3.new(s.flash, g.kick * s.dark, g.beat), haze)
     put(mut g.frame, 64, math.Vec3.new(g.width.to_f32(), g.height.to_f32(), mix(1.0, 1.25, s.dark)), s.since)
     put(mut g.frame, 68, math.Vec3.new(-200.0, -1808.0, 1024.0), show.energy)
-    put(mut g.frame, 72, math.Vec3.new(-23936.0, 6656.0, 4096.0), 0.0)
+    let h = heavy_at(g.beat, g.act, ground)
+    put(mut g.frame, 72, math.Vec3.new(-23936.0, 6656.0, 4096.0), h.dozer_load)
     put(mut g.frame, 76, g.stage, s.dark * show.power)
+    g.battle.place_heavy(h)
+    put(mut g.frame, 100, math.Vec3.new(h.chpp_dmg, h.chpp_shudder, h.dozer_blade), h.dozer_ripper)
+    put(mut g.frame, 104, math.Vec3.new(h.exc_slew, h.exc_boom, h.exc_arm), h.exc_bucket)
+    put(mut g.frame, 108, math.Vec3.new(h.dozer_pitch, h.dozer_roll, h.exc_pitch), h.exc_roll)
     let lights: u64 = if s.phase == BATTLE { g.battle.light(mut g.frame, g.world, s.eye, show, g.beat, t, dt) } else { 0 }
     put(mut g.frame, 80, math.Vec3.new(1.0, 0.15 + s.dark * (0.35 + g.pulse * 0.9) + s.shake, lights.to_f32()), s.gloom * (1.0 - s.dark))
     put(mut g.frame, 84, g.landing, show.nova)
