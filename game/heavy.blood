@@ -160,6 +160,22 @@ pub fn heavy_smash_event(prev_beat: f32, beat: f32, act: u32) -> u32 {
     0
 }
 
+/// Replays the dozer's permanent crowd slot-carving across skipped beats during a fast-forward seek.
+pub fn carve_heavy_slots(mut world: sim.World, ground: [f32], from_beat: f32, to_beat: f32) {
+    if to_beat <= DOZER_ARRIVE { return }
+    let start = std.num.max(from_beat, DOZER_ARRIVE)
+    // All three lateral slots repeat every 6 cycles (312 beats).
+    let span = std.num.min(to_beat - start, SLOT_BEATS * 6.0)
+    let b = to_beat - span
+    while b < to_beat {
+        let h = heavy_at(b, RAVE, ground)
+        if h.dozer_pushing {
+            sim.dozer_carve(mut world, ground, h.dozer_pos[0], h.dozer_pos[2], h.dozer_heading)
+        }
+        b += 3.0
+    }
+}
+
 /// Deterministic heavy-plant positions, poses, and CHPP demolition state for any beat and act.
 pub fn heavy_at(beat: f32, act: u32, ground: [f32]) -> HeavyState {
     let rave_start = STARTS[RAVE.to_u64()]

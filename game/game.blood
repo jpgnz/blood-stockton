@@ -149,12 +149,75 @@ pub fn gm_reset(mut g: Game, ground: [f32]) needs { Host } {
 @export("gm_ride")
 pub fn gm_ride(mut g: Game) { g.story.ride() }
 
+fn Game.advance_clocks(mut g: Game, seconds: f32) {
+    g.time += seconds
+    g.story.clock += seconds
+    g.story.since += seconds
+}
+
 /// Runs the ride `seconds` further on without drawing.
 @export("gm_seek")
 pub fn gm_seek(mut g: Game, ground: [f32], seconds: f32) needs { Host } {
+    if !(seconds > 0.0) { return }
     if g.story.phase == WAITING { g.story.ride() }
-    let steps = (seconds * 60.0).to_u32()
-    for _ in 0..steps { g.step(ground, 1.0 / 60.0) }
+    let dt: f32 = 1.0 / 60.0
+    let left = seconds
+    // The flight skips simulation before the ridge and takes ~10 ms in full.
+    while left >= dt * 0.5 && g.story.phase != BATTLE {
+        g.step(ground, dt, true)
+        left -= dt
+    }
+    if left < dt * 0.5 { return }
+    let tail: f32 = 2.0
+    let target_beat = g.beat + left * BEATS_PER_SECOND
+    let target_act = act_at(target_beat)
+    let cam_from = g.beat
+    let jumped = false
+    // Skip any earlier acts directly, just like `gm_go`.
+    if target_act > g.act {
+        let act_beat = STARTS[target_act.to_u64()]
+        let jump_s = (act_beat - g.beat) / BEATS_PER_SECOND
+        g.advance_clocks(jump_s)
+        g.open_on(ground, target_act)
+        if g.act < target_act { g.enter(ground, target_act) }
+        g.slammed = slams(g.beat)
+        g.struck = g.beat - 0.01
+        g.heavy_beat = g.beat
+        left = std.num.max(0.0, (target_beat - g.beat) / BEATS_PER_SECOND)
+        jumped = true
+    }
+    // Fast-forward within the target act, keeping a short 60 Hz tail so particles and springs settle.
+    let keep = if g.act == FIGHT && g.beat < 24.0 { 8.0f32 } else { tail }
+    if left > keep && g.act != BLAST {
+        let skip_s = left - tail
+        let from_beat = g.beat
+        g.advance_clocks(skip_s)
+        g.beat += skip_s * BEATS_PER_SECOND
+        g.slammed = slams(g.beat)
+        g.struck = g.beat
+        g.heavy_beat = g.beat
+        g.story.flash = 0.0
+        g.story.shake = 0.0
+        g.story.rattle = 0.0
+        if g.act == FIGHT {
+            sim.fight_on(mut g.world, ground, skip_s)
+        } else if g.act == MARCH {
+            sim.march_on(mut g.world, ground, skip_s)
+        } else if g.act == FALL {
+            sim.gaze_on(mut g.world, ground, skip_s)
+        } else if g.act == RAVE {
+            sim.rave_on(mut g.world, ground, skip_s)
+            carve_heavy_slots(mut g.world, ground, from_beat, g.beat)
+        }
+        left = tail
+        jumped = true
+    }
+    if jumped {
+        g.world.beat = g.beat
+        g.camera.skip_to(g.world, cam_from, g.beat)
+    }
+    let steps = (left * 60.0 + 0.5).to_u32()
+    for _ in 0..steps { g.step(ground, dt, true) }
 }
 
 /// Goes to the start of a scene from wherever we are: 0 is the flight, then the acts.
@@ -166,7 +229,7 @@ pub fn gm_go(mut g: Game, ground: [f32], scene: u32) needs { Host } {
     g.story.ride()
     if scene == 0 || scene > RAVE + 1 { return }
     // The flight costs next to nothing without the battle, and it leaves everything as the drop needs it.
-    while g.story.phase != BATTLE { g.step(ground, 1.0 / 60.0) }
+    while g.story.phase != BATTLE { g.step(ground, 1.0 / 60.0, true) }
     g.open_on(ground, scene - 1)
     g.heavy_beat = g.beat
 }
@@ -201,7 +264,7 @@ pub fn gm_input(mut g: Game, kind: u32, x: f32, y: f32) {
     if kind == 6 { g.camera.release() }
 }
 
-fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
+fn Game.step(mut g: Game, ground: [f32], dt: f32, quiet: bool = false) needs { Host } {
     g.time += dt
     // Keep time between the sound engine's messages, and without sound at all.
     g.beat += dt * BEATS_PER_SECOND
@@ -210,7 +273,7 @@ fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
     g.follow_kick(dt)
     let before = g.story.phase
     if g.story.step(dt, g.stage) {
-        Host.drop()
+        if !quiet { Host.drop() }
         g.beat = -SILENCE * BEATS_PER_SECOND
     }
     if g.story.phase == BATTLE {
@@ -242,7 +305,7 @@ fn Game.step(mut g: Game, ground: [f32], dt: f32) needs { Host } {
             sim.excavator_mayhem(mut g.world, ground, dt, h.exc_pos[0], h.exc_pos[2], h.exc_heading, h.exc_slew, h.exc_speed, h.exc_spinning, h.chpp_dmg, smash)
             if smash > 0 { g.story.shake = std.num.min(g.story.shake + 0.9, 1.6) }
         }
-        g.hear()
+        g.hear(quiet)
     }
     if g.story.phase == BATTLE { g.heavy_beat = g.beat }
 }
@@ -267,7 +330,7 @@ fn Game.follow_kick(mut g: Game, dt: f32) {
 }
 
 /// Turns what happened in the simulation into sound, light and shaking.
-fn Game.hear(mut g: Game) needs { Host } {
+fn Game.hear(mut g: Game, quiet: bool) needs { Host } {
     let eye = g.story.eye
     let right = g.story.look.sub(eye).cross(math.Vec3.Y).normalize_or_zero()
     for i in 0..g.world.event_count.to_u64() {
@@ -275,7 +338,7 @@ fn Game.hear(mut g: Game) needs { Host } {
         let rel = math.Vec3.new(e.pos[0], e.pos[1], e.pos[2]).sub(eye)
         let far = rel.length()
         let near = e.intensity / (1.0 + far * far * 0.00035)
-        if near > 0.04 && g.story.phase == BATTLE { Host.hit(e.kind, near, std.num.clamp(rel.dot(right) / (far + 6.0), -1.0, 1.0)) }
+        if !quiet && near > 0.04 && g.story.phase == BATTLE { Host.hit(e.kind, near, std.num.clamp(rel.dot(right) / (far + 6.0), -1.0, 1.0)) }
         if e.kind == sim.EVENT_EXPLOSION {
             g.battle.flare(e.pos, 1.0 + e.intensity)
             g.story.shake = std.num.min(g.story.shake + near * 1.3, 1.6)

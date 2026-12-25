@@ -44,6 +44,30 @@ pub fn awaken(mut w: World) {
     wake_trucks(mut w)
 }
 
+/// Advances the opening battle `seconds` in coarse steps without particles, to about where `step` would.
+pub fn fight_on(mut w: World, ground: [f32], seconds: f32) {
+    if !(seconds > 0.0) || w.act != 0 { return }
+    let h: f32 = 0.05
+    let steps = (seconds / h).to_u32()
+    for _ in 0..steps {
+        w.tick += 1
+        w.clock += h
+        w.splat_budget = 0
+        update_trucks(mut w, ground, h)
+        collide_trucks(mut w, h)
+        resolve_vehicle_solids(mut w, ground, h)
+        settle_trucks(mut w, ground, h)
+        if w.awake != 0 {
+            build_grid(mut w)
+            trample(mut w, h)
+            update_zombies(mut w, ground, h)
+            zombies_round_obstacles(mut w, ground)
+        }
+        w.particle_count = 0
+        w.event_count = 0
+    }
+}
+
 /// Advances by `dt` seconds (clamped to 0..0.1) in equal substeps no longer than 1/60 s, and
 /// replaces `events`. `beat` is the fractional beat position, `kick` the 0..1 kick envelope and
 /// `focus` the camera position, which only decides where particles are spent.

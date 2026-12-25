@@ -228,6 +228,37 @@ fn Camera.keep_time(mut c: Camera, world: sim.World, beat: f32, dt: f32) {
     c.follow_music(world, beat)
 }
 
+/// Advances shot cuts across skipped bars from `from_beat` to `to_beat`, landing on the exact
+/// shot and shot-time without stepping every frame in between.
+pub fn Camera.skip_to(mut c: Camera, world: sim.World, from_beat: f32, to_beat: f32) {
+    if !(to_beat > from_beat) { return }
+    let start_bar = (std.num.max(from_beat, 0.0) * 0.25).to_u32()
+    let end_bar = (std.num.max(to_beat, 0.0) * 0.25).to_u32()
+    let cut_beat = from_beat - c.time * BEATS_PER_SECOND
+    for bar in start_bar..=end_bar {
+        if bar == c.bar { continue }
+        c.bar = bar
+        let bar_beat = bar.to_f32() * 4.0
+        c.act = act_at(bar_beat)
+        c.time = std.num.max(0.0, (bar_beat - cut_beat) / BEATS_PER_SECOND)
+        let shot = c.plan(bar)
+        if shot == KEEP { continue }
+        c.cut += 1
+        c.shot = shot
+        cut_beat = bar_beat
+        c.time = 0.0
+    }
+    c.act = act_at(to_beat)
+    c.time = std.num.max(0.0, (to_beat - cut_beat) / BEATS_PER_SECOND)
+    c.fresh = 1
+    c.truck = pick_truck(world, c.cut, c.act == RAVE)
+    let t = world.trucks[c.truck.to_u64()]
+    let side = if c.cut % 2 == 0 { 3.5f32 } else { -3.5 }
+    let sc: f32 = if t.kind > 0.5 { 0.58 } else { 1.0 }
+    let ahead = truck_ahead(t)
+    c.spot = truck_at(t).add(ahead.scale((26.0 + t.speed.abs() * 1.6) * sc)).add(ahead.cross(math.Vec3.Y).scale(side * sc))
+}
+
 /// Gives the camera back to the sequence, which cuts to whatever it would be showing now.
 pub fn Camera.release(mut c: Camera) {
     if c.free != 0 {

@@ -378,3 +378,34 @@ test "zombie height scale stays realistic and heavy plant flings crowd and blast
     assert w.flings > flings_before
     assert w.bodies[4].mode == FLUNG
 }
+
+test "fast-forward helpers advance fight, rave, and dozer slots cleanly" {
+    let g = slope()
+    let arena = Arena { x: 733.0, z: 458.0, radius: 110.0, stack_x: 813.0, stack_z: 509.0 }
+    let w = blank_world()
+
+    init(mut w, g, arena, 256, 8, 123)
+    awaken(mut w)
+    fight_on(mut w, g, 5.0)
+    assert w.clock >= 4.95 && w.particle_count == 0 && w.event_count == 0
+
+    rave(mut w, g, arena)
+    let before_x = w.trucks[0].pos[0]
+    let before_z = w.trucks[0].pos[2]
+    rave_on(mut w, g, 30.0)
+    assert close(w.act_time, 30.0)
+    assert w.particle_count == 0 && w.event_count == 0
+    assert len2(w.trucks[0].pos[0] - before_x, w.trucks[0].pos[2] - before_z) > 1.0
+    let dancing: u32 = 0
+    for i in 0..w.zombie_count.to_u64() {
+        if w.bodies[i].mode == DANCING { dancing += 1 }
+    }
+    assert dancing >= w.zombie_count - 8
+
+    // dozer_carve pushes zombie homes out of the slot width
+    w.bodies[0].home_x = 740.0
+    w.bodies[0].home_z = 500.0
+    w.zombies[0].pos = [740.0, ground_height(g, 740.0, 500.0), 500.0]
+    dozer_carve(mut w, g, 740.0, 500.0, 0.0)
+    assert absf(w.bodies[0].home_z - 500.0) >= 4.9
+}

@@ -195,6 +195,42 @@ pub fn dozer_crowd(mut w: World, ground: [f32], dt: f32, x: f32, z: f32, heading
     }
 }
 
+/// Carves the dozer's permanent crowd slot and flanking windrow walls without particles or flings,
+/// used when fast-forwarding the rave.
+pub fn dozer_carve(mut w: World, ground: [f32], x: f32, z: f32, heading: f32) {
+    let fx: f32 = std.f32.cos(heading)
+    let fz: f32 = 0.0 - std.f32.sin(heading)
+    let rx: f32 = std.f32.sin(heading)
+    let rz: f32 = std.f32.cos(heading)
+    let count: u64 = w.zombie_count.to_u64()
+    for i in 0..count {
+        let hx: f32 = w.bodies[i].home_x
+        let hz: f32 = w.bodies[i].home_z
+        let dx: f32 = hx - x
+        let dz: f32 = hz - z
+        if absf(dx) > 12.0 || absf(dz) > 12.0 { continue }
+        let ahead: f32 = dx * fx + dz * fz
+        let across: f32 = dx * rx + dz * rz
+        if ahead >= 0.0 - 6.5 && ahead <= 8.5 && absf(across) < 4.9 {
+            let side: f32 = if absf(across) > 0.05 {
+                if across >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+            } else if w.zombies[i].seed < 0.5 {
+                0.0 - 1.0
+            } else {
+                1.0
+            }
+            let berm_lat: f32 = side * between(mut w, 5.0, 7.6)
+            let nx: f32 = x + fx * ahead + rx * berm_lat
+            let nz: f32 = z + fz * ahead + rz * berm_lat
+            w.bodies[i].home_x = nx
+            w.bodies[i].home_z = nz
+            w.bodies[i].local_x = nx
+            w.bodies[i].local_z = nz
+            w.zombies[i].pos = [nx, ground_height(ground, nx, nz), nz]
+        }
+    }
+}
+
 /// EX8000-7 excavator CHPP demolition impacts, persistent burning wreckage, massive crawler
 /// exclusion, and 360-degree spinning bucket/counterweight crowd mayhem.
 pub fn excavator_mayhem(mut w: World, ground: [f32], dt: f32, x: f32, z: f32, heading: f32, slew: f32, speed: f32, spinning: bool, chpp_dmg: f32, smash_event: u32) {

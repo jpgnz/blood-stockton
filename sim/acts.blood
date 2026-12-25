@@ -273,6 +273,7 @@ pub fn march(mut w: World, ground: [f32], route: [[f32; 2]], arena: Arena) requi
 /// Takes the march `seconds` further at once, to about where `step` would. The vehicles still drive, in
 /// coarse steps, because they jostle for room; everyone else is put down where their legs would have got them.
 pub fn march_on(mut w: World, ground: [f32], seconds: f32) {
+    if !(seconds > 0.0) || w.act != MARCHING { return }
     let h: f32 = 0.05
     for _ in 0..(seconds / h).to_u32() {
         for i in 0..MAX_TRUCKS { march_truck(mut w, ground, i, h) }
@@ -280,6 +281,7 @@ pub fn march_on(mut w: World, ground: [f32], seconds: f32) {
         resolve_vehicle_solids(mut w, ground, h)
     }
     w.act_time += seconds
+    w.clock += seconds
     w.event_count = 0
     w.particle_count = 0
     mark_lanes(mut w)
@@ -322,7 +324,9 @@ pub fn gaze(mut w: World, x: f32, z: f32) {
 
 /// Gives everyone `seconds` to back away from what they are staring at, in steps too coarse to watch.
 pub fn gaze_on(mut w: World, ground: [f32], seconds: f32) {
+    if !(seconds > 0.0) || w.act != GAZING { return }
     for _ in 0..(seconds * 10.0).to_u32() { update_act(mut w, ground, 0.1) }
+    w.clock += seconds
     w.event_count = 0
     w.particle_count = 0
 }
@@ -931,6 +935,89 @@ pub fn rave(mut w: World, ground: [f32], arena: Arena) {
         w.rigs[i].mode = PEEL
         seat(mut w, ground, i, 0.0001, len2(b.vx, b.vz))
     }
+}
+
+/// Advances the rave `seconds` at once: trucks go straight to their closed-form berths and the crowd
+/// stands up and settles on the dance floor.
+pub fn rave_on(mut w: World, ground: [f32], seconds: f32) {
+    if !(seconds > 0.0) || w.act != RAVING { return }
+    w.act_time += seconds
+    w.clock += seconds
+    w.next_boom = w.act_time + between(mut w, 4.0, 12.0)
+    w.event_count = 0
+    w.particle_count = 0
+    for i in 0..MAX_TRUCKS {
+        let b = berth(w, i)
+        w.trucks[i].pos = [b.x, ground_height(ground, b.x, b.z), b.z]
+        w.trucks[i].heading = b.heading
+        w.rigs[i].vx = b.vx
+        w.rigs[i].vz = b.vz
+        w.rigs[i].yaw = 0.0
+        w.hauls[i].push_x = 0.0
+        w.hauls[i].push_z = 0.0
+        w.hauls[i].push_yaw = 0.0
+        w.hauls[i].vy = 0.0
+        w.hauls[i].hop = 0.0
+        seat(mut w, ground, i, 0.0001, len2(b.vx, b.vz))
+    }
+    for i in 0..w.zombie_count.to_u64() {
+        let hx = w.bodies[i].home_x
+        let hz = w.bodies[i].home_z
+        let mode = w.bodies[i].mode
+        if mode == DOWN {
+            w.bodies[i].timer -= seconds
+            if w.bodies[i].timer <= 0.0 {
+                w.bodies[i].mode = DANCING
+                w.bodies[i].timer = 0.0
+                w.bodies[i].vx = 0.0
+                w.bodies[i].vz = 0.0
+                w.bodies[i].local_x = hx
+                w.bodies[i].local_z = hz
+                w.zombies[i].pos = [hx, ground_height(ground, hx, hz), hz]
+                w.zombies[i].heading = heading_of(w.arena.stack_x - hx, w.arena.stack_z - hz)
+                w.zombies[i].state = if w.bodies[i].banger == 1 { HEADBANG } else { RAVE }
+            } else {
+                w.zombies[i].phase += seconds
+            }
+        } else if mode == HOMING {
+            let p = w.zombies[i].pos
+            let dx = hx - p[0]
+            let dz = hz - p[2]
+            let d = len2(dx, dz)
+            let reach = w.bodies[i].speed * seconds
+            if reach >= d - 2.0 || d < 0.001 {
+                w.bodies[i].mode = DANCING
+                w.bodies[i].vx = 0.0
+                w.bodies[i].vz = 0.0
+                w.bodies[i].local_x = hx
+                w.bodies[i].local_z = hz
+                w.zombies[i].pos = [hx, ground_height(ground, hx, hz), hz]
+                w.zombies[i].heading = heading_of(w.arena.stack_x - hx, w.arena.stack_z - hz)
+                w.zombies[i].state = if w.bodies[i].banger == 1 { HEADBANG } else { RAVE }
+            } else {
+                let k = reach / d
+                let q = stage_hold(w, p[0] + dx * k, p[2] + dz * k)
+                w.zombies[i].pos = [q[0], ground_height(ground, q[0], q[1]), q[1]]
+                w.zombies[i].heading = heading_of(dx, dz)
+                w.zombies[i].state = RUN
+            }
+        } else if (mode == FLUNG || mode == SURFING) && seconds > 3.0 {
+            w.bodies[i].mode = DANCING
+            w.bodies[i].timer = 0.0
+            w.bodies[i].vx = 0.0
+            w.bodies[i].vy = 0.0
+            w.bodies[i].vz = 0.0
+            w.bodies[i].local_x = hx
+            w.bodies[i].local_z = hz
+            w.zombies[i].pos = [hx, ground_height(ground, hx, hz), hz]
+            w.zombies[i].heading = heading_of(w.arena.stack_x - hx, w.arena.stack_z - hz)
+            w.zombies[i].state = if w.bodies[i].banger == 1 { HEADBANG } else { RAVE }
+        }
+    }
+    zombies_round_vehicles(mut w, ground)
+    zombies_round_obstacles(mut w, ground)
+    w.event_count = 0
+    w.particle_count = 0
 }
 
 /// The corners of the lap, in the stage's frame: wide haul-road oval past the coal cones and CHPP,
