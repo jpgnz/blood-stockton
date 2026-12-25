@@ -36,10 +36,12 @@ const ALONGSIDE: u32 = 31
 const BASKET: u32 = 32
 const DOZER_CAM: u32 = 33
 const EXC_CAM: u32 = 34
+const HEAVY_APPROACH: u32 = 35
+const DOZER_CAB: u32 = 36
 const KEEP: u32 = 99
 
 const CUTS: [u32; 12] = [SKIM, CHASE, CROWD, CHARGE, ORBIT, NOSE, STAGE, CHASE, CHARGE, SKIM, NOSE, CROWD]
-const RAVE_CUTS: [u32; 16] = [CROWD, BANK, BASKET, GALLERY, DOZER_CAM, SHOULDER, FLYBY, NAMED, ROAD, EXC_CAM, ALONGSIDE, BOOTH, SWEEP, VISTA, CROWD, LOOKBACK]
+const RAVE_CUTS: [u32; 16] = [CROWD, BANK, BASKET, GALLERY, DOZER_CAM, SHOULDER, FLYBY, NAMED, ROAD, EXC_CAM, ALONGSIDE, BOOTH, SWEEP, VISTA, DOZER_CAB, LOOKBACK]
 /// Seconds without input before the shots take over again.
 const PATIENCE: f32 = 9.0
 const DIVE_TIME: f32 = 6.5
@@ -99,6 +101,21 @@ fn Pad.at(p: Pad, ahead: f32, across: f32, up: f32) -> math.Vec3 {
 
 fn lift(v: math.Vec3, y: f32) -> math.Vec3 { math.Vec3.new(v.x, v.y + y, v.z) }
 
+/// Transforms a model-space point `(lx, ly, lz)` into world space matching `mdl_instance` in WGSL.
+fn heavy_world(pos: [f32; 3], heading: f32, pitch: f32, roll: f32, lx: f32, ly: f32, lz: f32) -> math.Vec3 {
+    let cr = std.f32.cos(roll)
+    let sr = std.f32.sin(roll)
+    let y1 = ly * cr - lz * sr
+    let z1 = ly * sr + lz * cr
+    let cp = std.f32.cos(pitch)
+    let sp = std.f32.sin(pitch)
+    let x2 = lx * cp - y1 * sp
+    let y2 = lx * sp + y1 * cp
+    let ch = std.f32.cos(heading)
+    let sh = std.f32.sin(heading)
+    math.Vec3.new(pos[0] + x2 * ch + z1 * sh, pos[1] + y2, pos[2] + z1 * ch - x2 * sh)
+}
+
 fn aim(yaw: f32, pitch: f32) -> math.Vec3 {
     math.Vec3.new(std.f32.cos(yaw) * std.f32.cos(pitch), std.f32.sin(pitch), std.f32.sin(yaw) * std.f32.cos(pitch))
 }
@@ -149,11 +166,18 @@ fn Camera.plan(c: Camera, bar: u32) -> u32 {
     if c.act == RAVE {
         // The music can fall behind the picture, if the sound is held up.
         if bar < 104 { return KEEP }
-        // Heavy-plant set pieces in the second half of the rave: CHPP demolition, crowd slot-dozing, unhinged spinning.
-        if bar == 130 { return EXC_CAM }
-        if bar > 130 && bar < 135 { return KEEP }
+        // Heavy-plant climb up the hill from South Workshops toward the main stage.
+        if bar == 110 { return HEAVY_APPROACH }
+        if bar > 110 && bar < 116 { return KEEP }
+        // Heavy-plant set pieces: operator-cab slot-dozing, CHPP demolition, hero slot cut, and unhinged 360° spinning.
+        if bar == 124 { return DOZER_CAB }
+        if bar > 124 && bar < 129 { return KEEP }
+        if bar == 129 { return EXC_CAM }
+        if bar > 129 && bar < 135 { return KEEP }
         if bar == 135 { return DOZER_CAM }
-        if bar > 135 && bar < 141 { return KEEP }
+        if bar > 135 && bar < 138 { return KEEP }
+        if bar == 138 { return DOZER_CAB }
+        if bar > 138 && bar < 141 { return KEEP }
         if bar == 141 { return EXC_CAM }
         if bar > 141 && bar < 145 { return KEEP }
         let at = (song_beat(bar.to_f32() * 4.0) * 0.25).to_i32()
@@ -460,6 +484,15 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         eye = balloon.at.add(pad.ahead.scale(27.0)).add(pad.across.scale(-9.0 + time * 2.5))
         eye.y += 3.0
         look = lift(balloon.at, 13.0)
+    } else if c.shot == HEAVY_APPROACH {
+        // Close 3/4 tracking shot from SW of the D575A-2 and EX8000-7 climbing up the hill together with the glowing main stage looming ahead.
+        let dz_at = math.Vec3.new(heavy.dozer_pos[0], heavy.dozer_pos[1], heavy.dozer_pos[2])
+        let ex_at = math.Vec3.new(heavy.exc_pos[0], heavy.exc_pos[1], heavy.exc_pos[2])
+        let mid = dz_at.lerp(ex_at, 0.30)
+        eye = mid.add(math.Vec3.new(-28.0 + time * 0.4, 0.0, 24.0 - time * 0.5))
+        eye.y = std.num.max(sim.ground_height(ground, eye.x, eye.z), mid.y) + 7.2 + time * 0.25
+        look = lift(mid.lerp(stage, 0.14), 5.8)
+        lens = 0.88
     } else if c.shot == DOZER_CAM {
         // Elevated 3/4 hero angle ahead-and-to-the-side framing the carved dark slot, flanking crowd windrows, and the D575A-2 pushing its wave.
         let dz_at = math.Vec3.new(heavy.dozer_pos[0], heavy.dozer_pos[1], heavy.dozer_pos[2])
@@ -468,15 +501,29 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
         eye = dz_at.add(dz_fwd.scale(27.0 - time * 0.5)).add(dz_left.scale(13.5 + time * 0.6))
         eye.y = sim.ground_height(ground, eye.x, eye.z) + 11.0 + time * 0.35
         look = lift(dz_at.add(dz_fwd.scale(1.5)), 2.8)
+    } else if c.shot == DOZER_CAB {
+        // Operator's first-person view from inside the Komatsu D575A-2 cab looking out over the hood and 7.4 m Semi-U blade while slot dozing.
+        eye = heavy_world(heavy.dozer_pos, heavy.dozer_heading, heavy.dozer_pitch, heavy.dozer_roll, -1.02, 4.22, 0.0)
+        let glance = std.f32.sin(time * 0.55) * 2.2
+        look = heavy_world(heavy.dozer_pos, heavy.dozer_heading, heavy.dozer_pitch, heavy.dozer_roll, 26.0, -2.6, glance)
+        lens = 1.06
     } else if c.shot == EXC_CAM {
-        // Dramatic 3/4 view ~36 m SW of the EX8000-7 framing the excavator, the SE end of the CHPP, and the stage edge.
         let ex_at = math.Vec3.new(heavy.exc_pos[0], heavy.exc_pos[1], heavy.exc_pos[2])
         let chpp_end = math.Vec3.new(796.0, ex_at.y, 458.0)
         let near_pad = 1.0 - ease(30.0, 75.0, ex_at.distance(chpp_end))
-        let focus_pt = ex_at.lerp(ex_at.lerp(chpp_end, 0.45), near_pad)
-        eye = ex_at.add(math.Vec3.new(-28.0 + time * 1.1, 0.0, 24.0 - time * 0.7))
-        eye.y = sim.ground_height(ground, eye.x, eye.z) + 10.5 + time * 0.4
-        look = lift(focus_pt, 9.5)
+        let focus_pt = ex_at.lerp(ex_at.lerp(chpp_end, 0.42), near_pad)
+        if heavy.exc_spinning {
+            // Wide 3/4 SW view of the EX8000-7 spinning 360 degrees and flinging the crowd.
+            eye = ex_at.add(math.Vec3.new(-28.0 + time * 1.1, 0.0, 24.0 - time * 0.7))
+            eye.y = sim.ground_height(ground, eye.x, eye.z) + 10.5 + time * 0.4
+            look = lift(focus_pt, 9.5)
+        } else {
+            // Close elevated W/WNW cab-side profile of the EX8000-7 rearing its boom and smashing straight into the CHPP end tower and gallery.
+            eye = ex_at.add(math.Vec3.new(-31.0 + time * 0.7, 0.0, -3.0 - time * 1.0))
+            eye.y = sim.ground_height(ground, eye.x, eye.z) + 15.5 + time * 0.25
+            look = lift(focus_pt, 8.6)
+            lens = 0.90
+        }
     } else if c.shot == LAP {
         // Alongside a truck on its lap of honour, the crowd and the stage beyond it.
         let out = math.Vec3.new(rig.x - stage.x, 0.0, rig.z - stage.z).normalize_or_zero()
@@ -492,7 +539,7 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
     }
     let low = sim.ground_height(ground, eye.x, eye.z) + 1.9
     if eye.y < low { eye.y = low }
-    if c.shot == DIVE {
+    if c.shot == DIVE || c.shot == DOZER_CAB {
         c.speed = if cut { math.Vec3.ZERO } else { eye.sub(story.eye).scale(1.0 / std.num.max(dt, 0.001)) }
         story.eye = eye
     } else {
@@ -505,7 +552,9 @@ pub fn Camera.film(mut c: Camera, mut story: Story, world: sim.World, ground: [f
             let dz_left = math.Vec3.new(dz_fwd.z, 0.0, -dz_fwd.x)
             let dz_vel = dz_fwd.scale(heavy.dozer_speed - 0.5).add(dz_left.scale(0.6)).add(math.Vec3.new(0.0, 0.35, 0.0))
             let ex_vel = math.Vec3.new(std.f32.cos(heavy.exc_heading), 0.0, -std.f32.sin(heavy.exc_heading)).scale(heavy.exc_speed)
-            c.speed = if flying { balloon_speed(beat, pad) } else if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else if c.shot == DOZER_CAM { dz_vel } else if c.shot == EXC_CAM { ex_vel.add(math.Vec3.new(1.1, 0.4, -0.7)) } else { math.Vec3.ZERO }
+            let app_vel = dz_fwd.scale(heavy.dozer_speed * 0.70).add(ex_vel.scale(0.30)).add(math.Vec3.new(0.4, 0.25, -0.5))
+            let exc_drift = if heavy.exc_spinning { math.Vec3.new(1.1, 0.4, -0.7) } else { math.Vec3.new(0.7, 0.25, -1.0) }
+            c.speed = if flying { balloon_speed(beat, pad) } else if c.shot == CHASE || c.shot == NOSE || c.shot == LAP { c.rig_speed } else if c.shot == HEAVY_APPROACH { app_vel } else if c.shot == DOZER_CAM { dz_vel } else if c.shot == EXC_CAM { ex_vel.add(exc_drift) } else { math.Vec3.ZERO }
         }
         spring(mut story.eye, mut c.speed, eye, 0.32, dt)
     }
